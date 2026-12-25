@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from install import COMMANDS, install
+from install import LEGACY, install
 
 
 class InstallTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class InstallTests(unittest.TestCase):
         self.target = self.skills / "botzone"
 
     def split(self):
-        for name in COMMANDS:
+        for name in LEGACY:
             old = self.skills / ("botzone-" + name)
             (old / "scripts").mkdir(parents=True)
             (old / "SKILL.md").write_text(f"---\nname: {old.name}\n---\nLocal notes\n", encoding="utf8")
@@ -77,7 +77,7 @@ class InstallTests(unittest.TestCase):
         with patch.object(Path, "write_bytes", side_effect=PermissionError("locked")):
             with self.assertRaises(PermissionError):
                 install(self.project, True)
-        self.assertEqual(len(list(self.skills.rglob("SKILL.md"))), len(COMMANDS))
+        self.assertEqual(len(list(self.skills.rglob("SKILL.md"))), len(LEGACY))
         self.assertFalse((self.target / "SKILL.md").exists())
         self.assertTrue((self.skills / "botzone-deploy/custom.txt").is_file())
 
@@ -92,7 +92,7 @@ class InstallTests(unittest.TestCase):
 
         with patch.object(Path, "rename", interrupted), self.assertRaises(PermissionError):
             install(self.project, True)
-        for name in COMMANDS:
+        for name in LEGACY:
             self.assertTrue((self.skills / ("botzone-" + name) / "SKILL.md").is_file())
         self.assertTrue((self.skills / "_botzone/catalog.py").is_file())
         self.assertFalse((self.target / "SKILL.md").exists())

@@ -1,6 +1,6 @@
 ---
 name: botzone
-description: "Botzone 查榜选人、跟踪积分、复盘对局、本机换色测试、查询版本与源码、打包发布和核验。"
+description: "Botzone 登录、查榜选人、跟踪积分、复盘对局、本机换色测试、查询版本与源码、打包发布和核验。"
 ---
 
 # Botzone
@@ -9,6 +9,7 @@ description: "Botzone 查榜选人、跟踪积分、复盘对局、本机换色�
 
 | 用户想做什么 | 先读 |
 | --- | --- |
+| 登录、核对当前脚本账号、退出本机会话 | [账号与会话](references/auth.md) |
 | 名次、积分、是否参加天梯、前 N 名谁开源 | [排名与积分](references/ranking.md) |
 | 上分选对手，挑最高分、上一名、下一名或最低分，跟踪分数变化 | [天梯选人和快照](references/ladder.md) |
 | 输给了谁、哪手超时，复盘或核实换色赛果 | [对局回放与战绩](references/matches.md) |

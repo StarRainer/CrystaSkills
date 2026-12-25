@@ -27,6 +27,8 @@ class Profiles(HTMLParser):
         a = dict(attrs)
         classes = (a.get("class") or "").split()
         if tag == "a" and "botlistitem" in classes:
+            if not any(k in a for k in ("data-gameid", "data-botid", "data-id")):
+                return  # Empty template on the authenticated management page.
             self.current = {
                 "bot_id": a.get("data-botid") or a.get("data-id") or "", "game_id": a["data-gameid"],
                 "open_source": a.get("data-opensrc") == "true",
@@ -64,15 +66,18 @@ class Profiles(HTMLParser):
             self.current = self.field = None
 
 
-def profile(account=None):
-    path = f"/account/{account}" if account else "/mybots"
-    html = page(path, private=not account)
+def inventory(html):
     parser = Profiles()
     parser.feed(html)
     parser.close()
     if not parser.bots and ('id="games"' not in html or "data-botid=" in html):
         raise ValueError("未识别个人 Bot 列表，请检查账号、登录状态或页面结构")
-    return SITE + path, parser.bots
+    return parser.bots
+
+
+def profile(account=None):
+    path = f"/account/{account}" if account else "/mybots"
+    return SITE + path, inventory(page(path, private=not account))
 
 
 def details(bot_id, private):

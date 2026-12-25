@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import re
 import sys
 import time
@@ -55,10 +54,8 @@ def get(path, private=False, *, timeout=20):
     if private:
         if not (path == "/mybots" or path.startswith("/mybots/")):
             raise ValueError("该路径不需要身份信息")
-        cookie = os.environ.get("BOTZONE_COOKIE", "").strip()
-        if not cookie or not cookie.isascii() or not cookie.isprintable():
-            raise ValueError("需要已配置的 BOTZONE_COOKIE，或使用登录的浏览器查看我的 Bot。")
-        headers["Cookie"] = cookie
+        from .session import credentials
+        headers["Cookie"] = credentials()
     time.sleep(max(0, .5 - (time.monotonic() - _last)))
     _last = time.monotonic()
     try:
