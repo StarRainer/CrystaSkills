@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 from http.client import HTTPException
@@ -23,6 +24,21 @@ class AuthRequired(ValueError):
 
 class Uncertain(ValueError):
     """A write may have reached the service. Read back before any retry."""
+
+
+def interactive():
+    if sys.stdin is None or not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    # Windows also reports the NUL device as a TTY. Require a real console.
+    import msvcrt
+    try:
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+        mode = ctypes.c_ulong()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+    except (OSError, ValueError):
+        return False
 
 
 def location():
@@ -59,12 +75,16 @@ def check_cookie(raw):
 
 
 def save(cookie):
-    payload = protect(check_cookie(cookie).encode("ascii"))
-    path = location()
+    save_protected(location(), check_cookie(cookie).encode("ascii"))
+
+
+def save_protected(path, data):
+    payload = protect(data)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(payload)
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
+        with tmp:
+            tmp.write(payload)
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)

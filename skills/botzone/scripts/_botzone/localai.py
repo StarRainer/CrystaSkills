@@ -1,13 +1,10 @@
 """Authenticated Botzone local AI protocol. No credentials in URLs outside this module."""
 
-import getpass
 import json
 import math
 import os
 import re
 import subprocess
-import sys
-import warnings
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
@@ -24,20 +21,6 @@ class Cooldown(Exception):
 
 class TransportError(Exception):
     """Delivery is unknown. Treat creation and polling failures differently."""
-
-
-def credential():
-    secret = os.environ.pop("BOTZONE_LOCALAI_KEY", None)
-    if not secret and sys.stdin.isatty():
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            try:
-                secret = getpass.getpass("Botzone 本地 AI 密钥（不回显） ")
-            except (getpass.GetPassWarning, EOFError):
-                raise ValueError("请使用可信终端或配置 BOTZONE_LOCALAI_KEY") from None
-    if not secret or len(secret) > 10 or not secret.isprintable() or secret in (".", ".."):
-        raise ValueError("请检查 BOTZONE_LOCALAI_KEY 或通过终端输入密钥")
-    return secret
 
 
 def header(value):
@@ -120,6 +103,8 @@ class Client:
         delay = re.search(r"wait (?:for )?(?:another )?([0-9]+) seconds?", body, re.I)
         if status in (403, 429) and (delay or (retry or "").isdigit()):
             raise Cooldown(max(1, int(delay[1]) if delay else 0, int(retry) if (retry or "").isdigit() else 0))
+        if status in (401, 403):
+            raise PermissionError("LocalAI 拒绝开局，请核对账号权限及密钥配置，勿自动重试")
         if 400 <= status < 500 and status != 408:
             raise PermissionError(f"平台拒绝创建对局，HTTP {status}")
         raise TransportError("创建结果不确定")
@@ -128,6 +113,8 @@ class Client:
         if not re.fullmatch(ID, mid):
             raise ValueError("对局 ID 无效")
         status, body, _ = self._request("localai", {} if reply is None else {"X-Match-" + mid: header(reply)})
+        if status in (401, 403):
+            raise PermissionError("LocalAI 拒绝访问，请核对账号权限及密钥配置，保留现有对局")
         if status >= 500 or status == 408:
             raise TransportError("暂时无法拉取本地 AI 请求")
         if status != 200:
