@@ -78,6 +78,29 @@ def git_info(root):
         return {"commit": None, "dirty": None}
 
 
+def legal_opening(output):
+    """Validate a full first turn, including arrows on the vacated square."""
+    if not re.fullmatch(r"[0-7](?:[ \t]+[0-7]){5}", output.strip()):
+        return False
+    x, y, u, v, a, b = map(int, output.split())
+    black = {(2, 0), (5, 0), (0, 2), (7, 2)}
+    occupied = black | {(i, 7 - j) for i, j in black}
+
+    def clear(start, end):
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        length = max(abs(dx), abs(dy))
+        if not length or (dx and dy and abs(dx) != abs(dy)):
+            return False
+        return all((start[0] + i * (dx // length), start[1] + i * (dy // length))
+                   not in occupied for i in range(1, length + 1))
+
+    if (x, y) not in black or not clear((x, y), (u, v)):
+        return False
+    occupied.remove((x, y))
+    occupied.add((u, v))
+    return clear((u, v), (a, b))
+
+
 def compile_source(data, language, smoke):
     if language == "py36":
         import ast
@@ -95,7 +118,7 @@ def compile_source(data, language, smoke):
                 sample = "1\n-1 -1 -1 -1 -1 -1\n"
                 result = subprocess.run([str(binary)], input=sample, text=True,
                                         capture_output=True, cwd=tmp, timeout=5, check=True)
-                if result.stdout.split() != ["2", "0", "0", "0", "1", "0"]:
+                if not legal_opening(result.stdout):
                     raise ValueError("打包版未通过当前 CrystaPly 开局样例")
         except subprocess.SubprocessError as exc:
             raise ValueError("本地编译或样例未通过") from exc
