@@ -1,0 +1,147 @@
+"""Work with individual Botzone account files without a project or release manifest."""
+
+import argparse
+import hashlib
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _botzone import object_id, run, storage, storage_ops
+from _botzone.storage import metadata
+from _botzone.session import Session
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description="管理 Botzone 账号存储。所有远端写入默认只预览。")
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action, help_text in (
+        ("usage", "查看容量和剩余空间"),
+        ("list", "列出目录内容"),
+        ("mkdir", "按需创建目录及其父目录"),
+        ("upload", "上传本地文件到远端路径，回读校验"),
+        ("download", "下载远端文件到新的本地文件"),
+        ("verify", "比对本地与远端文件的大小和 SHA-256"),
+        ("copy", "复制远端文件或目录到新路径"),
+        ("move", "移动远端文件或目录到新路径"),
+        ("rename", "在原目录内更名"),
+        ("delete", "删除远端文件或目录，非空目录须先预览再确认"),
+    ):
+        cmd = commands.add_parser(action, help=help_text, description=help_text, allow_abbrev=False)
+        if action == "list":
+            cmd.add_argument("path", nargs="?", default="", help="省略时列出根目录")
+        if action in ("upload", "verify"):
+            cmd.add_argument("local", type=Path, help="本地文件")
+        if action not in ("usage", "list"):
+            cmd.add_argument("remote", type=storage.remote_path, help="相对存储根目录的路径")
+        if action == "download":
+            cmd.add_argument("out", type=Path, help="保存到此文件，不覆盖")
+        elif action in ("move", "copy", "rename"):
+            cmd.add_argument("target", type=storage.remote_path,
+                             help="同级新名称" if action == "rename" else "完整目标路径，含新名称")
+        elif action == "delete":
+            cmd.add_argument("confirmation", nargs="?", help="非空目录预览返回的确认码")
+        if action in ("mkdir", "upload", "move", "copy", "rename", "delete"):
+            cmd.add_argument("--apply", type=object_id, metavar="ACCOUNT_ID", help="核对已授权的账号后执行")
+    args = parser.parse_args()
+    if args.action == "delete" and args.confirmation and not args.apply:
+        parser.error("确认码仅用于授权删除，请同时指定 --apply ACCOUNT_ID")
+    return args
+
+
+def matches(local, info):
+    if local.stat().st_size != info["bytes"]:
+        return False
+    digest = hashlib.sha256()
+    with local.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(storage.CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest() == info["sha256"]
+
+
+def mkdir(client, remote, apply):
+    _, _, missing = storage.directory_plan(client, remote)
+    if apply and missing:
+        storage.create_directories(client, missing)
+        storage.listing(client, remote)
+    return dict(remote=remote, new_directories=missing, dry_run=not apply)
+
+
+def upload(client, local, remote, apply):
+    directory, _, name = remote.rpartition("/")
+    root, entries, missing = storage.directory_plan(client, directory)
+    if entries.get(name) == "folder":
+        raise ValueError("上传目标是目录，请指定完整文件路径")
+    if name in entries:
+        info = metadata(storage.file_bytes(client, remote, root["capacity"]))
+        if not matches(local, info):
+            raise ValueError("远端同名文件内容不同，禁止覆盖")
+        return dict(remote=remote, **info, new_directories=[], bytes_required=0,
+                    reused=True, dry_run=not apply, verified=True)
+
+    size = local.stat().st_size
+    if size > root["available_bytes"]:
+        raise ValueError("存储空间不足，不会自动删除文件")
+    with local.open("rb") as stream:
+        data = stream.read(size + 1)
+    if len(data) != size:
+        raise ValueError("读取期间本地文件大小发生变化，请重新预览")
+    info = metadata(data)
+    if apply:
+        storage.create_directories(client, missing)
+        storage.upload_new(client, directory, name, data)
+        del data
+        if metadata(storage.file_bytes(client, remote, size)) != info:
+            raise ValueError("上传后回读不一致，请核对远端状态，勿直接重试")
+    return dict(remote=remote, **info, new_directories=missing, bytes_required=size,
+                reused=False, dry_run=not apply, verified=apply)
+
+
+def read_file(client, args):
+    directory, _, name = args.remote.rpartition("/")
+    listing = storage.listing(client, directory)
+    if listing["entries"].get(name) != "file":
+        raise ValueError("远端文件不存在或目标是目录")
+    data = storage.file_bytes(client, args.remote, listing["capacity"], download=args.action == "download")
+    info = metadata(data)
+    if args.action == "verify":
+        if not matches(args.local, info):
+            raise ValueError("本地和远端文件的大小或 SHA-256 不一致")
+        return dict(remote=args.remote, **info, verified=True)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("xb") as stream:
+        stream.write(data)
+    return dict(remote=args.remote, **info, out=str(args.out))
+
+
+def main():
+    args = arguments()
+    if args.action in ("upload", "verify") and (args.local.is_symlink() or not args.local.is_file()):
+        raise ValueError("请指定普通本地文件，不能使用链接")
+    if args.action == "download" and (args.out.exists() or args.out.is_symlink()):
+        raise ValueError("下载目标已存在，请指定新文件")
+    client = Session()
+    author_id = getattr(args, "apply", None)
+    apply = author_id is not None
+    if apply:
+        client.require(author_id)
+    else:
+        author_id = client.identity()["account_id"]
+    if args.action in ("usage", "list"):
+        result = storage.listing(client, getattr(args, "path", ""))
+        if args.action == "usage":
+            result.pop("entries")
+    elif args.action == "mkdir":
+        result = mkdir(client, args.remote, apply)
+    elif args.action == "upload":
+        result = upload(client, args.local, args.remote, apply)
+    elif args.action in ("download", "verify"):
+        result = read_file(client, args)
+    elif args.action == "delete":
+        result = storage_ops.delete(client, args.remote, author_id, apply, args.confirmation)
+    else:
+        result = storage_ops.transfer(client, args.action, args.remote, args.target, apply)
+    return dict(action=args.action, author_id=author_id, **result)
+
+
+if __name__ == "__main__":
+    sys.exit(run(main))

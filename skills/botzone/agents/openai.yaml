@@ -1,4 +1,4 @@
 interface:
   display_name: "Botzone 助手"
-  short_description: "查询可挑战对手、单次天梯对局和预检，查榜、复盘、本机对战与发布项目成品"
+  short_description: "查询可挑战对手、单次天梯对局和预检，查榜、复盘、本机对战、管理存储文件与目录、发布项目成品"
   default_prompt: "用 $botzone 看看我的亚马逊棋 Bot 现在能打谁，先别开局。"
