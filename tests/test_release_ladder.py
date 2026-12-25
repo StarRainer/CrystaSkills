@@ -3,6 +3,7 @@
 import json
 import sys
 import unittest
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -175,10 +176,12 @@ class PublicTests(unittest.TestCase):
         for target in (location, "https://example.test" + location, location + "x",
                        path + "?page=1#" + VER, "/mybots"):
             with patch("_botzone.build_opener") as opener, patch("_botzone.time.sleep"):
+                stream = BytesIO()
                 opener.return_value.open.side_effect = HTTPError(
-                    "url", 302, "redirect", {"Location": target}, None)
+                    "url", 302, "redirect", {"Location": target}, stream)
                 with self.assertRaises(RankingPage if target == location else ValueError):
                     get(path + "/" + BOT)
+                self.assertTrue(stream.closed)
                 self.assertEqual(opener.return_value.open.call_count, 1)
                 self.assertFalse(opener.return_value.open.call_args.args[0].has_header("Cookie"))
 
