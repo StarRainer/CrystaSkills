@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _botzone import ID, SITE, object_id, page, positive, run, timestamp
 from _botzone.catalog import key, select_game
 from _botzone.replay import analyze
+from _botzone.report import report
 
 
 def score(text):
@@ -168,7 +169,18 @@ def main():
     replay.add_argument("match_id", type=object_id)
     replay.add_argument("--turns", action="store_true")
     replay.add_argument("--debug", action="store_true", help="包含各回合公开调试信息")
+    batch = sub.add_parser("report", help="批量核验双人终局，分席位、对手版本和异常统计")
+    source = batch.add_mutually_exclusive_group(required=True)
+    source.add_argument("--series", type=Path, help="本地 AI 对战目录")
+    source.add_argument("--ids", nargs="+", type=object_id, help="公开对局 ID 列表")
+    batch.add_argument("--player", help="本地玩家的完整显示名称")
+    batch.add_argument("--game", help="游戏英文名称，Amazons 的席位 0 和 1 分别表示黑白")
+    batch.add_argument("--cache", type=Path, help="已保存的回放摘要所在目录")
+    batch.add_argument("--offline", action="store_true", help="仅使用离线摘要")
+    batch.add_argument("--out", type=Path, help="输出战报到新目录")
     args = parser.parse_args()
+    if args.action == "report":
+        return report(args)
     if args.action == "replay":
         return analyze(page("/match/" + args.match_id), args.match_id, args.turns, args.debug)
     if args.version is not None and (not args.bot or args.version < 0):
