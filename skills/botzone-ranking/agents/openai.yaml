@@ -1,0 +1,3 @@
+interface:
+  display_name: "Botzone 排行榜"
+  short_description: "按游戏、起始排名和数量查询排名、分数、语言、版本与标识"
