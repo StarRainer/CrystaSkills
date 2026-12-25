@@ -11,7 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 BOTZONE = SKILLS / "botzone"
-COMMANDS = {"ranking", "ladder", "matches", "localai", "history", "deploy"}
+COMMANDS = {"auth", "ranking", "ladder", "matches", "localai", "history", "deploy"}
 
 
 def validate(folder):

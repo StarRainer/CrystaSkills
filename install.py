@@ -5,7 +5,8 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 SOURCE = Path(__file__).resolve().parent / "skills" / "botzone"
-COMMANDS = ("ranking", "ladder", "matches", "localai", "history", "deploy")
+LEGACY = ("ranking", "ladder", "matches", "localai", "history", "deploy")
+COMMANDS = ("auth", *LEGACY)
 
 
 def local(path):
@@ -16,7 +17,7 @@ def local(path):
 
 def legacy_folders(skills):
     folders = []
-    for name in COMMANDS:
+    for name in LEGACY:
         folder = local(skills / f"botzone-{name}")
         if not folder.exists():
             continue

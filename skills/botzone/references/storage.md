@@ -1,5 +1,24 @@
 # 模型、长时运行与回读
 
+## 管理账号文件
+
+通过[本机会话](auth.md)核实账号。存储由同账号的 Bot 共享，根目录对应 `data/`。查容量用 `usage`，剩余字节数看 `available_bytes`。列目录用 `list`，省略 `--path` 查看根目录。
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/deploy.py storage usage --author-id ACCOUNT_ID
+python -X utf8 .agents/skills/botzone/scripts/deploy.py storage list --author-id ACCOUNT_ID --path amazons
+python -X utf8 .agents/skills/botzone/scripts/deploy.py storage upload submissions/demo-02 --author-id ACCOUNT_ID --dry-run
+```
+
+`upload` 只处理已打包的 `model.bin` 和 `search.cfg`。先对照 `directory`、`new_files` 和所需空间。已授权上传时把 `--dry-run` 换成 `--apply`。脚本会按需建目录、分块上传、回读比对，不发布 Bot。已有相同文件会复用，内容冲突须换新目录重新打包。上传中断先重新查目录和已存在的文件。
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/deploy.py storage verify submissions/demo-02 --author-id ACCOUNT_ID
+python -X utf8 .agents/skills/botzone/scripts/deploy.py storage download submissions/demo-02 --author-id ACCOUNT_ID --out artifacts/readback-02
+```
+
+`verify` 在线比对大小和 SHA-256，`download` 再将匹配的文件保存到新目录。只需比对时无需保存副本。也可在[管理存储空间](https://www.botzone.org.cn/userfiles)核对。
+
 ## 选对打包方式
 
 `--project` 仅适用于 CrystaPly 的 Rust Amazons 三包布局。其他项目先核实模型加载方式。选定支持存储和逐手输入的工作树，替换示例中的 `.`。只传 `--model` 仅记录文件指纹。存储版需同时提供一个模型、运行配置和独立的资源版本目录。
@@ -38,7 +57,7 @@ python -X utf8 .agents/skills/botzone/scripts/deploy.py prepare --project . --fr
 
 只准备包时，到本地 `verify` 为止。存储文件尚未回读，`ready_to_submit=false` 属预期。
 
-已获授权上传时，先按[发布步骤](publish.md)核对在线目标。把本次远端下载的两个文件放进独立回读目录，并核对路径、大小和 SHA-256。
+已获授权上传时，先按[发布步骤](publish.md)核对在线目标。若采用本地回读核查，将远端下载的两个文件放进独立目录，核对路径、大小和 SHA-256。
 
 - 新建看 `verify` 的 `download_status=complete`、`downloads_match=true` 和 `ready_to_submit=true`。
 - 更新看 `audit` 的 `downloads=complete`、`phase=before_update` 和 `ready_for_update=true`。原始资源或链接不能替代回读。

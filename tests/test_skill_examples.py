@@ -65,6 +65,16 @@ class SkillExamples(unittest.TestCase):
                 self.assertTrue(any(a.action == "audit" and a.folder == update.out and a.download_dir
                                     for a in commands))
 
+    def test_account_write_examples_only_preview(self):
+        cases = [a for a in self.commands["deploy.py"] if (a.action == "publish" and not a.reconcile)
+                 or (a.action == "storage" and a.operation == "upload")]
+        cases.extend(a for a in self.commands["ladder.py"] if a.action in ("join", "leave"))
+        self.assertEqual({a.action for a in cases}, {"storage", "publish", "join", "leave"})
+        for args in cases:
+            self.assertTrue(args.author_id and args.dry_run and not args.apply)
+            if args.action in ("join", "leave"):
+                self.assertTrue(args.version_id and not args.accept_score_reset)
+
     def test_previews_and_resume_use_the_same_plan(self):
         preview = checked = None
         for args in self.commands["localai.py"]:

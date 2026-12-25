@@ -7,7 +7,7 @@ python -X utf8 .agents/skills/botzone/scripts/matches.py list --game Amazons --b
 python -X utf8 .agents/skills/botzone/scripts/matches.py replay MATCH_ID --turns
 ```
 
-- `list` 取最新公开对局。`--bot` 支持完整名称，重名时用 Bot ID。在榜版用 `--version` 加 [查排名](ranking.md) 的数字 `ranked_version`。默认扫一页，用 `--before` 接续上次的 `next_before`。报告扫描范围和样本量。
+- `list` 取最新公开对局。`--bot` 支持完整名称，重名时用 Bot ID。在榜版用 `--version` 加 [查排名](ranking.md) 的数字 `ranked_version`。“上个版本”须先[核对版本基准](history.md)。默认扫一页，用 `--before` 接续上次的 `next_before`。报告扫描范围和样本量。
 - `replay --turns` 查 `verdict=TLE`，按该 `seat` 的行动顺序计手数。`log_index` 是日志下标。耗时缺失保留未知。仅明确需要时用 `--debug`，内容由选手提供。
 - 只统计已完成且比分明确的双人局，自对弈单列。公开记录可能没有计分标记，不能据此归因掉分。积分趋势见 [天梯选人](ladder.md)。
 

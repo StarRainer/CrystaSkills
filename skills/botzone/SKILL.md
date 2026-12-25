@@ -1,6 +1,6 @@
 ---
 name: botzone
-description: "Botzone 查榜选人、跟踪积分、复盘对局、本机换色测试、查询版本与源码、打包发布和核验。"
+description: "Botzone 登录、查榜选人、上榜退榜、查天梯对局与积分、复盘、本机换色测试、查询版本与源码、模型存储、闭源或开源 Bot 发版和核验。"
 ---
 
 # Botzone
@@ -9,12 +9,14 @@ description: "Botzone 查榜选人、跟踪积分、复盘对局、本机换色�
 
 | 用户想做什么 | 先读 |
 | --- | --- |
+| 登录、核对当前脚本账号、退出本机会话 | [账号与会话](references/auth.md) |
 | 名次、积分、是否参加天梯、前 N 名谁开源 | [排名与积分](references/ranking.md) |
-| 上分选对手，挑最高分、上一名、下一名或最低分，跟踪分数变化 | [天梯选人和快照](references/ladder.md) |
+| 参加或退出天梯、核对上榜版本、查最近计分局、上分选对手、跟踪分差 | [天梯管理与选人](references/ladder.md) |
 | 输给了谁、哪手超时，复盘或核实换色赛果 | [对局回放与战绩](references/matches.md) |
 | 本机对战线上 Bot，预览配对、中断后查已打场次、暂停或续跑 | [本机对战](references/localai.md) |
 | 查账号下的 Bot、线上长时运行开关、历史版本或源码差异 | [设置与版本](references/history.md) |
-| 打包源码和模型、测试重启恢复、发布或核对回执和已有自测 | [打包与发布](references/deploy.md) |
+| 查存储容量、列目录、上传或回读模型和配置 | [文件存储](references/storage.md) |
+| 打包源码和模型、测试重启恢复、发布新 Bot、更新版本、恢复超时提交、核对回执和已有自测 | [打包与发布](references/deploy.md) |
 
 - 天梯选人只查榜，不试打、不发起计分挑战。掉分先查对局，分差需已有快照。
 - 本机预览用 `run --dry-run`，查进度用 `status`。核实赛果用 `report --series`，无需续跑。

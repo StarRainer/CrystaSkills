@@ -1,0 +1,26 @@
+# Botzone 本机会话
+
+公开榜单、公开版本和本地打包不需要账号。私有源码、存储和线上变更需要登录。项目根目录下可运行以下命令。
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/auth.py status
+python -X utf8 .agents/skills/botzone/scripts/auth.py whoami
+```
+
+`status` 只检查本机是否有配置。`whoami` 访问官方管理页，返回已登录的 `account_id`，可用于核对目标账号。登录过期会返回 `AUTH_REQUIRED`，不代表账号名下没有 Bot。
+
+## 需要登录时
+
+先复用已验证的会话。仅在未配置或登录失效时，让账号本人在可信的本地交互终端运行以下命令并输入邮箱和密码。普通对话框的回复会成为聊天消息，终端中的登录程序直接接收输入。密码输入隐藏，只发往 Botzone 的 HTTPS 登录地址。不要把密码或 Cookie 放进聊天、参数或日志。遇到额外验证时由本人完成。
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/auth.py login
+```
+
+Windows 会话使用当前用户的 DPAPI 保存到本机应用数据目录。其他系统使用家目录下权限为 0600 的文件。会话可用于此系统用户的其他项目，请只在可信电脑使用。已有的 `BOTZONE_COOKIE` 环境变量优先。脚本和网页登录状态彼此独立。
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/auth.py logout
+```
+
+这会移除脚本保存的本机会话。外部环境变量、服务端会话以及其他客户端仍可能有效。

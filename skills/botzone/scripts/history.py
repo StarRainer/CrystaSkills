@@ -27,6 +27,8 @@ class Profiles(HTMLParser):
         a = dict(attrs)
         classes = (a.get("class") or "").split()
         if tag == "a" and "botlistitem" in classes:
+            if not any(k in a for k in ("data-gameid", "data-botid", "data-id")):
+                return  # Empty template on the authenticated management page.
             self.current = {
                 "bot_id": a.get("data-botid") or a.get("data-id") or "", "game_id": a["data-gameid"],
                 "open_source": a.get("data-opensrc") == "true",
@@ -64,15 +66,18 @@ class Profiles(HTMLParser):
             self.current = self.field = None
 
 
-def profile(account=None):
-    path = f"/account/{account}" if account else "/mybots"
-    html = page(path, private=not account)
+def inventory(html):
     parser = Profiles()
     parser.feed(html)
     parser.close()
     if not parser.bots and ('id="games"' not in html or "data-botid=" in html):
         raise ValueError("未识别个人 Bot 列表，请检查账号、登录状态或页面结构")
-    return SITE + path, parser.bots
+    return parser.bots
+
+
+def profile(account=None):
+    path = f"/account/{account}" if account else "/mybots"
+    return SITE + path, inventory(page(path, private=not account))
 
 
 def details(bot_id, private):
@@ -83,12 +88,12 @@ def details(bot_id, private):
     return parse_versions(bot_id, result)
 
 
-def download(info, item, private):
+def download(info, item, private, *, client=None):
     if not (info["open_source"] or private):
         raise ValueError("此 Bot 未公开源码。自己的 Bot 可使用 --private")
     bot_id, number = info["bot_id"], item["version"]
     path = f"/mybots/viewsrc/{bot_id}/{number}?download=true"
-    raw, headers = get(path, private)
+    raw, headers = client.fetch(path) if client else get(path, private)
     filename = headers.get_filename() or ""
     suffix = re.fullmatch(re.escape(item["version_id"]) + r"\.([A-Za-z0-9_+-]{1,16})", filename)
     if not suffix or not raw or headers.get_content_type() in ("text/html", "application/json"):
