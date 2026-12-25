@@ -11,7 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 BOTZONE = SKILLS / "botzone"
-COMMANDS = {"auth", "ranking", "ladder", "matches", "localai", "history", "deploy"}
+COMMANDS = {"auth", "doctor", "ranking", "ladder", "matches", "localai", "history", "deploy"}
 
 
 def validate(folder):
@@ -75,7 +75,7 @@ def check_install(project):
     if list(SKILLS.glob("botzone-*")) or (SKILLS / "_botzone").exists():
         raise ValueError("Old Botzone directories remain in the source tree")
     for expected in BOTZONE.rglob("*"):
-        if expected.is_file() and expected.suffix in {".py", ".md", ".yaml"}:
+        if expected.is_file() and expected.suffix in {".py", ".md", ".yaml", ".ps1"}:
             actual = installed / expected.relative_to(BOTZONE)
             if actual.read_bytes() != expected.read_bytes():
                 raise ValueError(f"Incorrect installed file {actual}")

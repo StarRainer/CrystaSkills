@@ -12,7 +12,7 @@ python -X utf8 .agents/skills/botzone/scripts/localai.py status artifacts/top5
 ```
 
 - `--top 5` 按榜单版本预览 10 局。指定单个对手改用 `--opponent BOT_ID`，默认最新提交。要打在榜版，另加 `--version VERSION_ID`，填 `ranked_version_id`。
-- 已有 [天梯选人](ladder.md) 选出的清单时，`--ladder-plan` 必须配合 `--dry-run`。下面假定清单只有一名对手，计划共 2 局。
+- 已有[总榜选人](ladder.md)的 `plan` 清单时，`--ladder-plan` 必须配合 `--dry-run`。下面假定清单只有一名对手，计划共 2 局。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/localai.py run --game Amazons --account ACCOUNT_ID --engine ./bot.exe --ladder-plan artifacts/plan.json --pairs 1 --out artifacts/paired --dry-run

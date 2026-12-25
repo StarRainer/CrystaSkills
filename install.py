@@ -6,7 +6,7 @@ from tempfile import mkdtemp
 
 SOURCE = Path(__file__).resolve().parent / "skills" / "botzone"
 LEGACY = ("ranking", "ladder", "matches", "localai", "history", "deploy")
-COMMANDS = ("auth", *LEGACY)
+COMMANDS = ("auth", "doctor", *LEGACY)
 
 
 def local(path):
@@ -39,6 +39,7 @@ def legacy_folders(skills):
 
 def source_files():
     yield SOURCE / "agents" / "openai.yaml"
+    yield SOURCE / "scripts" / "ladder.ps1"
     for name in COMMANDS:
         yield SOURCE / "references" / (name + ".md")
         yield SOURCE / "scripts" / (name + ".py")

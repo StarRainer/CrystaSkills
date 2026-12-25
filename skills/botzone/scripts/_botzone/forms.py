@@ -9,6 +9,10 @@ from urllib.parse import urlencode
 from .session import Uncertain
 
 
+class Rejected(ValueError):
+    """The platform returned an explicit negative acknowledgement."""
+
+
 def mode(parser):
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--dry-run", action="store_true", help="只读预览（默认）")
@@ -48,5 +52,5 @@ def result(raw):
     except ValueError:
         raise Uncertain("无法确认响应，请回读核对，勿直接重试。") from None
     if not data["success"]:
-        raise ValueError("Botzone 拒绝了操作，请核对权限、目标和内容。")
+        raise Rejected("Botzone 拒绝了操作，请核对权限、目标和内容。")
     return data
