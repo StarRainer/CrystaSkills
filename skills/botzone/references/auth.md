@@ -11,7 +11,7 @@ python -X utf8 .agents/skills/botzone/scripts/auth.py whoami
 
 ## 需要登录时
 
-让账号本人在可信的本地交互终端运行以下命令并输入邮箱和密码。密码输入隐藏，只发往 Botzone 的 HTTPS 登录地址。不要把密码或 Cookie 放进聊天、参数或日志。遇到额外验证时由本人完成。
+先复用已验证的会话。仅在未配置或登录失效时，让账号本人在可信的本地交互终端运行以下命令并输入邮箱和密码。普通对话框的回复会成为聊天消息，终端中的登录程序直接接收输入。密码输入隐藏，只发往 Botzone 的 HTTPS 登录地址。不要把密码或 Cookie 放进聊天、参数或日志。遇到额外验证时由本人完成。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/auth.py login
