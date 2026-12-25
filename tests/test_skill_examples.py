@@ -68,8 +68,9 @@ class SkillExamples(unittest.TestCase):
     def test_account_write_examples_only_preview(self):
         cases = [a for a in self.commands["deploy.py"] if (a.action == "publish" and not a.reconcile)
                  or (a.action == "storage" and a.operation == "upload")]
-        cases.extend(a for a in self.commands["ladder.py"] if a.action in ("join", "leave"))
-        self.assertEqual({a.action for a in cases}, {"storage", "publish", "join", "leave"})
+        cases.extend(a for a in self.commands["ladder.py"]
+                     if a.action in ("join", "leave", "challenge") and not getattr(a, "check", False))
+        self.assertEqual({a.action for a in cases}, {"storage", "publish", "join", "leave", "challenge"})
         for args in cases:
             self.assertTrue(args.author_id and args.dry_run and not args.apply)
             if args.action in ("join", "leave"):

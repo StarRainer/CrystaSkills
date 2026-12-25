@@ -1,4 +1,4 @@
 interface:
   display_name: "Botzone 助手"
-  short_description: "登录、查榜和复盘，管理 Bot 发布、文件存储、本机换色和天梯"
-  default_prompt: "用 $botzone 查一下我的 Bot 排第几、多少分，再找上一名对手，先别开局。"
+  short_description: "查询可挑战对手、单次天梯对局和预检，管理 Bot、查榜、复盘与本机测试"
+  default_prompt: "用 $botzone 看看我的亚马逊棋 Bot 现在能打谁，先别开局。"

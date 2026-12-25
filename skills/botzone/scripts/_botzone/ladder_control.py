@@ -55,7 +55,7 @@ def owned(client, args):
     return bots
 
 
-def recent(client, args):
+def history_table(client, args):
     owned(client, args)
     path = "/mybots/detail/" + args.bot_id
     data = json.loads(client.fetch(path)[0])
@@ -63,12 +63,17 @@ def recent(client, args):
     if (data.get("success") is not True or bot.get("_id") != args.bot_id
             or (bot.get("user") or {}).get("_id") != args.author_id or not isinstance(data.get("table"), str)):
         raise ValueError("无法取得本人天梯对局表，请核实登录状态")
+    return data["table"]
+
+
+def recent(client, args):
+    table = history_table(client, args)
     parser = Matches()
-    parser.feed(data["table"])
+    parser.feed(table)
     parser.close()
-    if (data["table"].strip() and not parser.rows) or parser.current is not None:
+    if (table.strip() and not parser.rows) or parser.current is not None:
         raise ValueError("天梯对局表结构异常")
-    return dict(bot_id=args.bot_id, source=SITE + path, fetched_at=timestamp(), scope="recent",
+    return dict(bot_id=args.bot_id, source=SITE + "/mybots/detail/" + args.bot_id, fetched_at=timestamp(), scope="recent",
                 match_ids=list(dict.fromkeys(parser.rows)))
 
 

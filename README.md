@@ -2,13 +2,14 @@
 
 ## Botzone
 
-安装后用 `$botzone` 描述任务，例如「只看看排在我上一名的对手，先别打」。[入口](skills/botzone/SKILL.md)按需选择指南，各脚本也可独立使用。
+安装后用 `$botzone` 描述任务，例如「看看我的亚马逊棋 Bot 现在能挑战谁，先别打」。[入口](skills/botzone/SKILL.md)按需选择指南，各脚本也可独立使用。
 
 | 任务 | 指南 |
 | --- | --- |
 | 登录与核对账号 | [账号会话](skills/botzone/references/auth.md) |
 | 看排名、积分、在榜版本和前 N 名 | [排名与积分](skills/botzone/references/ranking.md) |
-| 上榜退榜、查最近天梯对局、选对手和记录积分变化 | [天梯管理](skills/botzone/references/ladder.md) |
+| 查手动天梯候选和额度、单次计分挑战、上榜退榜与积分 | [天梯管理](skills/botzone/references/ladder.md) |
+| 无人值守预检、诊断网络和账号权限 | [天梯预检](skills/botzone/references/doctor.md) |
 | 查败局、超时，核验换色战绩 | [对局回放](skills/botzone/references/matches.md) |
 | 本机程序与线上 Bot 换色，预览、查进度或续跑 | [本机对战](skills/botzone/references/localai.md) |
 | 查线上设置、版本或源码差异 | [版本与源码](skills/botzone/references/history.md) |

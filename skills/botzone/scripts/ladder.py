@@ -6,17 +6,18 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _botzone import ladder_control, object_id, positive, run
+from _botzone import challenge, ladder_control, manual, object_id, positive, run
+from _botzone.session import AuthRequired, Session
 from _botzone.ladder import plan, report, watch
 from _botzone.leaderboard import status
 
 
 def main():
-    parser = argparse.ArgumentParser(description="选对手、跟踪积分、查询天梯对局和管理上榜状态。切换默认只预览。")
+    parser = argparse.ArgumentParser(description="手动天梯候选和单次挑战、查榜、历史与上榜管理。挑战和切换默认只预览。")
     commands = parser.add_subparsers(dest="action", required=True)
     current = commands.add_parser("status", help="单次查榜")
     monitor = commands.add_parser("watch", help="定次监控并去重核验新回放")
-    select = commands.add_parser("plan", help="生成候选对手清单，不开局")
+    select = commands.add_parser("plan", help="生成公开总榜清单，供本机测试，不验证手动挑战资格")
     for cmd in (current, monitor, select):
         cmd.add_argument("bot_id", type=object_id, help="Bot ID，不填版本复制 ID")
     for cmd in (monitor, select):
@@ -37,8 +38,22 @@ def main():
     summary.add_argument("--ranked-id", type=object_id, action="append", default=[],
                          help="已在平台确认计分的对局 ID。按报告区间逐个提供，可重复传参")
     summary.add_argument("--unranked-id", type=object_id, action="append", default=[])
+    lookup = commands.add_parser("opponents", help="只读查询本人的手动天梯候选和今日额度")
+    manual.arguments(lookup)
+    challenge.arguments(commands)
     ladder_control.arguments(commands)
     args = parser.parse_args()
+    if args.action == "challenge":
+        result = challenge.execute(args)
+        return {k: v for k, v in result.items() if k != "before"}
+    if args.action == "opponents":
+        try:
+            client = Session()
+        except AuthRequired:
+            if manual.temporary_profile():
+                raise ValueError("Windows 应用目录已重定向，当前看不到本机会话，请用 doctor.py 预检。") from None
+            raise
+        return manual.select(manual.roster(client, manual.target(client, args)), args)
     if args.action in ("verify", "join", "leave", "history"):
         return ladder_control.execute(args)
     if args.action == "status":
