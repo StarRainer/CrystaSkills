@@ -149,6 +149,28 @@ def search_config(path, model):
     return body + struct.pack("<I", zlib.crc32(body, zlib.crc32(model)))
 
 
+def validate_model(model):
+    """Check serialized float counts before preparing any storage resources."""
+    if len(model) < 16:
+        raise ValueError("模型文件过短")
+    magic, channels, blocks = struct.unpack_from("<8sII", model)
+    formats = {
+        b"CPAZNET1": (8, False), b"CPAZNET2": (16, False),
+        b"CPAZNET3": (8, True), b"CPAZNET4": (16, True),
+    }
+    if magic not in formats or channels not in (16, 24, 32, 48) or blocks > 64:
+        raise ValueError("请使用支持的 CrystaPly 推理权重")
+    planes, context = formats[magic]
+    if context and not blocks:
+        raise ValueError("全局特征模型至少需要一个残差块")
+    stem = (9 * planes + 1) * channels
+    residual = blocks * 2 * (9 * channels + 1) * channels
+    head = (channels + 1) * 60
+    gates = blocks * (2 * channels + 1) * 2 * channels if context else 0
+    if len(model) != 16 + 4 * (stem + residual + head + gates):
+        raise ValueError("模型长度与网络结构不匹配")
+
+
 def storage_assets(args, source):
     if not args.project or not args.runtime or args.data_version is None or len(args.model) != 1:
         raise ValueError("存储模式需要 --project、--data-version、--runtime 和一个 --model")
@@ -159,15 +181,7 @@ def storage_assets(args, source):
     if not path.is_file() or not 16 <= path.stat().st_size <= STORAGE_LIMIT - 24:
         raise ValueError("模型文件大小无效或超出存储限额")
     model = path.read_bytes()
-    magic, channels, blocks = struct.unpack_from("<8sII", model)
-    planes = {b"CPAZNET1": 8, b"CPAZNET2": 16}.get(magic)
-    if not planes or channels not in (16, 24, 32) or blocks > 64:
-        raise ValueError("请使用支持的 CrystaPly 推理权重")
-    stem = (9 * planes + 1) * channels
-    residual = blocks * 2 * (9 * channels + 1) * channels
-    head = (channels + 1) * 60
-    if len(model) != 16 + 4 * (stem + residual + head):
-        raise ValueError("模型长度与网络结构不匹配")
+    validate_model(model)
     cfg = search_config(args.runtime, model)
     assets = {folder + "/model.bin": model, folder + "/search.cfg": cfg}
     return source.replace(DATA_MARKER, binding(args.data_version)), assets

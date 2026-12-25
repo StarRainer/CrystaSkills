@@ -342,6 +342,25 @@ class DeployTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cli(deploy, "verify", out)
 
+    def test_context_and_wide_model_lengths(self):
+        for magic, inputs, extra in ((b"CPAZNET1", 8, 0), (b"CPAZNET2", 16, 0),
+                                     (b"CPAZNET3", 8, 1), (b"CPAZNET4", 16, 1)):
+            for width in (16, 24, 32, 48):
+                header = struct.pack("<8sII", magic, width, 2)
+                stem = (9 * inputs + 1) * width
+                body = 4 * (9 * width + 1) * width + 60 * (width + 1)
+                projections = extra * 2 * (4 * width * width + 2 * width)
+                raw = header + bytes(4 * (stem + body + projections))
+                deploy.validate_model(raw)
+                for bad in (raw[:-4], raw + bytes(4)):
+                    with self.assertRaises(ValueError):
+                        deploy.validate_model(bad)
+        for magic, width, depth in ((b"CPAZNET3", 16, 0), (b"CPAZNET4", 16, 0),
+                                    (b"CPAZNET5", 16, 0), (b"CPAZNET1", 17, 0)):
+            with self.assertRaises(ValueError):
+                deploy.validate_model(struct.pack("<8sII", magic, width, depth)
+                                      + bytes(4 * (73 * width + (width + 1) * 60)))
+
     def test_invalid_storage_inputs(self):
         for name in ("", ".", "..", "../x", "foo/bar", "X:\\tmp", "con", "foo bar", "a" * 49):
             with self.assertRaises(ValueError):

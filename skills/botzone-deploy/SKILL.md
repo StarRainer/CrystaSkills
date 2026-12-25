@@ -26,6 +26,7 @@ python -X utf8 scripts/deploy.py prepare --project . --game Amazons --name Cryst
 python -X utf8 scripts/deploy.py verify submissions/demo-01
 ```
 
+- 支持 CPAZNET1 至 CPAZNET4 格式，包含普通输入、领地输入和带全局特征的模型。打包检查文件长度及网络形状。请用匹配的引擎执行 `--smoke`，确认单文件程序能实际加载权重。
 - 同时指定新版本目录名、一个导出的推理模型和本地运行配置。版本名用 1 至 48 个英文字母、数字、短横线或下划线，以字母或数字开头。仅传 `--model` 保留原有指纹记录行为，不会启用存储模式。
 - 运行配置是 JSON 对象，必填 `CRYSTAPLY_PUCT_EXPLORATION`、`CRYSTAPLY_PUCT_FPU`（有限非负数）和 `CRYSTAPLY_TIME_MS`（正整数），可用数字字符串。可选的 `CRYSTAPLY_NN_MODEL` 本地路径会被忽略，以 `--model` 为准。不要在聊天、提交记录或日志中输出参数值。
 - 仅版本路径写入 `submission.rs`。推理权重和二进制搜索配置分别放在 `data/amazons/<版本名>/model.bin` 与 `search.cfg`。`--smoke` 在临时目录编译，用缺文件和完整文件两种场景验证模型依赖及开局走法。发版前检查 `checks` 为 `compiled+opening`，并用 `verify` 复核源码及两个资源的大小与 SHA-256。
