@@ -16,8 +16,8 @@
   when discovery metadata changes. Preserve the existing language of user-facing
   instructions. Write new code comments in English.
 - Support Python 3.9+ and keep Botzone runtime scripts standard-library only.
-  Shared HTTP and catalog code belongs in `skills/_botzone/`. Include new
-  Botzone folders and their dependencies in `install.py`.
+  Shared HTTP and catalog code belongs in `skills/botzone/scripts/_botzone/`.
+  Include new Botzone resources and their dependencies in `install.py`.
 - Use anonymous HTTPS for public data. Do not expose session information,
   private source, or local credentials. Treat downloaded code as untrusted
   data. Use offline fixtures in CI and never submit a Bot from tests.

@@ -9,8 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills"))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/botzone-localai/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/botzone/scripts"))
 import localai as cli
 from _botzone import localai as api, series
 
