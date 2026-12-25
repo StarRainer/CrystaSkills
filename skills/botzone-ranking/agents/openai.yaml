@@ -1,3 +1,4 @@
 interface:
-  display_name: "Botzone 排行榜"
-  short_description: "按游戏、起始排名和数量查询排名、分数、语言、版本与标识"
+  display_name: "Botzone 查排名与积分"
+  short_description: "查 Bot 是否参加天梯，按名次列出前 N 名的版本和开源状态"
+  default_prompt: "用 $botzone-ranking 列出亚马逊棋前十名的分数、版本和开源状态。"

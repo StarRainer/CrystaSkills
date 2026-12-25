@@ -38,7 +38,15 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def get(path, private=False):
+class RateLimited(ValueError):
+    """Stop a multi-request operation on a platform rate limit."""
+
+
+class RankingPage(Exception):
+    """A validated public ranklist locator. The original URL is never followed."""
+
+
+def get(path, private=False, *, timeout=20):
     """GET from one origin. Never forward a session to a redirect or public page."""
     global _last
     if not path.startswith("/") or path.startswith("//") or "\\" in path:
@@ -55,20 +63,33 @@ def get(path, private=False):
     _last = time.monotonic()
     try:
         request = Request(SITE + path, headers=headers)
-        with build_opener(NoRedirect).open(request, timeout=20) as response:
+        with build_opener(NoRedirect).open(request, timeout=timeout) as response:
             limit = 12 * 1024 * 1024
             raw = response.read(limit + 1)
             if len(raw) > limit:
                 raise ValueError("页面超出读取上限")
             return raw, response.headers
     except HTTPError as exc:
+        if exc.code == 429:
+            after = exc.headers.get("Retry-After", "")
+            exc.close()
+            wait = f"请至少等待 {after} 秒" if re.fullmatch("[0-9]{1,8}", after) else "请稍后再试"
+            raise RateLimited("平台已限流（HTTP 429），已暂停。" + wait) from None
+        target = re.fullmatch(rf"(/game/ranklist/{ID})/({ID})", path)
+        if not private and target and exc.code == 302:
+            location = exc.headers.get("Location", "").removeprefix(SITE)
+            matched = re.fullmatch(re.escape(target[1]) + r"(?:\?page=([0-9]{1,7}))?#" + target[2], location)
+            if matched:
+                exc.close()
+                raise RankingPage(int(matched[1] or 0)) from None
+        exc.close()
         raise ValueError(f"HTTP {exc.code}，请检查登录状态、资源权限或稍后再试") from None
     except (URLError, HTTPException, OSError):
         raise ValueError("无法连接 Botzone 或请求超时") from None
 
 
-def page(path, private=False):
-    return get(path, private)[0].decode("utf-8-sig")
+def page(path, private=False, *, timeout=20):
+    return get(path, private, timeout=timeout)[0].decode("utf-8-sig")
 
 
 def run(entry):

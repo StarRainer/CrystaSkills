@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _botzone import ID, SITE, get, object_id, page, run, timestamp
+from _botzone.versions import find_version, parse_versions
 from _botzone.catalog import key, select_game
 
 
@@ -79,34 +80,7 @@ def details(bot_id, private):
         raise ValueError("目标不在当前账号的个人 Bot 列表中")
     path = "/mybots/detail/" + bot_id
     result = json.loads(page(path, private))
-    bot = result.get("bot") or {}
-    if not result.get("success") or bot.get("_id") != bot_id:
-        raise ValueError("Bot 不存在、不可见或登录已失效")
-    latest = bot.get("last_version_update_at")
-    items = bot["versions"]
-    versions = []
-    for number, item in enumerate(items):
-        if not re.fullmatch(ID, item["_id"]) or item.get("ver", number) != number:
-            raise ValueError("版本 ID 或顺序异常")
-        versions.append({
-            "version": number, "version_id": item["_id"], "description": item.get("desc", ""),
-            "disabled": item.get("disabled"), "extension": item.get("extension"),
-            "updated_at": item.get("updated_at") or (latest if number == len(items) - 1 else None),
-        })
-    return {"bot_id": bot_id, "name": bot["name"], "author": bot["user"]["name"],
-            "game_id": bot["game"]["_id"], "game": bot["game"].get("name"),
-            "open_source": bot.get("opensource") is True, "latest_extension": bot.get("extension"),
-            "versions": versions, "source": SITE + path, "fetched_at": timestamp()}
-
-
-def find_version(info, query):
-    rows = info["versions"]
-    if query == "latest" and rows:
-        return rows[-1]
-    for item in rows:
-        if query in (str(item["version"]), item["version_id"]):
-            return item
-    raise ValueError(f"未找到版本 {query!r}")
+    return parse_versions(bot_id, result)
 
 
 def download(info, item, private):
@@ -138,7 +112,7 @@ def save(path, raw):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="查 Bot 的程序设置、版本历史和有权访问的源码。")
     sub = parser.add_subparsers(dest="action", required=True)
     listing = sub.add_parser("list", help="个人或公开账号 Bot 列表")
     who = listing.add_mutually_exclusive_group(required=True)
@@ -146,12 +120,14 @@ def main():
     who.add_argument("--account", type=object_id)
     listing.add_argument("--game")
     listing.add_argument("--name")
-    for name in ("versions", "source", "diff", "export"):
-        p = sub.add_parser(name)
-        p.add_argument("bot_id", type=object_id)
+    actions = {"versions": "查长时运行等设置和版本", "source": "查看或下载一版源码",
+               "diff": "比较两版源码", "export": "批量导出有权查看的源码"}
+    for name, label in actions.items():
+        p = sub.add_parser(name, help=label, description=label + "。版本可填数字版本号、复制 ID 或 latest。")
+        p.add_argument("bot_id", type=object_id, help="程序的 Bot ID")
         p.add_argument("--private", action="store_true", help="仅对自己名下的 Bot 使用已配置的会话")
         if name == "versions":
-            p.add_argument("--version")
+            p.add_argument("--version", help="只筛选版本条目，开关始终为 Bot 当前设置")
         if name == "source":
             p.add_argument("version")
             p.add_argument("--out", type=Path)

@@ -1,27 +1,45 @@
 ---
 name: botzone-deploy
-description: "把 CrystaPly Rust 工作区打成单文件，或校验 Rust、C++、Python 单文件 Bot，生成发版清单并预览。用户要求发布时通过 Botzone 网页创建或更新 Bot 并记录版本。"
+description: "打包 Botzone 单文件和模型，本地测试续弈与重启恢复。按授权网页发布，核对线上最新版、回执和已有自测。"
 ---
 
-# Botzone 打包和发版
+# Botzone 打包与发布
 
-## 本地准备
+## 先选任务
 
-以项目根目录为工作目录，用 Python 3.9+ 执行本 Skill 的 `scripts/deploy.py`，把示例中的脚本名换成绝对路径。保留同级 `../_botzone/`。Windows 的 python 为商店别名时可按 `$botzone-ranking` 的说明找到 Codex 自带的解释器。需要编译时使用当前工程的 Rust 或 G++ 工具链。
+- 只打包或本地验证，执行 `prepare`、`verify` 后停止。检查本地回执用 `status`。只看 Bot 当前的长时运行开关用 $botzone-history。
+- 核对已发版本用 `audit`，只读本地文件和公开信息。它不会登录、开局或上传。
+- 发布用[网页提交流程](references/publish.md)。沿用用户明确授权的范围和次数，分别核对资源上传、提交、自测、天梯操作。发版不包含批量备份或删除旧 Bot。
+
+## 准备提交件
+
+仅编译可信的本地源码。固定工作树、模型和配置。选择最强版时核对相同预算、换色和独立开局的成绩，说明样本局限。输出使用新目录。
 
 ```sh
-python -X utf8 scripts/deploy.py prepare --project . --game Amazons --name CrystaPly --out submissions/local-01 --smoke
-python -X utf8 scripts/deploy.py prepare --source bot.cpp --language cpp17 --game Ataxx --name Example --simple-io --out submissions/local-02
-python -X utf8 scripts/deploy.py verify submissions/local-01
+python -X utf8 .agents/skills/botzone-deploy/scripts/deploy.py prepare --project . --game Amazons --name Demo --visibility private --out submissions/demo --smoke
+python -X utf8 .agents/skills/botzone-deploy/scripts/deploy.py verify submissions/demo
 ```
 
-- `--project` 适配 CrystaPly 的 engine、games/amazons 和 botzone 三包布局。单文件模式使用 `--source`，支持 `rs`、`cpp17`、`cpp17a`、`py36`。只编译可信的本地源码。`--smoke` 会运行当前 CrystaPly 的开局样例，限已信任的本地项目。Python 使用语法检查。`--skip-check` 仅供离线预览，并明确指出未编译。
-- 明确是更新时提供 `--bot-id`，不要按同名创建副本。核对 `--description`、`--simple-io`、`--persistent`、`--visibility`。新 Bot 默认私有，更新默认保持可见性。`--model` 可重复，只记录模型指纹，模型上传另行处理。输出必须使用新的目录。
-- 返回打包文件、检查结果、目标和 `manifest.json`。用户仅要求准备、编译或预览时到此结束。准备操作没有联网发版功能。
+上例为新建普通单次运行版。独立源码改用 `--source`。神经网络常驻版、复用旧回执或检查下载请看[模型与长时运行](references/storage.md)。入口不兼容时核对工作树，不要关闭长时运行来绕过检查。
 
-## 用户要求发布时
+## 区分新建和更新
 
-1. 使用浏览器插件打开已登录的 [我的 Bot](https://www.botzone.org.cn/mybots)。核准账号、游戏、Bot 名与 ID、新建或更新、准备上传的文件及可见性。若缺少授权或目标不明确，在实际变更前补齐。不要通过页面立即生效的选项意外改变旧版本、开源状态或天梯设置。
-2. 上传前重新运行 `verify`，对照预览中的 SHA-256。如代码、目标或设置有变化，重新核对授权。创建用“创建新 Bot”，更新用指定 Bot 的加号。按照浏览器文件上传规范选择生成的源码文件和对应编译器，核对输入方式及描述。当前 CrystaPly 需要简单交互并关闭长时运行。若遇验证码，按浏览器当前授权流程处理。
-3. 仅提交一次。遇超时或结果不明，先回到版本列表检查，禁止盲目重试。分开报告上传、编译和天梯状态。未经要求不要切换天梯、禁用旧版本或开局。
-4. 用版本列表核实实际 Bot ID、数字版本号和复制 ID。执行 `record <发版目录> --bot-id <Bot ID> --version <版本号> --version-id <复制 ID>` 保存本地 `receipt.json`。该命令仅记录网页结果。已有回执时保留原件。需要复核实际源码时，按 `$botzone-history` 下载该版本并与清单比对。
+| 任务 | 检查与放行条件 |
+| --- | --- |
+| 新建 | 本地 `verify` 的 `ready_to_submit=true`。再核对登录账号和新建目标 |
+| 更新 | `prepare` 优先用 `--from-release`。先对照作者账号运行 `audit`，发现 `conflicts` 即停止。提交前重跑 `audit`，须同时满足 `phase=before_update` 和 `ready_for_update=true` |
+| 存储版 | 先核对目标再上传资源。回读前即使无冲突也不能提交。最后一次 `verify` 或 `audit` 必须带 `--download-dir`，两个文件下载完成且内容一致才继续 |
+
+`verify` 只校验本地文件和所给回读，不能证明线上版本一致。语言不兼容时报告冲突，不自动退榜、删除或重建。核对描述变更、开源状态、简单交互和长时运行设置后，只提交一次。
+
+## 核对已发布版本
+
+```sh
+python -X utf8 .agents/skills/botzone-deploy/scripts/deploy.py status submissions/demo
+python -X utf8 .agents/skills/botzone-deploy/scripts/deploy.py audit submissions/demo --author-id ACCOUNT_ID
+```
+
+- 已有回执时，`audit` 对照线上最新版。确认 `phase=published`、`metadata_match=true` 且复制 ID 一致。`remote.persistent` 是当前开关。`status` 的 `local_check=compiled+persistent` 仅证明该包通过本地续弈及重启测试。缺证据时报告未知，线上回放不能证明进程全程常驻。
+- 已有同版双方自测时可加 `--selftest MATCH_ID`。`inferred_from_play` 表示由实战推断编译成功。分开汇报版本创建、编译、运行与上榜状态。
+
+[登记回执与异常处理](references/publish.md) · [运行环境与 ID](../_botzone/usage.md)

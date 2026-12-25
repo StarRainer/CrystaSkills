@@ -4,7 +4,8 @@ import argparse
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent / "skills"
-FOLDERS = ("_botzone", "botzone-ranking", "botzone-history", "botzone-matches", "botzone-deploy")
+FOLDERS = ("_botzone", "botzone-ranking", "botzone-history", "botzone-matches", "botzone-deploy",
+           "botzone-localai", "botzone-ladder")
 
 
 def install(project, update):
@@ -14,7 +15,9 @@ def install(project, update):
     plan = []
     for folder in FOLDERS:
         for src in sorted((SOURCE / folder).rglob("*")):
-            if src.name not in ("SKILL.md", "openai.yaml") and src.suffix != ".py":
+            reference = src.suffix == ".md" and (src.parent == SOURCE / folder / "references"
+                                                 or src == SOURCE / "_botzone" / "usage.md")
+            if not reference and src.name not in ("SKILL.md", "openai.yaml") and src.suffix != ".py":
                 continue
             if not src.is_file() or src.is_symlink():
                 raise ValueError(f"Unexpected skill source {src}")

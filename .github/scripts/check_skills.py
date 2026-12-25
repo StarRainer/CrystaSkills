@@ -30,6 +30,23 @@ def validate(folder):
         for key in ("display_name", "short_description"):
             if not isinstance(interface.get(key), str) or not interface[key].strip():
                 raise ValueError(f"Missing {key} in {ui}")
+        if folder.name.startswith("botzone-"):
+            if not 25 <= len(interface["short_description"]) <= 64:
+                raise ValueError(f"Expected 25–64 characters in short_description in {ui}")
+            prompt = interface.get("default_prompt")
+            if not isinstance(prompt, str) or not re.search(rf"\${folder.name}(?![a-z0-9-])", prompt):
+                raise ValueError(f"Expected a default prompt invoking {folder.name} in {ui}")
+        return interface["display_name"]
+
+
+def check_links(installed):
+    for doc in installed.rglob("*.md"):
+        for link in re.findall(r"\]\(([^)\s]+)\)", doc.read_text(encoding="utf-8")):
+            if link.startswith(("https://", "#")):
+                continue
+            target = (doc.parent / link.partition("#")[0]).resolve()
+            if not target.is_relative_to(installed.resolve()) or not target.is_file():
+                raise ValueError(f"Invalid local link {link} in {doc}")
 
 
 def check_install(project):
@@ -45,6 +62,7 @@ def check_install(project):
                 actual = installed / expected.relative_to(SKILLS)
                 if actual.read_bytes() != expected.read_bytes():
                     raise ValueError(f"Incorrect installed file {actual}")
+    check_links(installed)
     for folder in folders:
         command = folder.name.removeprefix("botzone-") + ".py"
         script = installed / folder.name / "scripts" / command
@@ -58,8 +76,12 @@ def check_install(project):
 
 
 if __name__ == "__main__":
+    names = set()
     for folder in sorted(SKILLS.iterdir()):
         if folder.is_dir() and not folder.name.startswith(("_", ".")):
-            validate(folder)
+            name = validate(folder)
+            if name and name in names:
+                raise ValueError(f"Duplicate display name {name}")
+            names.add(name)
     with TemporaryDirectory() as tmp:
         check_install(Path(tmp))

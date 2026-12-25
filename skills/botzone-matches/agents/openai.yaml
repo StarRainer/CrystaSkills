@@ -1,3 +1,4 @@
 interface:
-  display_name: "Botzone 对局分析"
-  short_description: "按游戏和 Bot 筛选对局，解析回放并统计版本成绩与耗时"
+  display_name: "Botzone 对局回放与战绩"
+  short_description: "查输给了谁、哪一手超时，按对手和版本核对换色对局的胜负"
+  default_prompt: "用 $botzone-matches 复盘这局比赛，检查双方耗时和超时、非法落子等异常。"

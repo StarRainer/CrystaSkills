@@ -29,12 +29,16 @@ class Tables(HTMLParser):
     def __init__(self):
         super().__init__()
         self.rows = []
+        self.last_pages = {}
+        self.page_link = None
         self.row = None
         self.in_cell = False
         self.ext = False
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
+        if tag == "a":
+            self.page_link = re.fullmatch(rf"/game/ranklist/({ID})\?page=([0-9]{{1,7}})", attr.get("href") or "")
         if tag == "tr":
             self.row = Row(bot_id=attr.get("data-botid", ""))
             self.in_cell = False
@@ -60,12 +64,16 @@ class Tables(HTMLParser):
                     self.row.copy_id = match[1]
 
     def handle_data(self, data):
+        if self.page_link and data.strip() == "»":
+            self.last_pages[self.page_link[1]] = int(self.page_link[2])
         if self.in_cell and self.ext:
             self.row.extension = data.strip().lstrip(".")
         if self.in_cell:
             self.row.cells[-1] += data
 
     def handle_endtag(self, tag):
+        if tag == "a":
+            self.page_link = None
         if tag == "span":
             self.ext = False
         if tag in ("td", "th", "tr"):
@@ -76,10 +84,12 @@ class Tables(HTMLParser):
             self.row = None
 
 
-def fetch(path):
+def fetch(path, *, last_pages=None):
     parser = Tables()
     parser.feed(page(path))
     parser.close()
+    if last_pages is not None:
+        last_pages.update(parser.last_pages)
     return parser.rows
 
 

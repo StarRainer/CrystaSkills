@@ -1,3 +1,4 @@
 interface:
-  display_name: "Botzone 历史版本"
-  short_description: "查询个人和公开 Bot，查看历史版本、下载源码并比较版本差异"
+  display_name: "Botzone 线上设置、版本与源码"
+  short_description: "查线上长时运行开关和历史版本，比较源码。重启恢复需本地验证"
+  default_prompt: "用 $botzone-history 看看这个 Bot 有没有开启长时运行，再列出最近两个版本。"
