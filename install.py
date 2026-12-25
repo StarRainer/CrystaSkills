@@ -6,7 +6,7 @@ from tempfile import mkdtemp
 
 SOURCE = Path(__file__).resolve().parent / "skills" / "botzone"
 LEGACY = ("ranking", "ladder", "matches", "localai", "history", "deploy")
-COMMANDS = ("auth", "doctor", *LEGACY)
+COMMANDS = ("auth", "doctor", "storage", *LEGACY)
 
 
 def local(path):

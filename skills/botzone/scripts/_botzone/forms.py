@@ -20,7 +20,9 @@ def mode(parser):
 
 
 def multipart(fields, field, name, contents):
-    if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
+    if field != "file" and not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
+        raise ValueError("无效的文件名")
+    if not name or not name.isprintable() or name in (".", "..") or re.search(r'["/\\]', name):
         raise ValueError("无效的文件名")
     boundary = secrets.token_hex(24)
     parts = []

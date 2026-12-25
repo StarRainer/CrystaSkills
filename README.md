@@ -13,7 +13,8 @@
 | 查败局、超时，核验换色战绩 | [对局回放](skills/botzone/references/matches.md) |
 | 本机程序与线上 Bot 换色，预览、查进度或续跑 | [本机对战](skills/botzone/references/localai.md) |
 | 查线上设置、版本或源码差异 | [版本与源码](skills/botzone/references/history.md) |
-| 登记项目成品、管理存储、新建与更新版本、核对发布结果 | [成品登记与发布](skills/botzone/references/deploy.md) |
+| 查容量、浏览或创建目录、上传、下载和校验文件 | [账号存储](skills/botzone/references/storage.md) |
+| 登记项目成品、新建与更新版本、核对发布结果 | [成品登记与发布](skills/botzone/references/deploy.md) |
 
 ## 安装与升级
 
