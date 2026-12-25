@@ -43,6 +43,10 @@ class Sessions(unittest.TestCase):
             self.assertTrue(cli(auth, "logout")["external"])
         self.assertFalse(s.location().exists())
 
+    def test_null_device_is_not_a_credential_terminal(self):
+        with open(os.devnull) as null, patch("sys.stdin", null):
+            self.assertFalse(s.interactive())
+
     def test_login_requires_interactive_input(self):
         with patch("sys.stdin.isatty", return_value=False), patch.object(s, "request") as http:
             with self.assertRaises(ValueError):

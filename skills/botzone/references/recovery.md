@@ -2,7 +2,7 @@
 
 ## 开局前
 
-- Botzone 账号需启用本地 AI。`--account` 可由本机 `BOTZONE_USER_ID` 提供。实际开局时仅使用预配置的 `BOTZONE_LOCALAI_KEY` 或可信终端的隐藏输入。更改账号设置、重置密钥另需授权。
+- Botzone 账号需启用本地 AI。`--account` 可由本机 `BOTZONE_USER_ID` 提供。实际开局或续跑时按账号[读取 LocalAI 密钥](localai.md)。更改账号设置、重置密钥另需授权。
 - `--ladder-plan` 只用于 `run --dry-run`。清单作者必须匹配账号，脚本复核游戏、对手和版本。不手改 `lineup.json`。恢复时不刷新榜单，游戏、引擎、外部模型和配置均应与原计划一致。
 - 预览后按[原目录恢复](localai.md)，不要把预览命令去掉参数再跑一次。
 

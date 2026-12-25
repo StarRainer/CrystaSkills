@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/botzone/scripts"))
 import localai as cli
-from _botzone import localai as api, series
+from _botzone import localai as api, localai_auth, series
 
 ACCOUNT, GAME, BOT, COPY, MID = [char * 24 for char in "abcde"]
 SAMPLE = {"game": "Amazons", "game_id": GAME}
@@ -77,8 +77,17 @@ class ProtocolTests(unittest.TestCase):
             with patch.object(subprocess, "run", return_value=Mock(stdout=MOVE.encode())) as proc:
                 self.assertEqual(api.decide("bot", [], FIRST, "amazons", 1500), MOVE)
                 self.assertFalse(any(k.startswith("BOTZONE_") for k in proc.call_args.kwargs["env"]))
-            self.assertEqual(api.credential(), marker)
+            self.assertEqual(localai_auth.credential(ACCOUNT), marker)
             self.assertNotIn("BOTZONE_LOCALAI_KEY", os.environ)
+
+    def test_refused_access_is_distinct_from_transport_and_cooldown(self):
+        client = api.Client(ACCOUNT, "mockOnly")
+        for code in (401, 403):
+            with patch.object(client, "_request", return_value=(code, "mockOnly", None)):
+                for call in (lambda: client.create("Amazons", 0, COPY), lambda: client.poll(MID)):
+                    with self.assertRaisesRegex(PermissionError, "密钥") as denied:
+                        call()
+                    self.assertNotIn("mockOnly", str(denied.exception))
 
     def test_adapters(self):
         self.assertEqual(api.engine_input([(FIRST, MOVE)], WHITE, "amazons"), f"2\n{FIRST}\n{MOVE}\n{WHITE}\n")
@@ -102,7 +111,7 @@ class SeriesTests(unittest.TestCase):
         block = patch("http.client.HTTPSConnection.connect", side_effect=AssertionError("no network"))
         block.start()
         self.addCleanup(block.stop)
-        env = patch.dict(os.environ, {"BOTZONE_LOCALAI_KEY": "mockOnly"})
+        env = patch.dict(os.environ, {"BOTZONE_LOCALAI_KEY": "mockOnly", "BOTZONE_USER_ID": ACCOUNT})
         env.start()
         self.addCleanup(env.stop)
 
@@ -110,6 +119,21 @@ class SeriesTests(unittest.TestCase):
         with patch.object(series, "query", return_value={**SAMPLE, "bots": entries}), \
                 patch.object(cli, "credential", side_effect=AssertionError("preview requested credentials")):
             return command(*self.args, "--top", len(entries), "--pairs", pairs, "--dry-run")
+
+    def test_missing_key_never_starts_a_match_or_consumes_a_pause(self):
+        with patch.object(cli, "credential", side_effect=ValueError("LOCALAI_KEY_REQUIRED")) as key, \
+                patch.object(cli, "Client") as remote, \
+                patch.object(series, "query", return_value={**SAMPLE, "bots": [ENTRY]}):
+            with self.assertRaisesRegex(ValueError, "LOCALAI_KEY_REQUIRED"):
+                command(*self.args, "--top", 1)
+            self.assertFalse(self.out.exists())
+            self.preview()
+            command("stop", self.out)
+            with self.assertRaisesRegex(ValueError, "LOCALAI_KEY_REQUIRED"):
+                command(*self.resume)
+            self.assertTrue(command("status", self.out)["stop_requested"])
+            self.assertEqual([c.args for c in key.call_args_list], [(ACCOUNT,), (ACCOUNT,)])
+            remote.assert_not_called()
 
     def test_two_complete_pairs_per_opponent(self):
         result = self.preview([ENTRY, dict(ENTRY, rank=2, bot_id="1"*24, copy_id="2"*24)], 2)
@@ -190,6 +214,20 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual(series.Series(self.out, self.exe, remote, current).run()["finished"], 1)
         self.assertEqual(remote.create.call_count, 1)
 
+    def test_second_stop_during_auth_preserves_the_new_pause(self):
+        self.preview()
+        command("stop", self.out)
+
+        def request_stop(account):
+            self.assertEqual(account, ACCOUNT)
+            command("stop", self.out)
+            return "mockOnly"
+
+        with patch.object(cli, "credential", side_effect=request_stop), patch.object(cli, "Client") as client:
+            self.assertEqual(command(*self.resume)["finished"], 0)
+            client.return_value.create.assert_not_called()
+        self.assertTrue(command("status", self.out)["stop_requested"])
+
     def test_manifest_tampering_and_exclusive_run(self):
         self.preview()
         with series.exclusive(self.out):
@@ -204,7 +242,8 @@ class SeriesTests(unittest.TestCase):
         self.preview()
         remote = Mock()
 
-        def stop():
+        def stop(account):
+            self.assertEqual(account, ACCOUNT)
             command("stop", self.out)
             return "mockOnly"
 
@@ -213,7 +252,7 @@ class SeriesTests(unittest.TestCase):
         digest = series.fingerprint(self.exe)
 
         def interrupt(_):
-            stop()
+            stop(ACCOUNT)
             return digest
 
         with patch.object(cli, "Client", return_value=remote), patch.object(series, "fingerprint", side_effect=interrupt):

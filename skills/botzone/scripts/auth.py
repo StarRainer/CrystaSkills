@@ -12,8 +12,14 @@ from _botzone import run, session
 from _botzone.session import AuthRequired, Session, login
 
 
+class AuthParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse may otherwise echo misplaced credentials in diagnostics.
+        super().error("请核对命令（见 --help）。密码只能在终端提示时输入。")
+
+
 def main():
-    cli = argparse.ArgumentParser(description="Botzone 本机会话。登录仅在交互终端读取，密码不落盘。")
+    cli = AuthParser(description="Botzone 本机会话。登录仅在交互终端读取，密码不落盘。")
     sub = cli.add_subparsers(dest="action", required=True)
     sub.add_parser("login", help="在本机登录并保存已核实的会话")
     sub.add_parser("status", help="检查本机是否有会话，不联网")
@@ -28,7 +34,7 @@ def main():
     if action == "login":
         if external:
             raise ValueError("BOTZONE_COOKIE 优先于保存的会话，先在当前终端取消该环境变量。")
-        if not sys.stdin.isatty():
+        if not session.interactive():
             raise ValueError("请在本人终端交互登录。")
         try:
             with warnings.catch_warnings():
