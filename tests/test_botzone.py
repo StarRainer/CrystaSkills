@@ -195,6 +195,51 @@ class DeployTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli(deploy, "verify", out)
 
+    def test_release_description_and_independent_status(self):
+        with TemporaryDirectory() as tmp:
+            src = Path(tmp) / "demo.py"
+            out = Path(tmp) / "release"
+            src.write_text("print(1)", encoding="utf8")
+            args = ["prepare", "--source", src, "--out", out, "--game", "Ataxx", "--name", "Demo"]
+            for bad in ("", "  ", "x" * 101):
+                with self.assertRaises(ValueError):
+                    cli(deploy, *args, "--description", bad)
+            prepared = cli(deploy, *args)
+            self.assertEqual(prepared["description"], "Ataxx")
+            self.assertTrue(prepared["ready_to_submit"])
+            self.assertFalse(cli(deploy, "status", out)["created"])
+            observe = ["observe", out, "--version-id", VER]
+            with self.assertRaises(ValueError):
+                cli(deploy, *observe, "--compilation", "passed")
+            record = ["record", out, "--bot-id", BOT, "--version", 0, "--version-id", VER]
+            receipt = cli(deploy, *record)
+            self.assertTrue(receipt["created"])
+            self.assertEqual(receipt["compilation"], "unknown")
+            self.assertEqual(receipt["runtime"], "unknown")
+            with self.assertRaises(FileExistsError):
+                cli(deploy, *record)
+            with self.assertRaises(ValueError):
+                cli(deploy, "observe", out, "--version-id", GAME, "--compilation", "passed")
+            with self.assertRaises(ValueError):
+                cli(deploy, *observe, "--runtime", "passed")
+            cli(deploy, *observe, "--compilation", "pending")
+            compiled = cli(deploy, *observe, "--compilation", "passed")
+            self.assertEqual(compiled["runtime"], "unknown")
+            status = cli(deploy, *observe, "--runtime", "failed", "--match-id", GAME)
+            self.assertEqual(status["match_id"], GAME)
+            self.assertEqual(status["runtime"], "failed")
+            self.assertEqual(status["compilation"], "passed")
+            self.assertEqual(status["observations"], 3)
+            self.assertEqual(status, cli(deploy, "status", out))
+            self.assertEqual(receipt, json.loads((out / "receipt.json").read_text(encoding="utf8")))
+            manifest = out / "manifest.json"
+            data = json.loads(manifest.read_text(encoding="utf8"))
+            data["description"] = " "
+            manifest.write_text(json.dumps(data), encoding="utf8")
+            old = cli(deploy, "verify", out)
+            self.assertFalse(old["description_valid"])
+            self.assertFalse(old["ready_to_submit"])
+
     def test_storage_release_and_readback(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -249,7 +294,42 @@ class DeployTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cli(deploy, "verify", out)
                 file.write_bytes(original)
-            self.assertTrue(cli(deploy, *verify, root)["downloads_match"])
+            self.assertEqual(prepared["download_status"], "unchecked")
+            self.assertFalse(prepared["ready_to_submit"])
+            complete = cli(deploy, *verify, root)
+            self.assertTrue(complete["downloads_match"])
+            self.assertTrue(complete["content_matches"])
+            self.assertFalse(complete["ready_to_submit"])  # --skip-check was used
+            self.assertEqual(complete["download_status"], "complete")
+            cfg = root / "search.cfg"
+            pending = cfg.with_suffix(".cfg.crdownload")
+            cfg.unlink()
+            pending.write_bytes(expected)
+            checks = cli(deploy, *verify, root)
+            self.assertTrue(checks["content_matches"])
+            self.assertFalse(checks["downloads_match"])
+            self.assertFalse(checks["ready_to_submit"])
+            self.assertEqual(checks["download_status"], "pending")
+            pending.write_bytes(expected[:8])
+            self.assertFalse(cli(deploy, *verify, root)["content_matches"])
+            pending.write_bytes(expected)
+            unnamed = root / "Unconfirmed 123.crdownload"
+            pending.unlink()
+            unnamed.write_bytes(expected)
+            with self.assertRaises(ValueError):
+                cli(deploy, *verify, root)
+            with self.assertRaises(ValueError):
+                cli(deploy, *verify, root, "--config-download", "../" + unnamed.name)
+            chosen = cli(deploy, *verify, root, "--config-download", unnamed.name)
+            self.assertTrue(chosen["content_matches"])
+            self.assertEqual(chosen["download_status"], "pending")
+            self.assertFalse(chosen["downloads_match"])
+            self.assertTrue(unnamed.exists())
+            unnamed.unlink()
+            cfg.write_bytes(expected)
+            compiled = dict(prepared, checks="compiled+opening")
+            self.assertTrue(deploy.preflight(compiled, {"downloads_match": True})["ready_to_submit"])
+            self.assertFalse(deploy.preflight(compiled, {"downloads_match": False})["ready_to_submit"])
             (root / "search.cfg").write_bytes(expected[::-1])
             with self.assertRaises(ValueError):
                 cli(deploy, *verify, root)

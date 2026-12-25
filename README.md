@@ -8,7 +8,7 @@
 | [botzone-history](skills/botzone-history/SKILL.md) | 查 Bot、版本列表、源码、差异和批量导出 |
 | [botzone-localai](skills/botzone-localai/SKILL.md) | 本地引擎对战线上 Bot，安排换色、暂停和恢复 |
 | [botzone-matches](skills/botzone-matches/SKILL.md) | 筛选公开对局、解析回放、按对手版本和执色生成批量战报 |
-| [botzone-deploy](skills/botzone-deploy/SKILL.md) | 单文件打包、模型和搜索配置分离、存储文件回读核验与网页发版记录 |
+| [botzone-deploy](skills/botzone-deploy/SKILL.md) | 打包并分离模型与搜索配置、核验回读、记录发版及线上编译和运行状态 |
 
 使用 Python 3.9 或更高版本。脚本只依赖标准库，统一输出 JSON。查询和预览无需安装额外的 Python 包。编译 Rust 或 C++ 源码时需要对应编译器。
 

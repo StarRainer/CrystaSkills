@@ -14,7 +14,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from _botzone import object_id, run, timestamp
+from _botzone import ID, object_id, run, timestamp
 
 LIMIT = 4 * 1024 * 1024
 SUFFIX = {"rs": ".rs", "cpp17": ".cpp", "cpp17a": ".cpp", "py36": ".py"}
@@ -244,8 +244,9 @@ def write_json(path, obj):
 
 
 def prepare(args):
-    if not 3 <= len(args.name.strip()) <= 18 or len(args.description) > 100:
-        raise ValueError("Bot 名需 3 至 18 个字符，描述最多 100 个字符")
+    args.description = (args.game if args.description is None else args.description).strip()
+    if not 3 <= len(args.name.strip()) <= 18 or not 1 <= len(args.description) <= 100:
+        raise ValueError("Bot 名需 3 至 18 个字符，描述不能为空且最多 100 个字符")
     if not args.game.strip():
         raise ValueError("请指定游戏")
     if args.out.exists():
@@ -290,17 +291,58 @@ def prepare(args):
         write_assets(args.out, assets)
     (args.out / artifact).write_bytes(data)
     write_json(args.out / "manifest.json", manifest)
-    return {**manifest, "path": str((args.out / artifact).resolve())}
+    return preflight({**manifest, "path": str((args.out / artifact).resolve())})
 
 
-def verify_downloads(download_dir, manifest):
+PENDING_SUFFIXES = (".crdownload", ".part", ".tmp")
+
+
+def verify_downloads(folder, download_dir, manifest, names):
     if not manifest.get("storage"):
         raise ValueError("此发版没有存储文件")
+    if not download_dir.is_dir():
+        raise ValueError("请指定独立的回读目录")
+    files = {}
     for item in manifest["storage"]:
-        path = download_dir / Path(item["path"]).name
-        if (path.is_symlink() or not path.is_file() or path.stat().st_size != item["bytes"]
-                or digest(path.read_bytes()) != item["sha256"]):
+        name = Path(item["path"]).name
+        supplied = names.get(name)
+        if supplied:
+            if (Path(supplied).name != supplied or "/" in supplied or "\\" in supplied or ":" in supplied
+                    or (supplied != name and not supplied.lower().endswith(PENDING_SUFFIXES))):
+                raise ValueError("请指定回读目录内的原文件名或浏览器临时文件名")
+            path = download_dir / supplied
+        else:
+            candidates = [download_dir / (name + suffix) for suffix in ("", *PENDING_SUFFIXES)]
+            found = [p for p in candidates if p.is_file()]
+            if len(found) != 1:
+                raise ValueError("回读目录缺少文件或存在多个候选，请核实本次下载")
+            path = found[0]
+        if path.is_symlink() or not path.is_file() or path.samefile(folder / item["path"]):
+            raise ValueError("请使用单独下载的文件，不能用原始文件或链接代替")
+        pending = path.suffix.lower() in PENDING_SUFFIXES
+        match = path.stat().st_size == item["bytes"] and digest(path.read_bytes()) == item["sha256"]
+        if not match and not pending:
             raise ValueError("回读的存储文件与清单不匹配")
+        files[name] = {"pending": pending, "content_matches": match}
+    complete = not any(f["pending"] for f in files.values())
+    return {"download_status": "complete" if complete else "pending", "downloads_match": complete,
+            "content_matches": all(f["content_matches"] for f in files.values()), "download_checks": files}
+
+
+def preflight(manifest, downloads=None):
+    result = dict(manifest)
+    description = result.get("description")
+    ok = isinstance(description, str) and bool(description.strip()) and len(description) <= 100
+    result["description_valid"] = ok
+    storage = bool(result.get("storage"))
+    result.update(downloads or {"download_status": "unchecked" if storage else "not_required",
+                                "content_matches": None, "downloads_match": None})
+    if storage:
+        ok = ok and result["checks"] == "compiled+opening" and result["downloads_match"] is True
+    else:
+        ok = ok and result["checks"] in ("compiled", "compiled+opening", "python3.6-syntax")
+    result["ready_to_submit"] = ok
+    return result
 
 
 def verify(folder):
@@ -313,11 +355,65 @@ def verify(folder):
     if digest(data) != manifest["sha256"] or len(data) != manifest["bytes"]:
         raise ValueError("提交文件已变化，请重新打包并核对")
     verify_storage(folder, manifest, data)
-    return {**manifest, "path": str(artifact.resolve())}
+    return preflight({**manifest, "path": str(artifact.resolve())})
+
+
+def release_status(folder, verified):
+    """Read only local, manually attested evidence. Never infer platform results from local builds."""
+    result = {"created": False, "compilation": "unknown", "runtime": "unknown",
+              "match_id": None, "local_check": verified["checks"], "observations": 0}
+    receipt_path = folder / "receipt.json"
+    if not receipt_path.exists():
+        return result
+    receipt = json.loads(receipt_path.read_text(encoding="utf8"))
+    if (receipt["sha256"] != verified["sha256"] or receipt.get("storage") != verified.get("storage")
+            or receipt.get("data_version") != verified.get("data_version")
+            or verified["bot_id"] not in (None, receipt["bot_id"])
+            or not re.fullmatch(ID, receipt["version_id"]) or not re.fullmatch(ID, receipt["bot_id"])
+            or type(receipt["version"]) is not int or receipt["version"] < 0):
+        raise ValueError("发版回执与当前清单不符")
+    result.update(created=True, origin="manual", bot_id=receipt["bot_id"],
+                  version=receipt["version"], version_id=receipt["version_id"])
+    log = folder / "observations.jsonl"
+    if log.is_file():
+        with log.open(encoding="utf8") as stream:
+            for line in stream:
+                row = json.loads(line)
+                stage, state = row["stage"], row["state"]
+                if (not line.endswith("\n") or row["version_id"] != receipt["version_id"]
+                        or stage not in ("compilation", "runtime") or state not in ("passed", "failed", "pending")):
+                    raise ValueError("后续核验记录无效")
+                if stage == "runtime":
+                    if state == "pending" or not re.fullmatch(ID, row["match_id"]):
+                        raise ValueError("线上运行记录缺少对局 ID")
+                    result["match_id"] = row["match_id"]
+                result[stage] = state
+                result["observations"] += 1
+    return result
+
+
+def observe(args, verified):
+    previous = release_status(args.folder, verified)
+    if not previous["created"] or previous["version_id"] != args.version_id:
+        raise ValueError("请先确认发版回执和复制 ID")
+    if bool(args.runtime) != bool(args.match_id):
+        raise ValueError("--runtime 与真实线上对局的 --match-id 必须同时提供")
+    row = {"version_id": args.version_id, "recorded_at": timestamp(), "origin": "manual",
+           "stage": "runtime" if args.runtime else "compilation", "state": args.runtime or args.compilation,
+           "match_id": args.match_id}
+    log = args.folder / "observations.jsonl"
+    if log.is_symlink():
+        raise ValueError("禁止写入链接")
+    with log.open("a", encoding="utf8") as stream:
+        stream.write(json.dumps(row, ensure_ascii=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    return release_status(args.folder, verified)
 
 
 def main():
     os.environ.pop("BOTZONE_COOKIE", None)
+    os.environ.pop("BOTZONE_LOCALAI_KEY", None)
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="action", required=True)
     pack = sub.add_parser("prepare")
@@ -327,7 +423,7 @@ def main():
     pack.add_argument("--game", required=True)
     pack.add_argument("--name", required=True)
     pack.add_argument("--bot-id", type=object_id, help="更新已有 Bot 时必填")
-    pack.add_argument("--description", default="")
+    pack.add_argument("--description", help="非空的公开描述，省略时用游戏名")
     pack.add_argument("--language", choices=SUFFIX)
     pack.add_argument("--model", type=Path, action="append", default=[])
     pack.add_argument("--data-version", help="CrystaPly 存储模式的独立版本目录名")
@@ -341,6 +437,17 @@ def main():
     check = sub.add_parser("verify")
     check.add_argument("folder", type=Path)
     check.add_argument("--download-dir", type=Path, help="复核网页回读的 model.bin 和 search.cfg")
+    check.add_argument("--model-download", help="回读目录中的模型文件名，可供核对浏览器临时文件")
+    check.add_argument("--config-download", help="回读目录中的配置文件名，可供核对浏览器临时文件")
+    status = sub.add_parser("status", help="查看本地保存的发版、编译和运行证据")
+    status.add_argument("folder", type=Path)
+    evidence = sub.add_parser("observe", help="在本地追加人工核实的线上状态")
+    evidence.add_argument("folder", type=Path)
+    evidence.add_argument("--version-id", type=object_id, required=True)
+    event = evidence.add_mutually_exclusive_group(required=True)
+    event.add_argument("--compilation", choices=["pending", "passed", "failed"])
+    event.add_argument("--runtime", choices=["passed", "failed"])
+    evidence.add_argument("--match-id", type=object_id)
     record = sub.add_parser("record", help="本地记录已经在网页确认的发版结果")
     record.add_argument("folder", type=Path)
     record.add_argument("--bot-id", type=object_id, required=True)
@@ -354,17 +461,21 @@ def main():
             cli.error("新 Bot 请指定 private 或 public")
         return prepare(args)
     verified = verify(args.folder)
+    if args.action == "status":
+        return release_status(args.folder, verified)
+    if args.action == "observe":
+        return observe(args, verified)
     if args.action == "verify":
         if args.download_dir is not None:
-            if "storage" in verified and args.download_dir.resolve() == (
-                    args.folder / storage_path(verified["data_version"])).resolve():
-                raise ValueError("请另存回读文件，不能用原始目录代替")
-            verify_downloads(args.download_dir, verified)
-            verified["downloads_match"] = True
+            names = {"model.bin": args.model_download, "search.cfg": args.config_download}
+            return preflight(verified, verify_downloads(args.folder, args.download_dir, verified, names))
+        if args.model_download or args.config_download:
+            raise ValueError("指定回读文件名时需要 --download-dir")
         return verified
     if args.version < 0 or verified["bot_id"] not in (None, args.bot_id):
         raise ValueError("版本号或 Bot ID 不正确")
-    receipt = {"bot_id": args.bot_id, "version": args.version, "version_id": args.version_id,
+    receipt = {"created": True, "compilation": "unknown", "runtime": "unknown",
+               "bot_id": args.bot_id, "version": args.version, "version_id": args.version_id,
                "sha256": verified["sha256"], "recorded_at": timestamp(), "origin": "manual"}
     if "storage" in verified:
         receipt.update(data_version=verified["data_version"], storage=verified["storage"])
