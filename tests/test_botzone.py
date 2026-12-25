@@ -10,6 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills'))
+from _botzone import NoRedirect, get
+from _botzone.catalog import Row, Tables, resolve
+
 ROOT = Path(__file__).resolve().parents[1]
 BOT = "a" * 24
 GAME = "b" * 24
@@ -26,8 +30,6 @@ def skill(name):
 
 
 ranking, history, matches, deploy = map(skill, ["ranking", "history", "matches", "deploy"])
-from _botzone import NoRedirect, get
-from _botzone.catalog import Row, Tables, resolve
 
 
 def cli(module, *args):
