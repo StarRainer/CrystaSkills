@@ -1,0 +1,3 @@
+interface:
+  display_name: "Botzone 对局分析"
+  short_description: "按游戏和 Bot 筛选对局，解析回放并统计版本成绩与耗时"
