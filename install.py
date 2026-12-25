@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent / "skills"
-FOLDERS = ("_botzone", "botzone-ranking", "botzone-history", "botzone-matches", "botzone-deploy")
+FOLDERS = ("_botzone", "botzone-ranking", "botzone-history", "botzone-matches", "botzone-deploy", "botzone-localai")
 
 
 def install(project, update):

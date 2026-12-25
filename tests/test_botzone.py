@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills'))
-from _botzone import NoRedirect, get
+from _botzone import NoRedirect, get, leaderboard
 from _botzone.catalog import Row, Tables, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,19 +67,19 @@ class RankingTests(unittest.TestCase):
         <td>1000</td><td>x &amp; y</td><td itemprop="version">0</td>
         <td><button name="btnViewSource" class="disabled"><span class="ext">.rs</span></button>
         <button class="btnCopyID" onclick="Botzone.copy('{VER}')"></button></td></tr>""")
-        first, = ranking.leaders(table.rows, 1)
+        first, = leaderboard.leaders(table.rows, 1)
         self.assertEqual((first["extension"], first["author_id"], first["description"]), ("rs", GAME, "x & y"))
         self.assertFalse(first["open_source"])
         self.assertEqual((first["bot_id"], first["copy_id"]), (BOT, VER))
 
     def test_cross_page_and_invalid_rank(self):
         pages = [[item(i) for i in range(1, 31)], [item(31)]]
-        with patch.object(ranking, "select_game", return_value={"game_id": GAME}), \
-                patch.object(ranking, "fetch", side_effect=pages):
+        with patch.object(leaderboard, "select_game", return_value={"game_id": GAME}), \
+                patch.object(leaderboard, "fetch", side_effect=pages):
             data = ranking.query(GAME, 3, start=30)
             self.assertEqual([b["rank"] for b in data["bots"]], [30, 31])
         with self.assertRaises(ValueError):
-            ranking.leaders([item(3)], 1)
+            leaderboard.leaders([item(3)], 1)
 
 
 class HistoryTests(unittest.TestCase):

@@ -38,7 +38,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def get(path, private=False):
+def get(path, private=False, *, timeout=20):
     """GET from one origin. Never forward a session to a redirect or public page."""
     global _last
     if not path.startswith("/") or path.startswith("//") or "\\" in path:
@@ -55,7 +55,7 @@ def get(path, private=False):
     _last = time.monotonic()
     try:
         request = Request(SITE + path, headers=headers)
-        with build_opener(NoRedirect).open(request, timeout=20) as response:
+        with build_opener(NoRedirect).open(request, timeout=timeout) as response:
             limit = 12 * 1024 * 1024
             raw = response.read(limit + 1)
             if len(raw) > limit:
@@ -67,8 +67,8 @@ def get(path, private=False):
         raise ValueError("无法连接 Botzone 或请求超时") from None
 
 
-def page(path, private=False):
-    return get(path, private)[0].decode("utf-8-sig")
+def page(path, private=False, *, timeout=20):
+    return get(path, private, timeout=timeout)[0].decode("utf-8-sig")
 
 
 def run(entry):
