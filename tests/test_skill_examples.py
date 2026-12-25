@@ -32,28 +32,29 @@ def parse_example(module, argv):
 
 
 class SkillExamples(unittest.TestCase):
-    def examples(self, folder):
-        name = folder.name.removeprefix("botzone-")
-        module = skill(name)
-        examples = []
-        for doc in sorted(folder.rglob("*.md")):
+    @classmethod
+    def setUpClass(cls):
+        folder = ROOT / "skills/botzone"
+        modules = {p.name: skill(p.stem) for p in (folder / "scripts").glob("*.py")}
+        cls.commands = {name: [] for name in modules}
+        for doc in sorted((folder / "references").glob("*.md")):
             for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
-                if line.startswith("python "):
-                    with self.subTest(doc=doc, line=number):
-                        tokens = shlex.split(line)
-                        self.assertEqual(tokens[:4], [
-                            "python", "-X", "utf8", f".agents/skills/{folder.name}/scripts/{name}.py"])
-                        argv = [IDS.get(token, token) for token in tokens[3:]]
-                        examples.append(parse_example(module, argv))
-        return examples
+                if not line.startswith("python "):
+                    continue
+                tokens = shlex.split(line)
+                name = tokens[3].rsplit("/", 1)[-1]
+                expected = ["python", "-X", "utf8", f".agents/skills/botzone/scripts/{name}"]
+                if tokens[:4] != expected or name not in modules:
+                    raise AssertionError(f"Unknown entry point at {doc}:{number}")
+                argv = [IDS.get(token, token) for token in tokens[3:]]
+                cls.commands[name].append(parse_example(modules[name], argv))
 
     def test_documented_arguments(self):
-        for folder in sorted((ROOT / "skills").glob("botzone-*")):
-            with self.subTest(skill=folder.name):
-                self.assertTrue(self.examples(folder), "Missing example")
+        for name, examples in self.commands.items():
+            self.assertTrue(examples, f"Missing example for {name}")
 
     def test_closed_source_update_example(self):
-        commands = self.examples(ROOT / "skills/botzone-deploy")
+        commands = self.commands["deploy.py"]
         updates = [a for a in commands if a.action == "prepare" and a.from_release]
         self.assertTrue(updates)
         for update in updates:
@@ -66,7 +67,7 @@ class SkillExamples(unittest.TestCase):
 
     def test_previews_and_resume_use_the_same_plan(self):
         preview = checked = None
-        for args in self.examples(ROOT / "skills/botzone-localai"):
+        for args in self.commands["localai.py"]:
             if args.action == "run":
                 self.assertTrue(args.dry_run and args.account)
                 preview, checked = args, None

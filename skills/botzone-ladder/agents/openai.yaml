@@ -1,4 +1,0 @@
-interface:
-  display_name: "Botzone 选天梯对手与跟踪积分"
-  short_description: "选榜首、上一名、下一名或榜尾，跟踪积分变化，不发起挑战"
-  default_prompt: "用 $botzone-ladder 帮我找排在我的 Bot 上一名的对手，只选人，不开局。"

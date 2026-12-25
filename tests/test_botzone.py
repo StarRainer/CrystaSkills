@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/botzone/scripts'))
 from _botzone import NoRedirect, get, leaderboard
 from _botzone.catalog import Row, Tables, resolve
 
@@ -24,7 +24,7 @@ MID = "d" * 24
 
 
 def skill(name):
-    path = ROOT / "skills" / ("botzone-" + name) / "scripts" / (name + ".py")
+    path = ROOT / "skills/botzone/scripts" / (name + ".py")
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Botzone 助手"
+  short_description: "查榜选人、复盘对局、安排本机换色测试，管理版本和发布"
+  default_prompt: "用 $botzone 查一下我的 Bot 排第几、多少分，再找上一名对手，先别开局。"
