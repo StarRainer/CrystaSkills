@@ -7,7 +7,7 @@
 | [botzone-ranking](skills/botzone-ranking/SKILL.md) | 查游戏、排行区间、作者和版本 ID |
 | [botzone-history](skills/botzone-history/SKILL.md) | 查 Bot、版本列表、源码、差异和批量导出 |
 | [botzone-matches](skills/botzone-matches/SKILL.md) | 筛选公开对局、解析回放和统计胜负与耗时 |
-| [botzone-deploy](skills/botzone-deploy/SKILL.md) | 打包、编译检查、提交预览和网页发版记录 |
+| [botzone-deploy](skills/botzone-deploy/SKILL.md) | 单文件打包、模型和搜索配置分离、存储文件回读核验与网页发版记录 |
 
 使用 Python 3.9 或更高版本。脚本只依赖标准库，统一输出 JSON。查询和预览无需安装额外的 Python 包。编译 Rust 或 C++ 源码时需要对应编译器。
 

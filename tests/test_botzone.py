@@ -3,8 +3,10 @@
 import importlib.util
 import json
 import os
+import struct
 import sys
 import unittest
+import zlib
 from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -192,6 +194,85 @@ class DeployTests(unittest.TestCase):
             Path(result["path"]).write_bytes(b"new")
             with self.assertRaises(ValueError):
                 cli(deploy, "verify", out)
+
+    def test_storage_release_and_readback(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "submission"
+            for crate in ("engine", "games/amazons", "botzone"):
+                src = root / crate / "src"
+                src.mkdir(parents=True)
+                if crate == "botzone":
+                    (src / "main.rs").write_bytes(deploy.DATA_MARKER)
+                else:
+                    (src / "lib.rs").write_text("// test", encoding="utf8")
+            model = root / "demo.bin"
+            raw = struct.pack("<8sII", b"CPAZNET1", 16, 0) + bytes(4 * (73 * 16 + 17 * 60))
+            model.write_bytes(raw)
+            runtime = root / "runtime.json"
+            settings = dict(zip(deploy.PARAMS, ("3.3125", 0.0625, 7)))
+            settings["CRYSTAPLY_NN_MODEL"] = "PRIVATE_FILE"
+            runtime.write_text(json.dumps(settings), encoding="utf8")
+            args = ["prepare", "--project", root, "--game", "Amazons", "--name", "sample",
+                    "--skip-check", "--out", out, "--model", model, "--data-version", "demo1"]
+            with self.assertRaises(ValueError):
+                cli(deploy, *args)
+            args.extend(["--runtime", runtime])
+            model.write_bytes(raw[:-4])
+            with self.assertRaises(ValueError):
+                cli(deploy, *args)
+            model.write_bytes(raw)
+            prepared = cli(deploy, *args)
+            self.assertEqual(prepared, cli(deploy, "verify", out))
+            self.assertEqual(prepared["models"], [])
+            source = (out / "submission.rs").read_bytes()
+            self.assertIn(b'data/amazons/demo1', source)
+            self.assertNotIn(raw, source)
+            for blob in (source, json.dumps(prepared).encode()):
+                self.assertNotIn(b"3.3125", blob)
+                self.assertNotIn(b"PRIVATE_FILE", blob)
+            stage = out / "data/amazons/demo1"
+            body = struct.pack("<4sffQ", b"CPS1", 3.3125, 0.0625, 7)
+            expected = body + struct.pack("<I", zlib.crc32(raw + body))
+            self.assertEqual((stage / "search.cfg").read_bytes(), expected)
+            self.assertEqual((stage / "model.bin").read_bytes(), raw)
+            verify = ["verify", out, "--download-dir"]
+            with self.assertRaises(ValueError):
+                cli(deploy, *verify, stage)
+            for file in (stage / "search.cfg", stage / "model.bin"):
+                original = file.read_bytes()
+                (root / file.name).write_bytes(original)
+                file.write_bytes(original[:-1] + b"X")
+                with self.assertRaises(ValueError):
+                    cli(deploy, "verify", out)
+                file.unlink()
+                with self.assertRaises(ValueError):
+                    cli(deploy, "verify", out)
+                file.write_bytes(original)
+            self.assertTrue(cli(deploy, *verify, root)["downloads_match"])
+            (root / "search.cfg").write_bytes(expected[::-1])
+            with self.assertRaises(ValueError):
+                cli(deploy, *verify, root)
+            receipt = cli(deploy, "record", out, "--bot-id", BOT, "--version", 0, "--version-id", VER)
+            self.assertEqual(receipt["storage"], prepared["storage"])
+            manifest = out / "manifest.json"
+            for patch in ({"data_version": "different"}, {"storage": []},
+                          {"storage": [{"path": "../outside"}]}):
+                manifest.write_text(json.dumps({**prepared, **patch}), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    cli(deploy, "verify", out)
+
+    def test_invalid_storage_inputs(self):
+        for name in ("", ".", "..", "../x", "foo/bar", "X:\\tmp", "con", "foo bar", "a" * 49):
+            with self.assertRaises(ValueError):
+                deploy.storage_path(name)
+        with TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / "runtime.json"
+            for values in ([], [1, 0, 0], [True, 0, 5], [-1, 0, 6], [1, "nan", 7],
+                           ["1e40", 0, 2], [1, 0, 1.5], [1, 0, 2 ** 64]):
+                runtime.write_text(json.dumps(dict(zip(deploy.PARAMS, values))), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    deploy.search_config(runtime, b"test")
 
     def test_size_and_encoding(self):
         with TemporaryDirectory() as tmp:

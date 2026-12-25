@@ -3,11 +3,14 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -101,7 +104,110 @@ def legal_opening(output):
     return clear((u, v), (a, b))
 
 
-def compile_source(data, language, smoke):
+DATA_MARKER = b"const BOTZONE_DATA: Option<&str> = None;"
+STORAGE_LIMIT = 256 * 1024 * 1024
+PARAMS = ("CRYSTAPLY_PUCT_EXPLORATION", "CRYSTAPLY_PUCT_FPU", "CRYSTAPLY_TIME_MS")
+
+
+def storage_path(version):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}", version) or re.fullmatch(
+            r"(?i)con|prn|aux|nul|(?:com|lpt)[0-9]", version):
+        raise ValueError("请指定安全的资源版本名（字母、数字、下划线和短横线）")
+    return "data/amazons/" + version
+
+
+def binding(version):
+    return f'const BOTZONE_DATA: Option<&str> = Some("{storage_path(version)}");'.encode()
+
+
+def unique_settings(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("运行配置包含重复字段")
+    return result
+
+
+def search_config(path, model):
+    # Only the three inference settings cross the local configuration boundary.
+    if path.stat().st_size > 16384:
+        raise ValueError("运行配置过大")
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_settings)
+        if not isinstance(cfg, dict) or set(cfg) - set(PARAMS) - {"CRYSTAPLY_NN_MODEL"}:
+            raise ValueError
+        if any(type(cfg[key]) not in (str, int, float) for key in PARAMS):
+            raise ValueError
+        exploration, fpu = (float(cfg[key]) for key in PARAMS[:2])
+        ms = str(cfg[PARAMS[2]])
+        if not re.fullmatch("[1-9][0-9]{0,19}", ms):
+            raise ValueError
+        if not all(math.isfinite(v) and v >= 0 for v in (exploration, fpu)):
+            raise ValueError
+        body = struct.pack("<4sffQ", b"CPS1", exploration, fpu, int(ms))
+    except (KeyError, ValueError, TypeError, OverflowError, struct.error):
+        raise ValueError("运行配置无效，请核对时间和两项 PUCT 参数") from None
+    return body + struct.pack("<I", zlib.crc32(body, zlib.crc32(model)))
+
+
+def storage_assets(args, source):
+    if not args.project or not args.runtime or args.data_version is None or len(args.model) != 1:
+        raise ValueError("存储模式需要 --project、--data-version、--runtime 和一个 --model")
+    folder = storage_path(args.data_version)
+    if source.count(DATA_MARKER) != 1:
+        raise ValueError("当前项目不支持存储模式，请检查 Botzone 入口")
+    path = args.model[0]
+    if not path.is_file() or not 16 <= path.stat().st_size <= STORAGE_LIMIT - 24:
+        raise ValueError("模型文件大小无效或超出存储限额")
+    model = path.read_bytes()
+    magic, channels, blocks = struct.unpack_from("<8sII", model)
+    planes = {b"CPAZNET1": 8, b"CPAZNET2": 16}.get(magic)
+    if not planes or channels not in (16, 24, 32) or blocks > 64:
+        raise ValueError("请使用支持的 CrystaPly 推理权重")
+    stem = (9 * planes + 1) * channels
+    residual = blocks * 2 * (9 * channels + 1) * channels
+    head = (channels + 1) * 60
+    if len(model) != 16 + 4 * (stem + residual + head):
+        raise ValueError("模型长度与网络结构不匹配")
+    cfg = search_config(args.runtime, model)
+    assets = {folder + "/model.bin": model, folder + "/search.cfg": cfg}
+    return source.replace(DATA_MARKER, binding(args.data_version)), assets
+
+
+def write_assets(root, assets):
+    for name, data in assets.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(data)
+
+
+def describe_assets(assets):
+    return [{"path": name, "bytes": len(data), "sha256": digest(data)}
+            for name, data in assets.items()]
+
+
+def verify_storage(folder, manifest, source):
+    version = manifest.get("data_version")
+    if version is None:
+        if "storage" in manifest or b'const BOTZONE_DATA: Option<&str> = Some("' in source:
+            raise ValueError("缺少存储文件清单")
+        return
+    directory = storage_path(version)
+    if source.count(binding(version)) != 1:
+        raise ValueError("源码和资源版本不匹配")
+    assets = {}
+    for filename in ("model.bin", "search.cfg"):
+        name = directory + "/" + filename
+        path = folder / name
+        if (path.resolve() != folder.resolve() / name or path.is_symlink()
+                or not path.is_file() or path.stat().st_size > STORAGE_LIMIT):
+            raise ValueError("存储文件缺失或路径错误")
+        assets[name] = path.read_bytes()
+    if manifest.get("storage") != describe_assets(assets):
+        raise ValueError("存储文件已变化，请重新打包并核对")
+
+
+def compile_source(data, language, smoke, assets):
     if language == "py36":
         import ast
         ast.parse(data.decode("utf-8-sig"), feature_version=(3, 6))
@@ -116,6 +222,12 @@ def compile_source(data, language, smoke):
             if smoke:
                 # Only for the user's trusted local CrystaPly workspace.
                 sample = "1\n-1 -1 -1 -1 -1 -1\n"
+                if assets:
+                    missing = subprocess.run([str(binary)], input=sample, text=True,
+                                             capture_output=True, cwd=tmp, timeout=5)
+                    if not missing.returncode or missing.stdout.strip():
+                        raise ValueError("缺少存储文件时仍返回了走法")
+                    write_assets(Path(tmp), assets)
                 result = subprocess.run([str(binary)], input=sample, text=True,
                                         capture_output=True, cwd=tmp, timeout=5, check=True)
                 if not legal_opening(result.stdout):
@@ -153,11 +265,14 @@ def prepare(args):
             raise ValueError("无法识别源码类型，请指定 --language")
         data = read_source(args.source)
         files = {args.source.name: digest(data)}
+    assets = {}
+    if args.data_version is not None or args.runtime is not None:
+        data, assets = storage_assets(args, data)
     if len(data) > LIMIT:
         raise ValueError("打包结果超过 4 MiB")
     if args.skip_check and args.smoke:
         raise ValueError("--smoke 需要编译")
-    validation = "skipped" if args.skip_check else compile_source(data, lang, args.smoke)
+    validation = "skipped" if args.skip_check else compile_source(data, lang, args.smoke, assets)
     artifact = "submission" + SUFFIX[lang]
     manifest = {
         "status": "prepared", "created": timestamp(), "game": args.game, "name": args.name,
@@ -166,12 +281,26 @@ def prepare(args):
         "simple_io": bool(args.project or args.simple_io), "persistent": args.persistent,
         "visibility": args.visibility, "artifact": artifact, "sha256": digest(data),
         "bytes": len(data), "checks": validation, "files": files, "git": git_info(root),
-        "models": [{"name": p.name, "sha256": digest(p.read_bytes())} for p in args.model],
+        "models": [] if assets else [{"name": p.name, "sha256": digest(p.read_bytes())} for p in args.model],
     }
     args.out.mkdir(parents=True, exist_ok=False)
+    if assets:
+        (args.out / ".gitignore").write_text("*\n", encoding="ascii")
+        manifest.update(data_version=args.data_version, storage=describe_assets(assets))
+        write_assets(args.out, assets)
     (args.out / artifact).write_bytes(data)
     write_json(args.out / "manifest.json", manifest)
     return {**manifest, "path": str((args.out / artifact).resolve())}
+
+
+def verify_downloads(download_dir, manifest):
+    if not manifest.get("storage"):
+        raise ValueError("此发版没有存储文件")
+    for item in manifest["storage"]:
+        path = download_dir / Path(item["path"]).name
+        if (path.is_symlink() or not path.is_file() or path.stat().st_size != item["bytes"]
+                or digest(path.read_bytes()) != item["sha256"]):
+            raise ValueError("回读的存储文件与清单不匹配")
 
 
 def verify(folder):
@@ -183,6 +312,7 @@ def verify(folder):
     data = read_source(artifact)
     if digest(data) != manifest["sha256"] or len(data) != manifest["bytes"]:
         raise ValueError("提交文件已变化，请重新打包并核对")
+    verify_storage(folder, manifest, data)
     return {**manifest, "path": str(artifact.resolve())}
 
 
@@ -200,13 +330,17 @@ def main():
     pack.add_argument("--description", default="")
     pack.add_argument("--language", choices=SUFFIX)
     pack.add_argument("--model", type=Path, action="append", default=[])
+    pack.add_argument("--data-version", help="CrystaPly 存储模式的独立版本目录名")
+    pack.add_argument("--runtime", type=Path, help="本地推理配置 JSON，仅用于存储模式")
     pack.add_argument("--visibility", choices=["private", "public", "unchanged"])
     pack.add_argument("--simple-io", action="store_true")
     pack.add_argument("--persistent", action="store_true")
     pack.add_argument("--skip-check", action="store_true")
     pack.add_argument("--smoke", action="store_true", help="运行自己受信任项目的开局样例")
     pack.add_argument("--out", required=True, type=Path)
-    sub.add_parser("verify").add_argument("folder", type=Path)
+    check = sub.add_parser("verify")
+    check.add_argument("folder", type=Path)
+    check.add_argument("--download-dir", type=Path, help="复核网页回读的 model.bin 和 search.cfg")
     record = sub.add_parser("record", help="本地记录已经在网页确认的发版结果")
     record.add_argument("folder", type=Path)
     record.add_argument("--bot-id", type=object_id, required=True)
@@ -221,11 +355,19 @@ def main():
         return prepare(args)
     verified = verify(args.folder)
     if args.action == "verify":
+        if args.download_dir is not None:
+            if "storage" in verified and args.download_dir.resolve() == (
+                    args.folder / storage_path(verified["data_version"])).resolve():
+                raise ValueError("请另存回读文件，不能用原始目录代替")
+            verify_downloads(args.download_dir, verified)
+            verified["downloads_match"] = True
         return verified
     if args.version < 0 or verified["bot_id"] not in (None, args.bot_id):
         raise ValueError("版本号或 Bot ID 不正确")
     receipt = {"bot_id": args.bot_id, "version": args.version, "version_id": args.version_id,
                "sha256": verified["sha256"], "recorded_at": timestamp(), "origin": "manual"}
+    if "storage" in verified:
+        receipt.update(data_version=verified["data_version"], storage=verified["storage"])
     write_json(args.folder / "receipt.json", receipt)
     return receipt
 
