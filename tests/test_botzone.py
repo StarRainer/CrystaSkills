@@ -169,6 +169,13 @@ class MatchTests(unittest.TestCase):
 
 
 class DeployTests(unittest.TestCase):
+    def test_legal_opening(self):
+        for move in ("2 0 0 0 1 0", "5 0 5 3 5 0\n", "0 2 3 5 4 4"):
+            self.assertTrue(deploy.legal_opening(move))
+        for bad in ("", "2 7 2 6 2 7", "2 0 6 0 6 1", "2 0 1 2 1 1",
+                    "2 0 2 2 2 7", "2 0 0 0 0 0", "2 0 3 1 8 1", "2 0 3 1 4 1\nmore"):
+            self.assertFalse(deploy.legal_opening(bad))
+
     def test_preparation_and_tampering(self):
         with TemporaryDirectory() as tmp:
             src = Path(tmp) / "demo.py"
