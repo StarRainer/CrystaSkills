@@ -1,4 +1,4 @@
-"""Prepare, verify, and record Botzone artifacts. Only audit reads public metadata and replays."""
+"""Prepare, verify, publish and record Botzone artifacts."""
 
 import argparse
 import hashlib
@@ -14,7 +14,8 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _botzone import ID, object_id, positive, run, timestamp
+from _botzone import ID, object_id, positive, publish, run, storage, timestamp
+from _botzone.session import Session
 from _botzone.matchlist import for_version, verify_replay
 from _botzone.versions import public_bot
 from _botzone.persistent import MARKER, initial_board, play_move, smoke_session
@@ -438,9 +439,10 @@ def verify(folder):
 
 
 def release_status(folder, verified):
-    """Read only local, manually attested evidence. Never infer platform results from local builds."""
+    """Read only local evidence. Never infer platform results from local builds."""
     result = {"created": False, "compilation": "unknown", "runtime": "unknown",
               "match_id": None, "local_check": verified["checks"], "observations": 0}
+    result["submission_pending"] = (folder / "submission.pending.json").is_file()
     receipt_path = folder / "receipt.json"
     if not receipt_path.exists():
         return result
@@ -451,7 +453,7 @@ def release_status(folder, verified):
             or not re.fullmatch(ID, receipt["version_id"]) or not re.fullmatch(ID, receipt["bot_id"])
             or type(receipt["version"]) is not int or receipt["version"] < 0):
         raise ValueError("发版回执与当前清单不符")
-    result.update(created=True, origin="manual", bot_id=receipt["bot_id"],
+    result.update(created=True, submission_pending=False, origin=receipt.get("origin", "manual"), bot_id=receipt["bot_id"],
                   version=receipt["version"], version_id=receipt["version_id"])
     log = folder / "observations.jsonl"
     if log.is_file():
@@ -536,10 +538,45 @@ def audit(args, verified):
     return out
 
 
+def online(args):
+    if args.action == "storage" and args.operation in ("list", "usage"):
+        client = Session()
+        client.require(args.author_id)
+        result = storage.listing(client, getattr(args, "path", ""))
+        if args.operation == "usage":
+            result.pop("entries")
+        return result
+    manifest = verify(args.folder)
+    if args.action == "storage" and args.operation in ("verify", "download"):
+        client = Session()
+        client.require(args.author_id)
+        return storage.readback(client, manifest, getattr(args, "out", None))
+    if (manifest["visibility"] not in ("private", "public") or manifest.get("models")
+            or any(type(manifest[key]) is not bool for key in ("simple_io", "persistent"))
+            or not 3 <= len(manifest["name"].strip()) <= 18
+            or manifest["operation"] != ("update" if manifest["bot_id"] else "create")
+            or not manifest["description_valid"] or manifest["checks"] == "skipped"):
+        raise ValueError("请核对名称、描述、可见性、资源打包和编译检查")
+    if release_status(args.folder, manifest)["created"]:
+        raise ValueError("此提交包已有回执，请核对 status 或 audit")
+    client = Session()
+    if args.action == "storage":
+        required = "compiled+persistent" if manifest["persistent"] else "compiled+opening"
+        if not manifest.get("storage") or manifest["checks"] != required:
+            raise ValueError("上传需要通过对应运行检查的存储版提交包")
+        publish.target(client.require(args.author_id), manifest, args.author_id)
+        return storage.upload(client, args.folder, manifest, args.apply)
+    if manifest.get("storage"):
+        client.require(args.author_id)
+        manifest = preflight(manifest, storage.readback(client, manifest))
+    if not manifest["ready_to_submit"]:
+        raise ValueError("提交包未通过本地验证或远端回读")
+    return publish.publish(client, args, manifest, write_json)
+
+
 def main():
-    os.environ.pop("BOTZONE_COOKIE", None)
     os.environ.pop("BOTZONE_LOCALAI_KEY", None)
-    cli = argparse.ArgumentParser(description="本地打包、验证和记录。audit 匿名核对线上目标。脚本不上传或提交。")
+    cli = argparse.ArgumentParser(description="打包、核验、管理存储和发布 Bot。线上变更默认只预览。")
     sub = cli.add_subparsers(dest="action", required=True)
     pack = sub.add_parser("prepare", help="本地生成新提交包和清单")
     source = pack.add_mutually_exclusive_group(required=True)
@@ -593,7 +630,12 @@ def main():
     record.add_argument("--bot-id", type=object_id, required=True)
     record.add_argument("--version", type=int, required=True)
     record.add_argument("--version-id", type=object_id, required=True)
+    storage.arguments(sub)
+    publish.arguments(sub)
     args = cli.parse_args()
+    if args.action in ("storage", "publish"):
+        return online(args)
+    os.environ.pop("BOTZONE_COOKIE", None)
     if args.action == "prepare":
         if args.from_release:
             inherit_target(args)

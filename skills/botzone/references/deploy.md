@@ -4,7 +4,7 @@
 
 - 只准备新建或更新包时，执行 `prepare`、`verify` 后停止，无需联网或 `audit`。检查本地回执用 `status`。只看 Bot 当前的长时运行开关用 [版本与源码](history.md)。
 - 核对已发版本用 `audit`，只读本地文件和公开信息。它不会登录、开局或上传。
-- 发布用[网页提交流程](publish.md)。沿用用户明确授权的范围和次数，分别核对资源上传、提交、自测、天梯操作。发版不包含批量备份或删除旧 Bot。
+- 新建、更新或恢复提交用[发布流程](publish.md)的 `publish`，管理文件用[存储指南](storage.md)的 `storage`。沿用用户明确授权的范围和次数，分别核对资源上传、提交、自测、天梯操作。发版不包含批量备份或删除旧 Bot。
 
 ## 准备提交件
 
@@ -17,15 +17,16 @@ python -X utf8 .agents/skills/botzone/scripts/deploy.py verify submissions/demo
 
 上例为新建普通单次运行版。独立源码改用 `--source`。神经网络常驻版、复用旧回执或检查下载请看[模型与长时运行](storage.md)。入口不兼容时核对工作树，不要关闭长时运行来绕过检查。
 
-## 获准发布后核对新建或更新条件
+## 核对发布条件
 
-| 任务 | 检查与放行条件 |
-| --- | --- |
-| 新建 | 本地 `verify` 的 `ready_to_submit=true`。再核对登录账号和新建目标 |
-| 更新 | `prepare` 优先用 `--from-release`。先对照作者账号运行 `audit`，发现 `conflicts` 即停止。提交前重跑 `audit`，须同时满足 `phase=before_update` 和 `ready_for_update=true` |
-| 存储版 | 先核对目标再上传资源。回读前即使无冲突也不能提交。最后一次 `verify` 或 `audit` 必须带 `--download-dir`，两个文件下载完成且内容一致才继续 |
+新建时检查账号、游戏和同名冲突。更新时核对 `audit` 返回的作者、原 Bot ID、最新版本复制 ID 和设置。存储版先核对目标，授权上传后回读。`publish --dry-run` 自动核对远端内容，手头已有独立下载时也可做本地验证。
 
-`verify` 只校验本地文件和所给回读，不能证明线上版本一致。语言不兼容时报告冲突，不自动退榜、删除或重建。核对描述变更、开源状态、简单交互和长时运行设置后，只提交一次。
+```sh
+python -X utf8 .agents/skills/botzone/scripts/deploy.py verify submissions/demo-01 --download-dir artifacts/readback-01
+python -X utf8 .agents/skills/botzone/scripts/deploy.py audit submissions/demo-02 --author-id ACCOUNT_ID --download-dir artifacts/readback-02
+```
+
+`verify` 只核对本地文件和提供的回读，无法确认线上目标。语言或交互模式有冲突时停止，不自动退榜、删除或重建。
 
 ## 核对已发布版本
 

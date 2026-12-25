@@ -1,0 +1,52 @@
+"""Shared encoding for the site's file and account forms."""
+
+import json
+import re
+import secrets
+from html import unescape
+from urllib.parse import urlencode
+
+from .session import Uncertain
+
+
+def mode(parser):
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--dry-run", action="store_true", help="只读预览（默认）")
+    options.add_argument("--apply", action="store_true", help="确认已授权并执行一次")
+
+
+def multipart(fields, field, name, contents):
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
+        raise ValueError("无效的文件名")
+    boundary = secrets.token_hex(24)
+    parts = []
+    for key, value in fields.items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
+    parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
+                  'Content-Type: application/octet-stream\r\n\r\n').encode())
+    parts.extend([contents, f"\r\n--{boundary}--\r\n".encode()])
+    return {"data": b"".join(parts), "content_type": f"multipart/form-data; boundary={boundary}"}
+
+
+def post(client, path, fields):
+    return result(client.fetch(path, data=urlencode(fields).encode())[0])
+
+
+def result(raw):
+    """Discard error text and any additional HTML before reporting to the caller."""
+    try:
+        body = raw.decode("utf-8-sig").strip()
+        if body.startswith("<"):
+            wrapped = re.fullmatch(r"(?:<html>\s*<body>\s*)?<pre[^>]*>(.*?)</pre>(?:\s*</body>\s*</html>)?",
+                                   body, re.S | re.I)
+            if not wrapped:
+                raise ValueError
+            body = unescape(wrapped[1])
+        data = json.loads(body)
+        if not isinstance(data, dict) or type(data.get("success")) is not bool:
+            raise ValueError
+    except ValueError:
+        raise Uncertain("无法确认响应，请回读核对，勿直接重试。") from None
+    if not data["success"]:
+        raise ValueError("Botzone 拒绝了操作，请核对权限、目标和内容。")
+    return data

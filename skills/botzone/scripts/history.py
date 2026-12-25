@@ -88,12 +88,12 @@ def details(bot_id, private):
     return parse_versions(bot_id, result)
 
 
-def download(info, item, private):
+def download(info, item, private, *, client=None):
     if not (info["open_source"] or private):
         raise ValueError("此 Bot 未公开源码。自己的 Bot 可使用 --private")
     bot_id, number = info["bot_id"], item["version"]
     path = f"/mybots/viewsrc/{bot_id}/{number}?download=true"
-    raw, headers = get(path, private)
+    raw, headers = client.fetch(path) if client else get(path, private)
     filename = headers.get_filename() or ""
     suffix = re.fullmatch(re.escape(item["version_id"]) + r"\.([A-Za-z0-9_+-]{1,16})", filename)
     if not suffix or not raw or headers.get_content_type() in ("text/html", "application/json"):

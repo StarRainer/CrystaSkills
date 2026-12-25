@@ -1,6 +1,6 @@
 ---
 name: botzone
-description: "Botzone 登录、查榜选人、跟踪积分、复盘对局、本机换色测试、查询版本与源码、打包发布和核验。"
+description: "Botzone 登录、查榜选人、跟踪积分、复盘对局、本机换色测试、查询版本与源码、文件存储、打包发布和核验。"
 ---
 
 # Botzone
@@ -15,7 +15,8 @@ description: "Botzone 登录、查榜选人、跟踪积分、复盘对局、本�
 | 输给了谁、哪手超时，复盘或核实换色赛果 | [对局回放与战绩](references/matches.md) |
 | 本机对战线上 Bot，预览配对、中断后查已打场次、暂停或续跑 | [本机对战](references/localai.md) |
 | 查账号下的 Bot、线上长时运行开关、历史版本或源码差异 | [设置与版本](references/history.md) |
-| 打包源码和模型、测试重启恢复、发布或核对回执和已有自测 | [打包与发布](references/deploy.md) |
+| 查存储容量、列目录、上传或回读模型和配置 | [文件存储](references/storage.md) |
+| 打包源码和模型、测试重启恢复、新建或更新 Bot、恢复提交、核对回执和已有自测 | [打包与发布](references/deploy.md) |
 
 - 天梯选人只查榜，不试打、不发起计分挑战。掉分先查对局，分差需已有快照。
 - 本机预览用 `run --dry-run`，查进度用 `status`。核实赛果用 `report --series`，无需续跑。
