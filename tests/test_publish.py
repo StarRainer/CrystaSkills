@@ -142,17 +142,18 @@ class StorageTests(unittest.TestCase):
         <a href="/userfiles/amazons/demo"><span class="glyphicon glyphicon-folder-open"></span></a>
         <a href="/userfiles/amazons/demo.bin"><span class="glyphicon glyphicon-file"></span></a>"""
         value = storage.listing(self.client, "amazons")
+        self.assertEqual(value["available_bytes"], 76)
         self.assertEqual(value["entries"], {"demo": "folder", "demo.bin": "file"})
         for bad in ("other", "../x", "/path", "x\\y", "x%2Fy"):
             with self.assertRaises(ValueError):
                 storage.listing(self.client, bad)
 
     def test_upload_dry_run_capacity_reuse_and_conflict(self):
-        listing = dict(used=1, capacity=9, entries={})
+        listing = dict(available_bytes=8, entries={})
         with patch.object(storage, "listing", return_value=listing):
             with self.assertRaises(ValueError):
                 storage.upload(self.client, self.folder, self.manifest, True)
-            listing.update(capacity=32)
+            listing.update(available_bytes=31)
             preview = storage.upload(self.client, self.folder, self.manifest, False)
             self.assertEqual(preview["bytes_required"], 11)
             self.client.fetch.assert_not_called()
@@ -167,7 +168,7 @@ class StorageTests(unittest.TestCase):
 
     def test_new_directory_upload_and_readback(self):
         self.client.fetch.side_effect = [(b'{"success":true}', {})] * 4 + [(b"model", {}), (b"config", {})]
-        with patch.object(storage, "listing", return_value=dict(used=0, capacity=32, entries={})):
+        with patch.object(storage, "listing", return_value=dict(available_bytes=32, entries={})):
             result = storage.upload(self.client, self.folder, self.manifest, True)
         self.assertTrue(result["downloads_match"])
         paths = [c.args[0] for c in self.client.fetch.call_args_list]

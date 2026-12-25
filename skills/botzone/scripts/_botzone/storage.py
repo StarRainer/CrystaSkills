@@ -75,8 +75,8 @@ def listing(client, path=""):
     parser.close()
     if parser.paths != {suffix} or len(parser.sizes) != 2:
         raise ValueError("不能确认存储目录或容量，请核实登录和页面结构")
-    return dict(path=path, entries=parser.links, used=parser.sizes["lblFolderSize"],
-                capacity=parser.sizes["lblMaxSize"])
+    used, capacity = parser.sizes["lblFolderSize"], parser.sizes["lblMaxSize"]
+    return dict(path=path, entries=parser.links, used=used, capacity=capacity, available_bytes=max(0, capacity - used))
 
 
 def checked(raw, item):
@@ -151,7 +151,7 @@ def upload(client, folder, manifest, apply):
         else:
             raise ValueError("存储文件与已有目录冲突")
     needed = sum(map(len, pending.values()))
-    if needed > root["capacity"] - root["used"]:
+    if needed > root["available_bytes"]:
         raise ValueError("存储空间不足，不会自动删除文件")
     plan = dict(directory=directory, new_files=list(pending), bytes_required=needed, dry_run=not apply)
     if apply:

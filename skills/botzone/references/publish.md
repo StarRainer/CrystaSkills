@@ -23,7 +23,7 @@ python -X utf8 .agents/skills/botzone/scripts/deploy.py publish submissions/demo
 
 ## 核对与恢复
 
-`status` 的 `submission_pending=true` 表示尚未核实。脚本在发送前独占创建 `submission.pending.json`。成功后核对账号、设置、版本和源码 SHA-256，写入 `receipt.json`。版本创建、编译、运行、上榜分别报告。已提交但超时、响应异常或回执缺失时，保持原目录，使用下面的命令只读核实远端并补记本地回执。
+`status` 的 `submission_pending=true` 表示尚未核实。脚本在发送前独占创建 `submission.pending.json`。成功后核对账号、设置、版本和源码 SHA-256，写入 `receipt.json`。版本创建、编译、运行、上榜分别报告。已提交但超时、响应异常或回执缺失时，保持原目录。仅在存在待确认文件时使用下面的命令，只读核实远端并补记本地回执。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/deploy.py publish submissions/demo-02 --author-id ACCOUNT_ID --reconcile

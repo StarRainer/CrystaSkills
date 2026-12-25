@@ -2,7 +2,7 @@
 
 ## 管理账号文件
 
-通过[本机会话](auth.md)核实账号。存储由同账号的 Bot 共享，根目录对应 `data/`。查容量用 `usage`，列目录用 `list`，省略 `--path` 查看根目录。
+通过[本机会话](auth.md)核实账号。存储由同账号的 Bot 共享，根目录对应 `data/`。查容量用 `usage`，剩余字节数看 `available_bytes`。列目录用 `list`，省略 `--path` 查看根目录。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/deploy.py storage usage --author-id ACCOUNT_ID
