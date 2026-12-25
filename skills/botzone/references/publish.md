@@ -3,7 +3,7 @@
 ## 确定目标
 
 1. 复用[已核实的账号](auth.md)。用 `whoami` 核对 `ACCOUNT_ID` 和目标作者。确认新建或更新、游戏、名称、描述、可见性和交互设置。先用 `deploy.py status` 检查包是否已经发布。
-2. 按[打包指南](deploy.md)准备一个新目录。更新可用 `--from-release`，或显式指定 `--bot-id BOT_ID --base-version-id VERSION_ID` 和现有的 `--visibility private` 或 `public`。基线用更新前最新的版本复制 ID。保留原简介时显式传入。更新只提交新版本，无法更改原 Bot 设置。
+2. 按[成品登记指南](deploy.md)准备一个新目录。更新可用 `--from-release`，或显式指定 `--bot-id BOT_ID --base-version-id VERSION_ID` 和现有的 `--visibility private` 或 `public`。基线用更新前最新的版本复制 ID。保留原简介时显式传入。更新只提交新版本，无法更改原 Bot 设置。
 3. 更新先用下列命令查 `phase=before_update`、`conflicts` 为空且 `description_change` 符合预期。存储版未回读时 `ready_for_update=false` 属预期。新建跳过此步，先核对本人同游戏下没有同名 Bot。
 
 ```sh
@@ -12,8 +12,8 @@ python -X utf8 .agents/skills/botzone/scripts/deploy.py audit submissions/demo-0
 
 ## 上传资源与提交
 
-- 有模型和配置时，先按[管理存储](storage.md)预览拟新增文件，只在授权范围内上传、回读。普通单文件包跳过此步。仅登记了模型指纹的包没有可上传的资源。
-- `publish` 预览复核账号、目标、表单、清单和本地检查。存储版还会在线回读两个文件。下例更新现有 Bot，新建时改用对应的目录。核对 `ready_to_submit=true`、`expected_version`、简介、交互设置和可见性。
+- 有存储资源时，先按[管理存储](storage.md)预览拟新增文件，只在授权范围内上传、回读。普通单文件包跳过此步。
+- `publish` 预览复核账号、目标、表单、清单和本地检查。存储版还会在线回读全部资源。下例更新现有 Bot，新建时改用对应的目录。核对 `ready_to_submit=true`、`expected_version`、简介、交互设置和可见性。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/deploy.py publish submissions/demo-02 --author-id ACCOUNT_ID --dry-run
@@ -37,7 +37,7 @@ python -X utf8 .agents/skills/botzone/scripts/deploy.py audit submissions/demo-0
 ```
 
 - `record` 记录人工确认的创建事实。`audit` 的 `phase=published` 只表示本地已有回执，还要核对 `metadata_match` 和 `conflicts`。核验榜单另用 [查排名](ranking.md) 的 `ranked_version_id`，已上榜不要重复切换。
-- 只在已有获准的同版本自测时给 `audit` 加 `--selftest MATCH_ID`。它核对列表和回放，标准 Amazons 还验证走法与终局。必要时增加 `--pages` 或使用 `--before`。版本来源见 `version_source`。
+- 只在已有获准的同版本自测时给 `audit` 加 `--selftest MATCH_ID`。它核对列表和回放，确认席位、版本、比分和平台判定。需要核对具体棋规时，将 `matches.py replay MATCH_ID --turns` 的结果交给项目的离线验证工具。必要时增加 `--pages` 或使用 `--before`。版本来源见 `version_source`。
 - `status` 只读本地证据。已确认的独立编译结果可用 `observe` 记录，缺少编译回执时保留未知并另报实战推断。运行记录要核对同一复制 ID、实际对局和判定。胜负与运行成功分开报告。
 
 ```sh

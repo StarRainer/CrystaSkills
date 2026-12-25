@@ -9,7 +9,6 @@ from urllib.parse import urlencode
 from . import ID, SITE, page, timestamp
 from .catalog import key, select_game
 from .replay import analyze
-from .persistent import legal_finish
 
 
 def score(text):
@@ -170,8 +169,7 @@ def verify_replay(row, info):
     mid = row["match_id"]
     if not re.fullmatch(ID, mid) or row["game"] != info["game"]:
         raise ValueError("对局来源或游戏不符")
-    check_board = row["selfplay"] and info["game"].casefold() == "amazons"
-    result = analyze(page("/match/" + mid), mid, include_turns=check_board)
+    result = analyze(page("/match/" + mid), mid)
     if result.get("malformed_identity"):
         raise ValueError("回放提供了格式无效的选手 ID")
     if len(row["players"]) != 2 or len(result["players"]) != 2 or row["status"] not in (
@@ -196,7 +194,5 @@ def verify_replay(row, info):
         raise ValueError("缺少目标 Bot")
     result["version_source"] = ("replay" if all(result["players"][i]["player_id"] for i in found)
                                 else "match_list_and_versions")
-    if check_board:
-        result["legal_finish"] = legal_finish(result.pop("turns", []), [p["score"] for p in result["players"]])
     result["seats"] = found
     return result

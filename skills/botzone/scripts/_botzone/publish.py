@@ -106,7 +106,8 @@ def target(html, manifest, author):
                 base_version_id=manifest.get("base_version_id"), sha256=manifest["sha256"],
                 name=manifest["name"], visibility=manifest["visibility"], language=manifest["language"],
                 simple_io=manifest["simple_io"], persistent=manifest["persistent"],
-                description=manifest["description"], data_version=manifest.get("data_version"))
+                description=manifest["description"], data_version=manifest.get("data_version"),
+                storage=manifest.get("storage"))
 
 
 def submission(manifest, plan, source):

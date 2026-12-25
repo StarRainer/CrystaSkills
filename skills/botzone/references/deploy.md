@@ -1,41 +1,58 @@
-# Botzone 打包与发布
+# 登记成品与发布 Bot
 
-## 先选任务
+先找项目提供的单文件源码或成品目录。合并源文件、编译、准备模型和运行配置、验证棋规和进程重启都由项目负责。本工具只检查文件、发布目标和平台结果，不执行源码或清单中的命令。缺少成品时查看项目构建说明，不能以跳过测试或猜测设置代替。
 
-- 只准备新建或更新包时，执行 `prepare`、`verify` 后停止，无需联网或 `audit`。检查本地回执用 `status`。只看 Bot 当前的长时运行开关用 [版本与源码](history.md)。
-- 核对已发版本用 `audit`，只读本地文件和公开信息。它不会登录、开局或上传。
-- 新建、更新或恢复提交用[发布流程](publish.md)的 `publish`，管理文件用[存储指南](storage.md)的 `storage`。沿用用户明确授权的范围和次数，分别核对资源上传、提交、自测、天梯操作。发版不包含批量备份或删除旧 Bot。
+## 本地登记
 
-## 准备提交件
-
-仅编译可信的本地源码。固定工作树、模型和配置。选择最强版时核对相同预算、换色和独立开局的成绩，说明样本局限。输出使用新目录。
+只准备发版时，到 `prepare`、`verify` 为止，无需登录。输入目录保持原样，输出使用新目录。发布目标、可见性和简介由本次请求或上次回执确定。默认新建闭源 Bot。
 
 ```sh
-python -X utf8 .agents/skills/botzone/scripts/deploy.py prepare --project . --game Amazons --name Demo --visibility private --out submissions/demo --smoke
-python -X utf8 .agents/skills/botzone/scripts/deploy.py verify submissions/demo
+python -X utf8 .agents/skills/botzone/scripts/deploy.py prepare --bundle build/demo-01 --name Demo --visibility private --out submissions/demo-01
+python -X utf8 .agents/skills/botzone/scripts/deploy.py verify submissions/demo-01
+python -X utf8 .agents/skills/botzone/scripts/deploy.py prepare --bundle build/demo-02 --from-release submissions/demo-01 --visibility private --out submissions/demo-02
 ```
 
-上例为新建普通单次运行版。独立源码改用 `--source`。神经网络常驻版、复用旧回执或检查下载请看[模型与长时运行](storage.md)。入口不兼容时核对工作树，不要关闭长时运行来绕过检查。
+第三条用于更新，前提是第一版已经发布并有可核验回执。`--from-release` 沿用 Bot、描述、语言、可见性和交互设置，以旧复制 ID 为基线。存储版使用新的资源目录。手动更新须同时提供 `--bot-id`、`--base-version-id` 并明确 `--visibility`。如需更改描述，见[发布流程](publish.md)。
 
-## 核对发布条件
-
-新建时检查账号、游戏和同名冲突。更新时核对 `audit` 返回的作者、原 Bot ID、最新版本复制 ID 和设置。存储版先核对目标，授权上传后回读。`publish --dry-run` 自动核对远端内容，手头已有独立下载时也可做本地验证。
+只有独立源码且没有存储资源时，指定平台表单中的语言编号和实际交互方式。以下示例假定项目已完成本地检查。仅在有依据时传 `--checked`，省略时允许离线登记，但禁止提交。长时运行另加 `--persistent`。
 
 ```sh
-python -X utf8 .agents/skills/botzone/scripts/deploy.py verify submissions/demo-01 --download-dir artifacts/readback-01
+python -X utf8 .agents/skills/botzone/scripts/deploy.py prepare --source build/player.cpp --language cpp17 --game Ataxx --name Demo --simple-io --checked --out submissions/plain
+```
+
+## 项目交付格式
+
+`--bundle` 目录包含 UTF-8 的 `build.json`、根目录下一个源码文件，以及可选的存储文件。下例的大小和 SHA-256 需替换为对应文件的实际值。
+
+```json
+{
+  "game": "Ataxx",
+  "language": "cpp17",
+  "simple_io": true,
+  "persistent": false,
+  "checked": true,
+  "artifact": "player.cpp",
+  "bytes": 123,
+  "sha256": "<源码指纹>",
+  "storage": [
+    {"path": "data/demo/v2/table.dat", "bytes": 456, "sha256": "<资源指纹>"}
+  ]
+}
+```
+
+- `checked=true` 是项目对该版本的检查声明。Skill 按清单比对文件的大小和 SHA-256。只读取清单中指定的源码与资源，忽略其他文件和构建指令。
+- 无存储时省略 `storage` 或传空数组。资源位于 `data/` 下同一独立子目录。路径用正斜线，各段用英文字母、数字、短横线、下划线或点，不能以点开头或结尾。文件名不区分大小写时也应唯一，不能使用临时下载后缀。源码上限 4 MiB，资源总量上限 256 MiB，另需核对实际可用空间。
+- `prepare` 写入本地发布目录和 `manifest.json`。旧版 `manifest.json` 与回执可直接用 `status`、`audit` 核对。原 `--project`、`--model`、`--runtime` 和 `--smoke` 等构建选项已移出发布入口。
+
+## 核实与发布
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/deploy.py status submissions/demo-01
+python -X utf8 .agents/skills/botzone/scripts/deploy.py audit submissions/demo-01 --author-id ACCOUNT_ID
 python -X utf8 .agents/skills/botzone/scripts/deploy.py audit submissions/demo-02 --author-id ACCOUNT_ID --download-dir artifacts/readback-02
 ```
 
-`verify` 只核对本地文件和提供的回读，无法确认线上目标。语言或交互模式有冲突时停止，不自动退榜、删除或重建。
-
-## 核对已发布版本
-
-```sh
-python -X utf8 .agents/skills/botzone/scripts/deploy.py status submissions/demo
-python -X utf8 .agents/skills/botzone/scripts/deploy.py audit submissions/demo --author-id ACCOUNT_ID
-```
-
-- 已有回执时，`audit` 对照线上最新版。确认 `phase=published`、`metadata_match=true` 且复制 ID 一致。`remote.persistent` 是当前开关。`status` 的 `local_check=compiled+persistent` 仅证明该包通过本地续弈及重启测试。缺证据时报告未知，线上回放不能证明进程全程常驻。
-- 已有同版双方自测时可加 `--selftest MATCH_ID`。`inferred_from_play` 表示由实战推断编译成功。分开汇报版本创建、编译、运行与上榜状态。
-
-[登记回执与异常处理](publish.md) · [运行环境与 ID](usage.md)
+- `status` 只读本地记录。`local_check=project` 表示项目声明检查通过，`manual` 表示使用者已确认。具体编译和重启测试看项目报告。
+- `verify` 只核对本地文件和提供的回读。存储文件尚未回读时 `ready_to_submit=false` 属预期。先看[存储指南](storage.md)。
+- `audit` 只读公开信息和本地文件。更新前核对作者、版本、设置和描述。已有回执时，核对 `phase=published`、`metadata_match=true` 和复制 ID。线上开关不能证明进程全程常驻。
+- 上传、提交、公开源码、自测、天梯操作分别核对授权。按[发布流程](publish.md)预览、执行或恢复待确认提交。只需查长时运行开关时看[设置与版本](history.md)。

@@ -3,10 +3,8 @@
 import importlib.util
 import json
 import os
-import struct
 import sys
 import unittest
-import zlib
 from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -171,22 +169,15 @@ class MatchTests(unittest.TestCase):
 
 
 class DeployTests(unittest.TestCase):
-    def test_legal_opening(self):
-        for move in ("2 0 0 0 1 0", "5 0 5 3 5 0\n", "0 2 3 5 4 4"):
-            self.assertTrue(deploy.legal_opening(move))
-        for bad in ("", "2 7 2 6 2 7", "2 0 6 0 6 1", "2 0 1 2 1 1",
-                    "2 0 2 2 2 7", "2 0 0 0 0 0", "2 0 3 1 8 1", "2 0 3 1 4 1\nmore"):
-            self.assertFalse(deploy.legal_opening(bad))
-
     def test_preparation_and_tampering(self):
         with TemporaryDirectory() as tmp:
             src = Path(tmp) / "demo.py"
             out = Path(tmp) / "version"
             src.write_text("print(1)", encoding="utf8")
-            args = ["prepare", "--source", src, "--out", out, "--game", "Ataxx", "--name", "sample"]
+            args = ["prepare", "--source", src, "--language", "py36", "--checked", "--out", out, "--game", "Ataxx", "--name", "sample"]
             result = cli(deploy, *args)
             self.assertEqual(result["visibility"], "private")
-            self.assertEqual(result["checks"], "python3.6-syntax")
+            self.assertEqual(result["checks"], "manual")
             with self.assertRaises(ValueError):
                 cli(deploy, *args)
             receipt = cli(deploy, "record", out, "--bot-id", BOT, "--version", 0, "--version-id", VER)
@@ -200,7 +191,7 @@ class DeployTests(unittest.TestCase):
             src = Path(tmp) / "demo.py"
             out = Path(tmp) / "release"
             src.write_text("print(1)", encoding="utf8")
-            args = ["prepare", "--source", src, "--out", out, "--game", "Ataxx", "--name", "Demo"]
+            args = ["prepare", "--source", src, "--language", "py36", "--checked", "--out", out, "--game", "Ataxx", "--name", "Demo"]
             for bad in ("", "  ", "x" * 101):
                 with self.assertRaises(ValueError):
                     cli(deploy, *args, "--description", bad)
@@ -236,7 +227,9 @@ class DeployTests(unittest.TestCase):
             data = json.loads(manifest.read_text(encoding="utf8"))
             data["description"] = " "
             manifest.write_text(json.dumps(data), encoding="utf8")
-            old = cli(deploy, "verify", out)
+            with self.assertRaises(ValueError):
+                cli(deploy, "verify", out)
+            old = deploy.preflight(data)
             self.assertFalse(old["description_valid"])
             self.assertFalse(old["ready_to_submit"])
 
@@ -244,47 +237,25 @@ class DeployTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             out = root / "submission"
-            for crate in ("engine", "games/amazons", "botzone"):
-                src = root / crate / "src"
-                src.mkdir(parents=True)
-                if crate == "botzone":
-                    (src / "main.rs").write_bytes(deploy.DATA_MARKER)
-                else:
-                    (src / "lib.rs").write_text("// test", encoding="utf8")
-            model = root / "demo.bin"
-            raw = struct.pack("<8sII", b"CPAZNET1", 16, 0) + bytes(4 * (73 * 16 + 17 * 60))
-            model.write_bytes(raw)
-            runtime = root / "runtime.json"
-            settings = dict(zip(deploy.PARAMS, ("3.3125", 0.0625, 7)))
-            settings["CRYSTAPLY_NN_MODEL"] = "PRIVATE_FILE"
-            runtime.write_text(json.dumps(settings), encoding="utf8")
-            args = ["prepare", "--project", root, "--game", "Amazons", "--name", "sample",
-                    "--skip-check", "--out", out, "--model", model, "--data-version", "demo1"]
-            with self.assertRaises(ValueError):
-                cli(deploy, *args)
-            args.extend(["--runtime", runtime])
-            model.write_bytes(raw[:-4])
-            with self.assertRaises(ValueError):
-                cli(deploy, *args)
-            model.write_bytes(raw)
-            prepared = cli(deploy, *args)
+            bundle = root / "product"
+            bundle.mkdir()
+            expected = b"opaque settings"
+            items = {"data/puzzle/demo1/lookup": b"opaque data", "data/puzzle/demo1/options.txt": expected}
+            deploy.write_assets(bundle, items)
+            source = b"arbitrary project output"
+            (bundle / "entry.ext").write_bytes(source)
+            build = dict(artifact="entry.ext", bytes=len(source), sha256=deploy.digest(source),
+                         game="Puzzle", language="some_compiler", checked=True, simple_io=False, persistent=True,
+                         storage=deploy.describe_assets(items))
+            deploy.write_json(bundle / "build.json", build)
+            prepared = cli(deploy, "prepare", "--bundle", bundle, "--out", out, "--name", "Demo")
             self.assertEqual(prepared, cli(deploy, "verify", out))
-            self.assertEqual(prepared["models"], [])
-            source = (out / "submission.rs").read_bytes()
-            self.assertIn(b'data/amazons/demo1', source)
-            self.assertNotIn(raw, source)
-            for blob in (source, json.dumps(prepared).encode()):
-                self.assertNotIn(b"3.3125", blob)
-                self.assertNotIn(b"PRIVATE_FILE", blob)
-            stage = out / "data/amazons/demo1"
-            body = struct.pack("<4sffQ", b"CPS1", 3.3125, 0.0625, 7)
-            expected = body + struct.pack("<I", zlib.crc32(raw + body))
-            self.assertEqual((stage / "search.cfg").read_bytes(), expected)
-            self.assertEqual((stage / "model.bin").read_bytes(), raw)
+            self.assertEqual((out / "entry.ext").read_bytes(), source)
+            stage = out / "data/puzzle/demo1"
             verify = ["verify", out, "--download-dir"]
             with self.assertRaises(ValueError):
                 cli(deploy, *verify, stage)
-            for file in (stage / "search.cfg", stage / "model.bin"):
+            for file in (stage / "options.txt", stage / "lookup"):
                 original = file.read_bytes()
                 (root / file.name).write_bytes(original)
                 file.write_bytes(original[:-1] + b"X")
@@ -299,10 +270,10 @@ class DeployTests(unittest.TestCase):
             complete = cli(deploy, *verify, root)
             self.assertTrue(complete["downloads_match"])
             self.assertTrue(complete["content_matches"])
-            self.assertFalse(complete["ready_to_submit"])  # --skip-check was used
+            self.assertTrue(complete["ready_to_submit"])
             self.assertEqual(complete["download_status"], "complete")
-            cfg = root / "search.cfg"
-            pending = cfg.with_suffix(".cfg.crdownload")
+            cfg = root / "options.txt"
+            pending = cfg.with_suffix(".txt.crdownload")
             cfg.unlink()
             pending.write_bytes(expected)
             checks = cli(deploy, *verify, root)
@@ -319,18 +290,15 @@ class DeployTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli(deploy, *verify, root)
             with self.assertRaises(ValueError):
-                cli(deploy, *verify, root, "--config-download", "../" + unnamed.name)
-            chosen = cli(deploy, *verify, root, "--config-download", unnamed.name)
+                cli(deploy, *verify, root, "--download-as", "options.txt", "../" + unnamed.name)
+            chosen = cli(deploy, *verify, root, "--download-as", "options.txt", unnamed.name)
             self.assertTrue(chosen["content_matches"])
             self.assertEqual(chosen["download_status"], "pending")
             self.assertFalse(chosen["downloads_match"])
             self.assertTrue(unnamed.exists())
             unnamed.unlink()
             cfg.write_bytes(expected)
-            compiled = dict(prepared, checks="compiled+opening")
-            self.assertTrue(deploy.preflight(compiled, {"downloads_match": True})["ready_to_submit"])
-            self.assertFalse(deploy.preflight(compiled, {"downloads_match": False})["ready_to_submit"])
-            (root / "search.cfg").write_bytes(expected[::-1])
+            (root / "options.txt").write_bytes(expected[::-1])
             with self.assertRaises(ValueError):
                 cli(deploy, *verify, root)
             receipt = cli(deploy, "record", out, "--bot-id", BOT, "--version", 0, "--version-id", VER)
@@ -341,37 +309,6 @@ class DeployTests(unittest.TestCase):
                 manifest.write_text(json.dumps({**prepared, **patch}), encoding="utf8")
                 with self.assertRaises(ValueError):
                     cli(deploy, "verify", out)
-
-    def test_context_and_wide_model_lengths(self):
-        for magic, inputs, extra in ((b"CPAZNET1", 8, 0), (b"CPAZNET2", 16, 0),
-                                     (b"CPAZNET3", 8, 1), (b"CPAZNET4", 16, 1)):
-            for width in (16, 24, 32, 48):
-                header = struct.pack("<8sII", magic, width, 2)
-                stem = (9 * inputs + 1) * width
-                body = 4 * (9 * width + 1) * width + 60 * (width + 1)
-                projections = extra * 2 * (4 * width * width + 2 * width)
-                raw = header + bytes(4 * (stem + body + projections))
-                deploy.validate_model(raw)
-                for bad in (raw[:-4], raw + bytes(4)):
-                    with self.assertRaises(ValueError):
-                        deploy.validate_model(bad)
-        for magic, width, depth in ((b"CPAZNET3", 16, 0), (b"CPAZNET4", 16, 0),
-                                    (b"CPAZNET5", 16, 0), (b"CPAZNET1", 17, 0)):
-            with self.assertRaises(ValueError):
-                deploy.validate_model(struct.pack("<8sII", magic, width, depth)
-                                      + bytes(4 * (73 * width + (width + 1) * 60)))
-
-    def test_invalid_storage_inputs(self):
-        for name in ("", ".", "..", "../x", "foo/bar", "X:\\tmp", "con", "foo bar", "a" * 49):
-            with self.assertRaises(ValueError):
-                deploy.storage_path(name)
-        with TemporaryDirectory() as tmp:
-            runtime = Path(tmp) / "runtime.json"
-            for values in ([], [1, 0, 0], [True, 0, 5], [-1, 0, 6], [1, "nan", 7],
-                           ["1e40", 0, 2], [1, 0, 1.5], [1, 0, 2 ** 64]):
-                runtime.write_text(json.dumps(dict(zip(deploy.PARAMS, values))), encoding="utf8")
-                with self.assertRaises(ValueError):
-                    deploy.search_config(runtime, b"test")
 
     def test_size_and_encoding(self):
         with TemporaryDirectory() as tmp:

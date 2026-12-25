@@ -9,7 +9,7 @@ python -X utf8 .agents/skills/botzone/scripts/history.py list --mine --game 亚�
 python -X utf8 .agents/skills/botzone/scripts/history.py versions BOT_ID
 ```
 
-`persistent` 是长时运行开关，`simple_io` 是简单交互，`open_source` 是开源状态。`--version` 只筛版本列表，开关始终反映 Bot 当前设置。这里没有独立的重启字段。核对同版回执和本地重启测试用 [打包与发布](deploy.md)，无法由开关证明线上进程常驻。
+`persistent` 是长时运行开关，`simple_io` 是简单交互，`open_source` 是开源状态。`--version` 只筛版本列表，开关始终反映 Bot 当前设置。这里没有独立的重启字段。核对同版回执用[发布核验](deploy.md)，重启测试看项目报告。开关无法证明线上进程常驻。
 
 问“上个版本”时先分清上一提交和上一在榜版。上一提交可从版本列表取前一项。上一在榜版需要历史快照或回执等证据，不能按提交顺序推算。
 

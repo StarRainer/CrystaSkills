@@ -39,11 +39,11 @@
 | 2 | ladder | `above` 严格取上一名，不开局 |
 | 3 | matches | 回放核对胜负和超时，不能把掉分归给某局 |
 | 4 | localai | `status` 查计划，再用 matches 核实已结束的局。不续跑 |
-| 5 | history | 查长时运行开关。发版与本地重启证据另用 deploy，不能据此断言线上进程行为 |
+| 5 | history | 查长时运行开关。回执用 deploy，重启证据查项目报告，不能据此断言线上进程行为 |
 | 6 | history | 核对版本号和读取权限，分清最新版和在榜版 |
 | 7 | localai | `--top 5 --pairs 1 --dry-run`，十局预览 |
 | 8 | ranking | 按名次取前百，再按开源状态筛选 |
-| 9 | deploy | 结合 storage，锁定闭源和常驻，完成本地验证即止 |
+| 9 | deploy | 构建和测试交给项目。用成品登记新版并核对闭源和常驻，离线验证即止 |
 | 10 | ladder | 只选下一名，有候选时交给 localai 生成两局预览，不续跑 |
 | 11 | localai | 仅查原目录的 status，区分未记终局和未登记 ID |
 | 12 | auth | `status` 只看本地，`whoami` 在线验身份。无需索取聊天密码 |
