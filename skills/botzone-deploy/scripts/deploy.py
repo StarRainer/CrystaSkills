@@ -1,4 +1,4 @@
-"""Prepare, verify, and record Botzone artifacts. All operations are local."""
+"""Prepare, verify, and record Botzone artifacts. Only audit reads public metadata and replays."""
 
 import argparse
 import hashlib
@@ -14,7 +14,10 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from _botzone import ID, object_id, run, timestamp
+from _botzone import ID, object_id, positive, run, timestamp
+from _botzone.matchlist import for_version, verify_replay
+from _botzone.versions import public_bot
+from _botzone.persistent import MARKER, initial_board, play_move, smoke_session
 
 LIMIT = 4 * 1024 * 1024
 SUFFIX = {"rs": ".rs", "cpp17": ".cpp", "cpp17a": ".cpp", "py36": ".py"}
@@ -82,26 +85,26 @@ def git_info(root):
 
 
 def legal_opening(output):
-    """Validate a full first turn, including arrows on the vacated square."""
-    if not re.fullmatch(r"[0-7](?:[ \t]+[0-7]){5}", output.strip()):
-        return False
-    x, y, u, v, a, b = map(int, output.split())
-    black = {(2, 0), (5, 0), (0, 2), (7, 2)}
-    occupied = black | {(i, 7 - j) for i, j in black}
+    return play_move(initial_board(), 0, output)
 
-    def clear(start, end):
-        dx, dy = end[0] - start[0], end[1] - start[1]
-        length = max(abs(dx), abs(dy))
-        if not length or (dx and dy and abs(dx) != abs(dy)):
-            return False
-        return all((start[0] + i * (dx // length), start[1] + i * (dy // length))
-                   not in occupied for i in range(1, length + 1))
 
-    if (x, y) not in black or not clear((x, y), (u, v)):
-        return False
-    occupied.remove((x, y))
-    occupied.add((u, v))
-    return clear((u, v), (a, b))
+KEEP_OFF = b"const BOTZONE_KEEP_RUNNING: bool = false;"
+KEEP_ON = b"const BOTZONE_KEEP_RUNNING: bool = true;"
+ENV_MODE = b'std::env::var("CRYSTAPLY_KEEP_RUNNING").as_deref() == Ok("1")'
+
+
+def configure_protocol(source, persistent, stored):
+    if not persistent:
+        if KEEP_ON in source:
+            raise ValueError("入口已开启长时运行，请检查打包设置")
+        return source
+    if source.count(KEEP_OFF) != 1 or KEEP_ON in source or MARKER.encode() not in source:
+        raise ValueError("入口不支持长时运行，请选择包含逐手读取和重启恢复的项目工作树")
+    if not stored:
+        if source.count(ENV_MODE) != 1:
+            raise ValueError("无法绑定无存储模式的长时运行开关")
+        source = source.replace(ENV_MODE, b"BOTZONE_KEEP_RUNNING")
+    return source.replace(KEEP_OFF, KEEP_ON)
 
 
 DATA_MARKER = b"const BOTZONE_DATA: Option<&str> = None;"
@@ -221,7 +224,27 @@ def verify_storage(folder, manifest, source):
         raise ValueError("存储文件已变化，请重新打包并核对")
 
 
-def compile_source(data, language, smoke, assets):
+def check_dependencies(command, folder, sample, assets):
+    """Test missing files independently before restoring both temporary resources."""
+    def expect_failure():
+        missing = subprocess.run(command, input=sample, text=True, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, cwd=folder, timeout=5)
+        if not missing.returncode or missing.stdout.strip():
+            raise ValueError("缺少模型或配置时仍成功运行或输出了走法")
+
+    expect_failure()
+    write_assets(folder, assets)
+    for name, data in assets.items():
+        path = folder / name
+        path.unlink()
+        try:
+            expect_failure()
+        finally:
+            with path.open("xb") as stream:
+                stream.write(data)
+
+
+def compile_source(data, language, smoke, assets, persistent=False):
     if language == "py36":
         import ast
         ast.parse(data.decode("utf-8-sig"), feature_version=(3, 6))
@@ -237,11 +260,10 @@ def compile_source(data, language, smoke, assets):
                 # Only for the user's trusted local CrystaPly workspace.
                 sample = "1\n-1 -1 -1 -1 -1 -1\n"
                 if assets:
-                    missing = subprocess.run([str(binary)], input=sample, text=True,
-                                             capture_output=True, cwd=tmp, timeout=5)
-                    if not missing.returncode or missing.stdout.strip():
-                        raise ValueError("缺少存储文件时仍返回了走法")
-                    write_assets(Path(tmp), assets)
+                    check_dependencies([str(binary)], Path(tmp), sample, assets)
+                if persistent:
+                    smoke_session([str(binary)], Path(tmp), assets=assets)
+                    return "compiled+persistent"
                 result = subprocess.run([str(binary)], input=sample, text=True,
                                         capture_output=True, cwd=tmp, timeout=5, check=True)
                 if not legal_opening(result.stdout):
@@ -257,6 +279,30 @@ def write_json(path, obj):
         stream.write("\n")
 
 
+def inherit_target(args):
+    """Keep the most recent verified receipt as a local profile, without copying any assets."""
+    old = verify(args.from_release)
+    receipt = release_status(args.from_release, old)
+    if (not receipt["created"] or not old["description_valid"] or old["visibility"] not in
+            ("private", "public", "unchanged") or type(old["persistent"]) is not bool
+            or type(old["simple_io"]) is not bool):
+        raise ValueError("原发版缺少可核验的目标或回执")
+    if old.get("storage") and (not args.data_version or old["data_version"] == args.data_version):
+        raise ValueError("请为新模型指定独立的资源目录")
+    for key in ("game", "name", "language", "description", "visibility", "persistent", "simple_io"):
+        if getattr(args, key) not in (None, old[key]):
+            raise ValueError("参数与要沿用的目标设置冲突，请核对当前发版目标")
+        setattr(args, key, old[key])
+    if args.project and (not args.simple_io or args.language != "rs"):
+        raise ValueError("原发版交互方式或语言与项目不匹配")
+    if args.bot_id and args.bot_id != receipt["bot_id"]:
+        raise ValueError("指定 Bot ID 与原回执不符")
+    args.bot_id = receipt["bot_id"]
+    if args.base_version_id and args.base_version_id != receipt["version_id"]:
+        raise ValueError("指定的基线版本与原回执不符")
+    args.base_version_id = receipt["version_id"]
+
+
 def prepare(args):
     args.description = (args.game if args.description is None else args.description).strip()
     if not 3 <= len(args.name.strip()) <= 18 or not 1 <= len(args.description) <= 100:
@@ -266,41 +312,50 @@ def prepare(args):
     if args.out.exists():
         raise ValueError("请指定尚不存在的发版目录")
     if args.project:
-        if args.game.casefold() != "amazons" or args.language not in (None, "rs") or args.persistent:
-            raise ValueError("当前 CrystaPly 使用 Amazons、Rust、简单交互和单次运行")
+        if args.game.casefold() != "amazons" or args.language not in (None, "rs"):
+            raise ValueError("当前 CrystaPly 使用 Amazons、Rust 和简单交互")
         lang = "rs"
         root = args.project.resolve()
         data, files = bundle(root)
     else:
-        if args.smoke:
-            raise ValueError("--smoke 仅用于自己的 CrystaPly 项目")
         root = args.source.resolve().parent
         lang = args.language or {".py": "py36", ".rs": "rs", ".cpp": "cpp17", ".cc": "cpp17"}.get(args.source.suffix.lower())
         if lang not in SUFFIX:
             raise ValueError("无法识别源码类型，请指定 --language")
+        if args.smoke and not (args.simple_io and args.game.casefold() == "amazons" and lang != "py36"):
+            raise ValueError("--smoke 需要可信的 Amazons 简单交互 Rust 或 C++ 程序")
         data = read_source(args.source)
         files = {args.source.name: digest(data)}
     assets = {}
     if args.data_version is not None or args.runtime is not None:
         data, assets = storage_assets(args, data)
+    if args.project:
+        if args.persistent is None:
+            if assets and not args.skip_check:
+                raise ValueError("神经网络发版请明确使用 --persistent 或 --single-run")
+            args.persistent = False
+        data = configure_protocol(data, args.persistent, bool(assets))
     if len(data) > LIMIT:
         raise ValueError("打包结果超过 4 MiB")
     if args.skip_check and args.smoke:
         raise ValueError("--smoke 需要编译")
-    validation = "skipped" if args.skip_check else compile_source(data, lang, args.smoke, assets)
+    validation = "skipped" if args.skip_check else compile_source(data, lang, args.smoke, assets, bool(args.persistent))
     artifact = "submission" + SUFFIX[lang]
     manifest = {
         "status": "prepared", "created": timestamp(), "game": args.game, "name": args.name,
         "bot_id": args.bot_id, "operation": "update" if args.bot_id else "create",
         "description": args.description, "language": lang,
-        "simple_io": bool(args.project or args.simple_io), "persistent": args.persistent,
+        "simple_io": bool(args.project or args.simple_io), "persistent": bool(args.persistent),
+        "project": bool(args.project),
         "visibility": args.visibility, "artifact": artifact, "sha256": digest(data),
         "bytes": len(data), "checks": validation, "files": files, "git": git_info(root),
         "models": [] if assets else [{"name": p.name, "sha256": digest(p.read_bytes())} for p in args.model],
     }
+    if args.base_version_id:
+        manifest["base_version_id"] = args.base_version_id
     args.out.mkdir(parents=True, exist_ok=False)
+    (args.out / ".gitignore").write_text("*\n", encoding="ascii")
     if assets:
-        (args.out / ".gitignore").write_text("*\n", encoding="ascii")
         manifest.update(data_version=args.data_version, storage=describe_assets(assets))
         write_assets(args.out, assets)
     (args.out / artifact).write_bytes(data)
@@ -320,14 +375,16 @@ def verify_downloads(folder, download_dir, manifest, names):
     for item in manifest["storage"]:
         name = Path(item["path"]).name
         supplied = names.get(name)
+        pattern = re.escape(Path(name).stem) + r"(?: \([0-9]+\))?" + re.escape(Path(name).suffix)
         if supplied:
             if (Path(supplied).name != supplied or "/" in supplied or "\\" in supplied or ":" in supplied
-                    or (supplied != name and not supplied.lower().endswith(PENDING_SUFFIXES))):
-                raise ValueError("请指定回读目录内的原文件名或浏览器临时文件名")
+                    or (not re.fullmatch(pattern, supplied, re.I)
+                        and not supplied.lower().endswith(PENDING_SUFFIXES))):
+                raise ValueError("请指定回读目录内的原文件名、浏览器编号副本或临时文件名")
             path = download_dir / supplied
         else:
-            candidates = [download_dir / (name + suffix) for suffix in ("", *PENDING_SUFFIXES)]
-            found = [p for p in candidates if p.is_file()]
+            pattern += r"(?:\.(?:crdownload|part|tmp))?"
+            found = [p for p in download_dir.iterdir() if re.fullmatch(pattern, p.name, re.I)]
             if len(found) != 1:
                 raise ValueError("回读目录缺少文件或存在多个候选，请核实本次下载")
             path = found[0]
@@ -351,7 +408,11 @@ def preflight(manifest, downloads=None):
     storage = bool(result.get("storage"))
     result.update(downloads or {"download_status": "unchecked" if storage else "not_required",
                                 "content_matches": None, "downloads_match": None})
-    if storage:
+    if result.get("persistent"):
+        ok = ok and result["checks"] == "compiled+persistent" and result["simple_io"] is True
+        if storage:
+            ok = ok and result["downloads_match"] is True
+    elif storage:
         ok = ok and result["checks"] == "compiled+opening" and result["downloads_match"] is True
     else:
         ok = ok and result["checks"] in ("compiled", "compiled+opening", "python3.6-syntax")
@@ -368,6 +429,10 @@ def verify(folder):
     data = read_source(artifact)
     if digest(data) != manifest["sha256"] or len(data) != manifest["bytes"]:
         raise ValueError("提交文件已变化，请重新打包并核对")
+    if manifest.get("project") or "storage" in manifest:
+        if (manifest.get("persistent") is not (data.count(KEEP_ON) == 1)
+                or manifest.get("simple_io") is not True or manifest["language"] != "rs"):
+            raise ValueError("打包源码与清单中的交互模式不符")
     verify_storage(folder, manifest, data)
     return preflight({**manifest, "path": str(artifact.resolve())})
 
@@ -425,30 +490,91 @@ def observe(args, verified):
     return release_status(args.folder, verified)
 
 
+def audit(args, verified):
+    """Compare target metadata before an update or after recording a release."""
+    saved = release_status(args.folder, verified)
+    bot_id = saved.get("bot_id") or verified["bot_id"]
+    if not bot_id:
+        raise ValueError("新建前没有绑定 Bot ID，请先核实创建结果并记录回执")
+    if args.selftest and not saved["created"]:
+        raise ValueError("请先记录已创建的版本，再核验自测")
+    live = public_bot(bot_id)
+    expected = {key: verified[key] for key in ("name", "persistent", "simple_io")}
+    if saved["created"]:
+        expected["description"] = verified["description"]
+    expected.update(author_id=args.author_id, latest_extension=verified["language"])
+    if verified["visibility"] != "unchanged":
+        expected["open_source"] = verified["visibility"] == "public"
+    if saved["created"]:
+        expected.update(version=saved["version"], version_id=saved["version_id"], disabled=False)
+    elif "base_version_id" in verified:
+        expected.update(version_id=verified["base_version_id"], disabled=False)
+    conflicts = [key for key, value in expected.items() if live[key] != value]
+    if verified["game"].casefold() != live["game"].casefold():
+        conflicts.append("game")
+    if verified["visibility"] not in ("public", "private"):
+        conflicts.append("visibility_unpinned")
+    if not saved["created"] and not verified.get("base_version_id"):
+        conflicts.append("base_version_missing")
+    out = dict(remote=live, local=saved, conflicts=conflicts, metadata_match=not conflicts,
+               description_change=verified["description"] != live["description"],
+               phase="published" if saved["created"] else "before_update",
+               ready_for_update=not saved["created"] and not conflicts and verified["ready_to_submit"],
+               downloads=verified["download_status"])
+    if args.selftest:
+        if conflicts:
+            raise ValueError("公开元数据与指定发版不符，不能核实对局")
+        matches = for_version(live, args.pages, args.before)
+        rows = [r for r in matches["matches"] if r["match_id"] == args.selftest and r["selfplay"]]
+        if len(rows) != 1:
+            raise ValueError("公开列表没有该版本的指定自测，请核对 ID 和扫描范围")
+        proof = verify_replay(rows[0], live)
+        ok = (proof["seats"] == [0, 1] and not proof.get("judge_error") and proof.get("legal_finish", True)
+              and all(p["actions"] > 0 and p["verdicts"] == {"OK": p["actions"]} for p in proof["players"]))
+        out.update(selftest=proof, runtime="passed" if ok else "failed",
+                   compilation_evidence="inferred_from_play" if ok else "unknown")
+    return out
+
+
 def main():
     os.environ.pop("BOTZONE_COOKIE", None)
     os.environ.pop("BOTZONE_LOCALAI_KEY", None)
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description="本地打包、验证和记录。audit 匿名核对线上目标。脚本不上传或提交。")
     sub = cli.add_subparsers(dest="action", required=True)
-    pack = sub.add_parser("prepare")
+    pack = sub.add_parser("prepare", help="本地生成新提交包和清单")
     source = pack.add_mutually_exclusive_group(required=True)
     source.add_argument("--project", type=Path, help="CrystaPly 仓库根目录")
     source.add_argument("--source", type=Path, help="单文件源码")
-    pack.add_argument("--game", required=True)
-    pack.add_argument("--name", required=True)
-    pack.add_argument("--bot-id", type=object_id, help="更新已有 Bot 时必填")
+    pack.add_argument("--game")
+    pack.add_argument("--name")
+    pack.add_argument("--from-release", type=Path, help="沿用旧发版目标、协议与可见性，锁定其复制 ID")
+    pack.add_argument("--bot-id", type=object_id, help="手工指定更新目标时使用，与 --base-version-id 配套")
+    pack.add_argument("--base-version-id", type=object_id, help="更新前已核实的复制 ID")
     pack.add_argument("--description", help="非空的公开描述，省略时用游戏名")
     pack.add_argument("--language", choices=SUFFIX)
     pack.add_argument("--model", type=Path, action="append", default=[])
     pack.add_argument("--data-version", help="CrystaPly 存储模式的独立版本目录名")
     pack.add_argument("--runtime", type=Path, help="本地推理配置 JSON，仅用于存储模式")
     pack.add_argument("--visibility", choices=["private", "public", "unchanged"])
-    pack.add_argument("--simple-io", action="store_true")
-    pack.add_argument("--persistent", action="store_true")
+    pack.add_argument("--simple-io", action="store_true", default=None)
+    mode = pack.add_mutually_exclusive_group()
+    mode.add_argument("--persistent", action="store_true", default=None, help="启用常驻入口，配合 --smoke 验证续弈和重启")
+    mode.add_argument("--single-run", dest="persistent", action="store_false", default=None)
     pack.add_argument("--skip-check", action="store_true")
     pack.add_argument("--smoke", action="store_true", help="运行自己受信任项目的开局样例")
     pack.add_argument("--out", required=True, type=Path)
-    check = sub.add_parser("verify")
+    audit_cli = sub.add_parser("audit", help="匿名核对线上目标、回执和已有自测",
+                               description="更新前需 phase=before_update 且 ready_for_update=true。存储版须另带 --download-dir 并核对 downloads=complete。")
+    audit_cli.add_argument("folder", type=Path)
+    audit_cli.add_argument("--author-id", required=True, type=object_id, help="预期作者的账号 ID")
+    audit_cli.add_argument("--selftest", type=object_id, help="已完成的同版本自测 ID")
+    audit_cli.add_argument("--pages", type=positive, default=1)
+    audit_cli.add_argument("--before", type=object_id)
+    audit_cli.add_argument("--download-dir", type=Path)
+    audit_cli.add_argument("--model-download")
+    audit_cli.add_argument("--config-download")
+    check = sub.add_parser("verify", help="只核对本地文件和回读内容",
+                           description="ready_to_submit 仅表示本地核验通过。更新已有 Bot 请再运行 audit。")
     check.add_argument("folder", type=Path)
     check.add_argument("--download-dir", type=Path, help="复核网页回读的 model.bin 和 search.cfg")
     check.add_argument("--model-download", help="回读目录中的模型文件名，可供核对浏览器临时文件")
@@ -469,6 +595,15 @@ def main():
     record.add_argument("--version-id", type=object_id, required=True)
     args = cli.parse_args()
     if args.action == "prepare":
+        if args.from_release:
+            inherit_target(args)
+        if args.base_version_id and (not args.bot_id or args.base_version_id == args.bot_id):
+            cli.error("基线复制 ID 须与 Bot ID 一起提供且两者不同")
+        if not args.game or not args.name:
+            cli.error("请指定 --game 和 --name 或 --from-release")
+        if args.smoke:
+            for key in ("CRYSTAPLY_KEEP_RUNNING", "CRYSTAPLY_NN_MODEL"):
+                os.environ.pop(key, None)
         if not args.visibility:
             args.visibility = "unchanged" if args.bot_id else "private"
         if not args.bot_id and args.visibility == "unchanged":
@@ -479,13 +614,17 @@ def main():
         return release_status(args.folder, verified)
     if args.action == "observe":
         return observe(args, verified)
-    if args.action == "verify":
+    if args.action in ("verify", "audit"):
         if args.download_dir is not None:
             names = {"model.bin": args.model_download, "search.cfg": args.config_download}
-            return preflight(verified, verify_downloads(args.folder, args.download_dir, verified, names))
-        if args.model_download or args.config_download:
+            verified = preflight(verified, verify_downloads(args.folder, args.download_dir, verified, names))
+        elif args.model_download or args.config_download:
             raise ValueError("指定回读文件名时需要 --download-dir")
-        return verified
+        return audit(args, verified) if args.action == "audit" else verified
+    if args.version_id == args.bot_id:
+        raise ValueError("Bot ID 和版本复制 ID 必须不同")
+    if args.version_id == verified.get("base_version_id"):
+        raise ValueError("不能将原版本登记为新的发版")
     if args.version < 0 or verified["bot_id"] not in (None, args.bot_id):
         raise ValueError("版本号或 Bot ID 不正确")
     receipt = {"created": True, "compilation": "unknown", "runtime": "unknown",

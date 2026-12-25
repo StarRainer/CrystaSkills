@@ -104,6 +104,20 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(data["platform"]["total"]["wins"], 2)
         self.assertEqual(data["paired_platform"]["total"]["games"], 0)
 
+    def test_malformed_opponent_id_cannot_fall_back_to_plan(self):
+        slot = next(series.schedule(self.plan))
+        mid = "1" * 24
+        series.append(self.folder, "pending", seq=1, **slot)
+        series.append(self.folder, "created", seq=1, mid=mid, **slot)
+        people = [{"name": "Player", "id": ACCOUNT}, {"name": "[author]Demo", "id": "invalid"}]
+        log = [{"0": {"verdict": "OK"}}, {"output": {"command": "finish", "content": {"0": 2, "1": 0}}}]
+        html = "playerNames = " + json.dumps(people) + "\n_rawLogJSON = " + json.dumps(log)
+        with patch.object(report, "page", return_value=html):
+            data = command("--series", self.folder)
+        self.assertEqual(data["matches"], [])
+        self.assertEqual([r["mid"] for r in data["unverified"]], [mid])
+        self.assertEqual(data["platform"]["total"]["games"], 0)
+
     def test_public_replay_and_legacy_plan(self):
         mid = "1" * 24
         (self.folder / "lineup.json").write_text(json.dumps({"opponents": [BOT]}))

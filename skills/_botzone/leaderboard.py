@@ -2,7 +2,8 @@
 
 import re
 
-from . import ID, SITE, timestamp
+from . import ID, SITE, RankingPage, timestamp
+from .versions import public_bot
 from .catalog import fetch, games, select_game
 
 PAGE_SIZE = 30
@@ -56,3 +57,44 @@ def query(game, limit, start=1, *, allow_empty=False):
         raise ValueError("请求的范围没有排名记录，可能是空榜、超出排名范围或页面已变化")
     return {**selected, "source": sources[0], "pages": sources, "start": start,
             "requested": limit, "fetched_at": timestamp(), "bots": bots}
+
+
+def locate(info, window=None):
+    """Use the exact public ID, then check the row again after pagination."""
+    path = f"/game/ranklist/{info['game_id']}"
+    target = info["bot_id"]
+    url = path + "/" + target
+    first = 1
+    last_pages = {}
+    try:
+        rows = fetch(url, last_pages=last_pages)
+    except RankingPage as jump:
+        number, = jump.args
+        first += number * PAGE_SIZE
+        url = path + f"?page={number}"
+        rows = fetch(url, last_pages=last_pages)
+    rows = leaders(rows, first)
+    found = [item for item in rows if item["bot_id"] == target]
+    if len(found) != 1 or found[0]["author_id"] != info["author_id"]:
+        raise ValueError("榜单分页已变化或作者不一致，请稍后重新查询")
+    if window is not None:
+        index = (first - 1) // PAGE_SIZE
+        last = last_pages.get(info["game_id"])
+        if last is None and len(rows) < PAGE_SIZE:
+            last = index
+        window.update(index=index, last=last, rows=rows)
+    return found[0], SITE + url
+
+
+def status(bot_id, *, window=None):
+    info = public_bot(bot_id)
+    info.update(rank=None, ranked_version=None, ranked_version_id=None, rank_source=None)
+    if info["ranked"]:
+        row, source = locate(info, window)
+        version = row["version"]
+        if version == info["version"] and row["copy_id"] != info["version_id"]:
+            raise ValueError("榜单与版本列表的复制 ID 冲突，请重新查询")
+        info.update(rank=row["rank"], score=row["score"], ranked_version=version,
+                    ranked_version_id=row["copy_id"], rank_source=source)
+    info["fetched_at"] = timestamp()
+    return info

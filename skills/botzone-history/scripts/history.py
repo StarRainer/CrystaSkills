@@ -112,7 +112,7 @@ def save(path, raw):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="查 Bot 的程序设置、版本历史和有权访问的源码。")
     sub = parser.add_subparsers(dest="action", required=True)
     listing = sub.add_parser("list", help="个人或公开账号 Bot 列表")
     who = listing.add_mutually_exclusive_group(required=True)
@@ -120,12 +120,14 @@ def main():
     who.add_argument("--account", type=object_id)
     listing.add_argument("--game")
     listing.add_argument("--name")
-    for name in ("versions", "source", "diff", "export"):
-        p = sub.add_parser(name)
-        p.add_argument("bot_id", type=object_id)
+    actions = {"versions": "查长时运行等设置和版本", "source": "查看或下载一版源码",
+               "diff": "比较两版源码", "export": "批量导出有权查看的源码"}
+    for name, label in actions.items():
+        p = sub.add_parser(name, help=label, description=label + "。版本可填数字版本号、复制 ID 或 latest。")
+        p.add_argument("bot_id", type=object_id, help="程序的 Bot ID")
         p.add_argument("--private", action="store_true", help="仅对自己名下的 Bot 使用已配置的会话")
         if name == "versions":
-            p.add_argument("--version")
+            p.add_argument("--version", help="只筛选版本条目，开关始终为 Bot 当前设置")
         if name == "source":
             p.add_argument("version")
             p.add_argument("--out", type=Path)

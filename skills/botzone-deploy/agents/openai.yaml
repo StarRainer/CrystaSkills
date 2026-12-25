@@ -1,3 +1,4 @@
 interface:
-  display_name: "Botzone 发版"
-  short_description: "准备 Bot 源码和存储文件，核对下载、授权发版并跟踪编译与运行状态"
+  display_name: "Botzone 打包与发布"
+  short_description: "本地打包并测试重启恢复，按授权网页发布，核对线上版本与自测"
+  default_prompt: "用 $botzone-deploy 只在本地准备闭源提交包并检查运行模式，不上传、不发布。"

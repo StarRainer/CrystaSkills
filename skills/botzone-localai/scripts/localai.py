@@ -15,25 +15,30 @@ from _botzone.series import (
 
 
 def commands():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="预览或运行本机程序与线上 Bot 的换色赛程。只查进度用 status。")
     sub = parser.add_subparsers(dest="action", required=True)
-    start = sub.add_parser("run", help="指定远程对手并创建本地 AI 系列对局")
+    start = sub.add_parser("run", help="加 --dry-run 只预览，省略会实际开局",
+                           description="加 --dry-run 只保存预览，省略会实际开局。预览后按授权在同一目录执行 resume。")
     start.add_argument("--game", required=True)
     target = start.add_mutually_exclusive_group(required=True)
-    target.add_argument("--top", type=positive)
+    target.add_argument("--top", type=positive, help="选取榜单上指定数量的在榜版本")
+    target.add_argument("--ladder-plan", type=Path, help="从天梯候选生成换色预览，须同时指定 --dry-run")
     target.add_argument("--opponent", help="完整 Bot ID 或排行榜上的唯一名称")
     start.add_argument("--start", type=positive, default=1)
-    start.add_argument("--version", help="单个对手的版本号、版本 ID 或 latest")
-    start.add_argument("--pairs", type=positive, default=1)
+    start.add_argument("--version", help="仅配合 --opponent，填数字版本号或复制 ID，默认最新提交")
+    start.add_argument("--pairs", type=positive, default=1, help="每名对手的换色轮数，每轮两局")
     start.add_argument("--protocol", choices=["amazons", "simple", "json"])
     start.add_argument("--timeout-ms", default=10000, type=positive)
     start.add_argument("--out", type=Path, required=True)
     start.add_argument("--dry-run", action="store_true", help="固定对手、版本和顺序，不开局")
-    resume = sub.add_parser("resume", help="继续原计划，复核账号和引擎")
+    resume = sub.add_parser("resume", help="启动或继续已有计划，可能实际开局",
+                            description="将实际开局。先在同一目录运行 status，核对 lineup.json、对手和计划局数。")
     for cmd in (start, resume):
         cmd.add_argument("--engine", type=Path, required=True)
-        cmd.add_argument("--account", type=object_id, default=os.getenv("BOTZONE_USER_ID"))
-    status = sub.add_parser("status", help="离线显示进度")
+        cmd.add_argument("--account", type=object_id, default=os.getenv("BOTZONE_USER_ID"),
+                         help="本机玩家的账号 ID，也可设置 BOTZONE_USER_ID")
+    status = sub.add_parser("status", help="离线查进度，不续跑",
+                            description="只读本地日志。finished 包含中止局，remaining 只统计未登记对局 ID 的场次。")
     stop = sub.add_parser("stop", help="当前对局结束后停止")
     resolve = sub.add_parser("resolve", help="人工核对后处理结果未知的开局")
     resolve.add_argument("--confirm-version", action="store_true", help="已人工确认该局的对手版本与清单一致")
@@ -41,10 +46,12 @@ def commands():
     choice.add_argument("--match-id", type=object_id)
     choice.add_argument("--not-created", action="store_true", help="已在平台确认没有创建对局")
     for cmd in (resume, status, stop, resolve):
-        cmd.add_argument("out", type=Path)
+        cmd.add_argument("out", type=Path, help="原计划的 --out 目录")
     if any(a.split("=")[0] in ("--key", "--secret", "--token", "--cookie", "--localai-key") for a in sys.argv[1:]):
         parser.error("不要将密钥或 Cookie 放在命令行中")
     args = parser.parse_args()
+    if args.action == "run" and args.ladder_plan and not args.dry_run:
+        parser.error("请先用 --dry-run 核实天梯清单，再用 resume 执行已授权的本地对局")
     if args.action == "resolve" and args.confirm_version and not args.match_id:
         parser.error("--confirm-version 仅适用于 --match-id")
     if args.action in ("run", "resume") and not args.account:

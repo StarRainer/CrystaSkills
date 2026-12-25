@@ -22,15 +22,19 @@ def analyze(html, mid, include_turns=False, debug=False):
         log = json.loads(log)
     if not isinstance(log, list) or not log or not isinstance(players, list) or not players:
         raise ValueError("无法读取回放")
+    if not all(isinstance(event, dict) for event in log) or not all(isinstance(p, dict) for p in players):
+        raise ValueError("回放行动或玩家格式错误")
     last = log[-1].get("output", {})
-    if last.get("command") != "finish":
+    if not isinstance(last, dict) or last.get("command") != "finish":
         raise ValueError("回放尚未结束或裁判未正常结束")
     scores = last.get("content", {})
     turns = []
     for i, event in enumerate(log):
         for slot, action in event.items():
-            if not slot.isdigit() or not isinstance(action, dict):
+            if not slot.isdigit():
                 continue
+            if not isinstance(action, dict):
+                raise ValueError("回放的行动记录无效")
             if int(slot) >= len(players):
                 raise ValueError("回放玩家序号越界")
             turn = {"log_index": i, "seat": int(slot), "time_ms": action.get("time"),
@@ -53,7 +57,11 @@ def analyze(html, mid, include_turns=False, debug=False):
                         "verdicts": dict(Counter(str(m["verdict"]) for m in moves)),
                         "timed_actions": len(times), "median_ms": median(times) if times else None,
                         "max_ms": max(times) if times else None})
+    display = last.get("display")
     result = {"source": SITE + "/match/" + mid, "match_id": mid, "fetched_at": timestamp(),
+              "judge_error": bool(last.get("error") or (isinstance(display, dict) and display.get("error"))),
+              "malformed_identity": any(p.get("id") not in (None, "") and row["player_id"] is None
+                                        for p, row in zip(players, summary)),
               "players": summary, "actions": len(turns)}
     if include_turns or debug:
         result["turns"] = turns

@@ -14,7 +14,7 @@ from .catalog import key, select_game
 from .leaderboard import PAGE_SIZE, query
 from .localai import FIRST, Cooldown, TransportError, decide, header, normalize
 from .replay import analyze, json_field
-from .versions import find_version, parse_versions
+from .versions import find_version, parse_versions, public_bot
 
 
 def fingerprint(path):
@@ -55,9 +55,40 @@ def opponent(game, target, version):
                 copy_id=row["version_id"], version=row["version"], rank=None)
 
 
+def eligible(info, candidate, game_id, account):
+    return (info["game_id"] == game_id and info["disabled"] is False and info["ranked"] is True
+            and info["author_id"] != account and info["author_id"] == candidate["author_id"]
+            and info["version_id"] == candidate["copy_id"] and info["version"] == candidate["version"])
+
+
+def ladder_roster(args, game):
+    data = json.loads(args.ladder_plan.read_text(encoding="utf8"))
+    me = data["bot"]
+    if (data["kind"] != "ladder_candidates" or data["schema"] != 1 or data["target_reached"]
+            or me["game_id"] != game["game_id"] or me["author_id"] != args.account
+            or not data["candidates"] or args.version is not None or args.start != 1):
+        raise ValueError("天梯清单与账号、游戏或范围不符")
+    opponents = []
+    seen = set()
+    for candidate in data["candidates"]:
+        bid = candidate["bot_id"]
+        if bid in seen or bid == me["bot_id"]:
+            raise ValueError("天梯清单存在重复或自身 Bot")
+        seen.add(bid)
+        info = public_bot(bid)
+        if not eligible(info, candidate, game["game_id"], args.account):
+            raise ValueError(f"候选 {bid} 的游戏、作者、上榜状态或版本发生变化")
+        opponents.append(dict(bot_id=bid, name=info["name"], author=info["author"], rank=candidate["rank"],
+                              version=info["version"], copy_id=info["version_id"]))
+    return opponents
+
+
 def make_plan(args):
     digest = fingerprint(args.engine)
-    if args.top is not None:
+    if getattr(args, "ladder_plan", None):
+        game = select_game(args.game)
+        opponents = ladder_roster(args, game)
+    elif args.top is not None:
         if args.version is not None:
             raise ValueError("--version 仅适用于 --opponent")
         game = query(args.game, args.top, args.start)

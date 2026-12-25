@@ -1,3 +1,4 @@
 interface:
-  display_name: "Botzone 本地 AI 对战"
-  short_description: "按排名或版本安排本地引擎换色对战，核对进度并安全暂停和恢复"
+  display_name: "Botzone 本机对战与进度"
+  short_description: "本机程序对战线上 Bot，预览前 N 名换色配对、查已打场次或续跑"
+  default_prompt: "用 $botzone-localai 让本机程序与榜单前五名各换色一轮，先预览赛程，不开局。"

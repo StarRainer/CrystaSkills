@@ -49,6 +49,8 @@ def read_replay(mid, cache, offline):
         raise ValueError("无离线回放")
     else:
         r = analyze(page("/match/" + mid), mid)
+    if r.get("malformed_identity"):
+        raise ValueError("回放提供了格式无效的选手 ID")
     if r["match_id"] != mid or len(r["players"]) != 2:
         raise ValueError("对局或参与者数量不符")
     for seat, player in enumerate(r["players"]):
@@ -238,6 +240,9 @@ def report(args):
         accepted.append({**base, **row})
         replays[mid] = replay
     data = {**summarize(accepted, game), "requested": len(entries), "matches": accepted, "unverified": rejected}
+    data["origin"] = (dict(kind="localai_series", account_id=account,
+                           game_id=plan.get("game_id"), engine_sha256=plan.get("engine_sha256"))
+                      if args.series else dict(kind="public_ids"))
     if args.out:
         export(args.out, data, replays)
     return data
