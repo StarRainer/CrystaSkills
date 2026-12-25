@@ -1,4 +1,4 @@
-"""Inspect the public ladder and generate offline plans and reports."""
+"""Inspect and manage the ladder, plan opponents and report results."""
 
 import argparse
 import json
@@ -6,13 +6,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _botzone import object_id, positive, run
+from _botzone import ladder_control, object_id, positive, run
 from _botzone.ladder import plan, report, watch
 from _botzone.leaderboard import status
 
 
 def main():
-    parser = argparse.ArgumentParser(description="按榜单名次选对手，跟踪积分变化。只读，不开局。")
+    parser = argparse.ArgumentParser(description="选对手、跟踪积分、查询天梯对局和管理上榜状态。切换默认只预览。")
     commands = parser.add_subparsers(dest="action", required=True)
     current = commands.add_parser("status", help="单次查榜")
     monitor = commands.add_parser("watch", help="定次监控并去重核验新回放")
@@ -37,7 +37,10 @@ def main():
     summary.add_argument("--ranked-id", type=object_id, action="append", default=[],
                          help="已在平台确认计分的对局 ID。按报告区间逐个提供，可重复传参")
     summary.add_argument("--unranked-id", type=object_id, action="append", default=[])
+    ladder_control.arguments(commands)
     args = parser.parse_args()
+    if args.action in ("verify", "join", "leave", "history"):
+        return ladder_control.execute(args)
     if args.action == "status":
         return status(args.bot_id)
     if args.action == "report":

@@ -8,7 +8,7 @@
 | --- | --- |
 | 登录与核对账号 | [账号会话](skills/botzone/references/auth.md) |
 | 看排名、积分、在榜版本和前 N 名 | [排名与积分](skills/botzone/references/ranking.md) |
-| 挑最高分、上一名、下一名或最低分的对手，记录积分变化 | [天梯选人](skills/botzone/references/ladder.md) |
+| 上榜退榜、查最近天梯对局、选对手和记录积分变化 | [天梯管理](skills/botzone/references/ladder.md) |
 | 查败局、超时，核验换色战绩 | [对局回放](skills/botzone/references/matches.md) |
 | 本机程序与线上 Bot 换色，预览、查进度或续跑 | [本机对战](skills/botzone/references/localai.md) |
 | 查线上设置、版本或源码差异 | [版本与源码](skills/botzone/references/history.md) |
@@ -30,7 +30,7 @@ python install.py --project ../CrystaPly
 python -X utf8 .agents/skills/botzone/scripts/deploy.py --help
 ```
 
-[运行环境与 ID](skills/botzone/references/usage.md)说明了路径、账号和占位符。公开查询走匿名 HTTPS。凭据留在本机，私有代码和模型仅用于获准的目标。发起对战、上传或发布须经明确授权。[发布流程](skills/botzone/references/publish.md)支持预览、提交、回读和异常恢复。
+[运行环境与 ID](skills/botzone/references/usage.md)说明了路径、账号和占位符。公开查询走匿名 HTTPS。凭据留在本机，私有代码和模型仅用于获准的目标。发起对战、上传、发布或切换上榜状态须经明确授权。[发布流程](skills/botzone/references/publish.md)支持预览、提交、回读和异常恢复。
 
 ## 离线验证
 
