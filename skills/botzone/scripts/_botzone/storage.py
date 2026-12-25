@@ -19,7 +19,7 @@ def arguments(sub):
         command = actions.add_parser(operation)
         command.add_argument("--author-id", type=object_id, required=True)
         if operation == "list":
-            command.add_argument("--path", default="", help="相对存储根目录的路径，如 amazons/demo-01")
+            command.add_argument("--path", default="", help="相对存储根目录的路径，如 demo/v2")
         elif operation != "usage":
             command.add_argument("folder", type=Path, help="已打包目录")
         if operation == "upload":
@@ -126,7 +126,7 @@ def upload(client, folder, manifest, apply):
     items = manifest.get("storage")
     if not items:
         raise ValueError("此提交包没有存储资源")
-    directory = "amazons/" + manifest["data_version"]
+    directory = items[0]["path"].removeprefix("data/").rpartition("/")[0]
     root = listing(client)
     entries = root["entries"]
     parent = ""

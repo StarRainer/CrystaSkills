@@ -41,9 +41,33 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(public.stop)
 
     def prepare(self, *args):
-        with patch.object(deploy, "compile_source", return_value="compiled"):
-            return cli(deploy, "prepare", "--source", self.source, "--game", "Amazons",
-                       "--simple-io", "--name", "Demo", "--out", self.folder, *args)
+        return cli(deploy, "prepare", "--source", self.source, "--game", "Amazons",
+                   "--language", "rs", "--checked", "--simple-io", "--name", "Demo", "--out", self.folder, *args)
+
+    def test_bundle_preview_reads_only_declared_assets_from_the_pinned_account(self):
+        product = self.source.parent / "project"
+        assets = {"data/maps/v2/" + name: name.encode() for name in ("a", "b", "c")}
+        deploy.write_assets(product, assets)
+        code = b"project entry"
+        (product / "entry.txt").write_bytes(code)
+        deploy.write_json(product / "build.json", dict(
+            artifact="entry.txt", language="custom", checked=True, game="Other", bytes=len(code),
+            sha256=deploy.digest(code), simple_io=False, persistent=False,
+            storage=deploy.describe_assets(assets)))
+        cli(deploy, "prepare", "--bundle", product, "--name", "Demo", "--out", self.folder)
+        self.client.require.return_value = FORM.replace("Amazons", "Other").replace('"rs"', '"custom"')
+        self.client.fetch.side_effect = [(data, {}) for data in assets.values()]
+        result = cli(deploy, *self.command, "--dry-run")
+        self.assertTrue(result["ready_to_submit"] and result["dry_run"])
+        self.assertEqual(result["storage"], deploy.describe_assets(assets))
+        self.assertEqual([call.args[0] for call in self.client.fetch.call_args_list],
+                         ["/userfiles/maps/v2/" + name for name in "abc"])
+        self.assertTrue(all("data" not in call.kwargs for call in self.client.fetch.call_args_list))
+        self.assertTrue(all(call.args == (MID,) for call in self.client.require.call_args_list))
+        self.client.fetch.side_effect = [(b"other", {})]
+        with self.assertRaises(ValueError):
+            cli(deploy, *self.command, "--apply")
+        self.assertFalse((self.folder / "submission.pending.json").exists())
 
     def test_defaults_and_preconditions(self):
         self.prepare()
@@ -131,7 +155,7 @@ class StorageTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
         self.client = Mock()
-        self.assets = {"data/amazons/demo/model.bin": b"model", "data/amazons/demo/search.cfg": b"config"}
+        self.assets = {"data/other/demo/model.bin": b"model", "data/other/demo/search.cfg": b"config"}
         deploy.write_assets(self.folder, self.assets)
         self.manifest = dict(data_version="demo", storage=deploy.describe_assets(self.assets))
 
@@ -157,7 +181,7 @@ class StorageTests(unittest.TestCase):
             preview = storage.upload(self.client, self.folder, self.manifest, False)
             self.assertEqual(preview["bytes_required"], 11)
             self.client.fetch.assert_not_called()
-            listing.update(entries={"amazons": "folder", "demo": "folder", "model.bin": "file"})
+            listing.update(entries={"other": "folder", "demo": "folder", "model.bin": "file"})
             self.client.fetch.return_value = (b"other", {})
             with self.assertRaises(ValueError):
                 storage.upload(self.client, self.folder, self.manifest, True)
@@ -173,7 +197,7 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(result["downloads_match"])
         paths = [c.args[0] for c in self.client.fetch.call_args_list]
         self.assertEqual(paths[:4], ["/userfile/newfolder"] * 2 + ["/userfile/uploadfile"] * 2)
-        self.assertEqual(paths[4:], ["/userfiles/amazons/demo/model.bin", "/userfiles/amazons/demo/search.cfg"])
+        self.assertEqual(paths[4:], ["/userfiles/other/demo/model.bin", "/userfiles/other/demo/search.cfg"])
 
     def test_chunk_protocol_and_safe_download(self):
         self.client.fetch.side_effect = [(b"", {}), (b'{"success":true}', {}), (b"model", {}), (b"config", {})]

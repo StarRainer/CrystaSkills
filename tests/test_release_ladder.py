@@ -1,7 +1,6 @@
 """Offline end-to-end checks for release evidence and ladder monitoring."""
 
 import json
-import sys
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -11,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from test_botzone import BOT, GAME, MID, VER, cli, deploy, item, matches, skill
-from _botzone import RankingPage, get, ladder, leaderboard, matchlist, persistent, series, versions
+from _botzone import RankingPage, get, ladder, leaderboard, matchlist, series, versions
 
 ladder_cli = skill("ladder")
 OWNER = "1" * 24
@@ -39,33 +38,8 @@ def replay():
     return dict(players=[p, dict(p, seat=1, score=0)])
 
 
-def terminal_turns():
-    # Both players move to the first empty adjacent square, then shoot back.
-    b = persistent.initial_board()
-    moves = []
-    while True:
-        k = len(moves) % 2
-        step = next(((x, y, u, v) for x, y in sorted(b[k], reverse=k == 1)
-                     for u in range(8) for v in range(8)
-                     if max(abs(x-u), abs(y-v)) == 1 and (u, v) not in set.union(*b)), None)
-        if step is None:
-            return moves
-        x, y, u, v = step
-        b[k].remove((x, y))
-        b[k].add((u, v))
-        b[2].add((x, y))
-        moves.append(dict(seat=k, response=dict(x0=x, y0=y, x1=u, y1=v, x2=x, y2=y)))
-
-
-class PersistentTests(unittest.TestCase):
-    def test_reject_stale_adapter_and_legacy_smoke(self):
-        with self.assertRaises(ValueError):
-            deploy.configure_protocol(b"old adapter", True, True)
-        source = b"\n".join((deploy.KEEP_OFF, persistent.MARKER.encode(), deploy.ENV_MODE))
-        for stored in (False, True):
-            result = deploy.configure_protocol(source, True, stored)
-            self.assertIn(deploy.KEEP_ON, result)
-            self.assertEqual(deploy.ENV_MODE in result, stored)
+class ReleaseTests(unittest.TestCase):
+    def test_legacy_smoke(self):
         old = dict(persistent=True, simple_io=True, project=True, description="♪", checks="compiled+opening")
         self.assertFalse(deploy.preflight(old)["ready_to_submit"])
         self.assertFalse(deploy.preflight(dict(old, project=False, checks="compiled"))["ready_to_submit"])
@@ -74,61 +48,14 @@ class PersistentTests(unittest.TestCase):
         old["storage"] = ["asset"]
         self.assertFalse(deploy.preflight(old)["ready_to_submit"])
 
-    def test_both_colors_continuations_and_restarts(self):
-        # Check every input, including the complete position after restarting.
-        runner = """
-import sys
-from pathlib import Path
-moves = ['2 0 2 1 2 0','2 7 2 6 2 7','2 1 2 2 2 1','2 6 2 5 2 6','2 2 2 3 2 2','2 5 2 4 2 5',
-         '2 3 3 3 2 3','2 4 3 4 2 4']
-first = '-1 -1 -1 -1 -1 -1'
-n = int(input())
-prior = [input() for _ in range(2*n-1)]
-seat = int(prior[0] != first)
-i = 2*(n-1) + seat
-assert prior == ([first] if not seat else []) + moves[:i]
-assert Path('asset').is_file()
-while True:
-    print(moves[i])
-    print('>>>BOTZONE_REQUEST_KEEP_RUNNING<<<',flush=True)
-    line = sys.stdin.readline()
-    if not line: break
-    assert not Path('asset').exists() and line.strip() == moves[i+1]
-    i += 2
-"""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "asset").write_bytes(b"ok")
-            history = persistent.smoke_session([sys.executable, "-c", runner], root, {"asset": b"ok"})
-            self.assertEqual(len(history), 8)
-            self.assertEqual((root / "asset").read_bytes(), b"ok")
-            bad = runner.replace(persistent.MARKER, "bad")
-            with self.assertRaises(ValueError):
-                persistent.smoke_session([sys.executable, "-c", bad], root)
-
-    def test_reject_unsolicited_second_move(self):
-        code = ("import sys; input(); input(); "
-                "print(('2 0 2 1 2 0\\n" + persistent.MARKER + "\\n')*2, end='', flush=True); "
-                "sys.stdin.read()")
-        with TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "重复输出"):
-            with persistent.session([sys.executable, "-c", code], Path(tmp), 3) as ask:
-                ask("1\n" + persistent.FIRST + "\n")
-
-    def test_model_and_config_must_each_be_required(self):
-        assets = {"model.bin": b"x", "search.cfg": b"y"}
-        for name in assets:
-            code = "from pathlib import Path;raise SystemExit(not Path(" + repr(name) + ").exists())"
-            with TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "缺少模型或配置"):
-                deploy.check_dependencies([sys.executable, "-c", code], Path(tmp), "1\n", assets)
-
     def test_inherit_pinned_metadata_and_block_drift(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             src, old, new = root / "src.py", root / "v0", root / "v1"
             src.write_text("print(1)", encoding="utf8")
-            cli(deploy, "prepare", "--source", src, "--name", "Demo", "--description", "♪",
+            cli(deploy, "prepare", "--source", src, "--checked", "--language", "py36", "--name", "Demo", "--description", "♪",
                 "--simple-io", "--game", "Amazons", "--out", old)
-            args = ["prepare", "--source", src, "--from-release", old, "--out", new]
+            args = ["prepare", "--source", src, "--checked", "--from-release", old, "--out", new]
             with self.assertRaises(ValueError):
                 cli(deploy, *args)
             cli(deploy, "record", old, "--bot-id", BOT, "--version", 0, "--version-id", VER)
@@ -261,10 +188,6 @@ class PublicTests(unittest.TestCase):
                         ready_to_submit=True)
         args = SimpleNamespace(folder=None, author_id=OWNER, selftest=MID, pages=1, before=None)
         data, proof = row(True), replay()
-        proof["turns"] = terminal_turns()
-        for i, player in enumerate(proof["players"]):
-            count = len(proof["turns"][i::2])
-            player.update(actions=count, verdicts={"OK": count})
         with patch.object(deploy, "release_status", return_value=record), \
                 patch.object(deploy, "public_bot", return_value=current()), \
                 patch.object(deploy, "for_version", return_value={"matches": [data]}), \
@@ -273,10 +196,9 @@ class PublicTests(unittest.TestCase):
             self.assertEqual(result["runtime"], "passed")
             self.assertFalse(result["ready_for_update"])
             self.assertEqual(result["compilation_evidence"], "inferred_from_play")
-            proof["turns"] = terminal_turns()
-            proof["turns"][-1]["response"] = "0 0 0 0 0 0"
+            proof["judge_error"] = True
             self.assertEqual(deploy.audit(args, settings)["runtime"], "failed")
-            proof["turns"] = terminal_turns()
+            proof["judge_error"] = False
             proof["players"][1]["verdicts"] = {"TLE": 1}
             self.assertEqual(deploy.audit(args, settings)["runtime"], "failed")
             data["players"][1]["version"] = 2

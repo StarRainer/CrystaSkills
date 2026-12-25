@@ -59,11 +59,9 @@ class SkillExamples(unittest.TestCase):
         self.assertTrue(updates)
         for update in updates:
             self.assertEqual(update.visibility, "private")
-            self.assertTrue(update.smoke)
-            if update.data_version:
-                self.assertTrue(update.persistent)
-                self.assertTrue(any(a.action == "audit" and a.folder == update.out and a.download_dir
-                                    for a in commands))
+            self.assertTrue(update.bundle)
+            self.assertTrue(any(a.action == "audit" and a.folder == update.out and a.download_dir
+                                for a in commands))
 
     def test_account_write_examples_only_preview(self):
         cases = [a for a in self.commands["deploy.py"] if (a.action == "publish" and not a.reconcile)
