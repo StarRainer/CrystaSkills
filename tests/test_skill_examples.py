@@ -68,9 +68,11 @@ class SkillExamples(unittest.TestCase):
                  or (a.action == "storage" and a.operation == "upload")]
         cases.extend(a for a in self.commands["ladder.py"]
                      if a.action in ("join", "leave", "challenge") and not getattr(a, "check", False))
-        cases.extend(a for a in self.commands["storage.py"] if a.action in ("mkdir", "upload"))
-        self.assertEqual({a.action for a in cases},
-                         {"storage", "publish", "join", "leave", "challenge", "mkdir", "upload"})
+        self.assertEqual({a.action for a in cases}, {"storage", "publish", "join", "leave", "challenge"})
+        examples = self.commands["storage.py"]
+        self.assertEqual({a.action for a in examples},
+                         {"usage", "list", "mkdir", "upload", "download", "verify", "copy", "move", "rename", "delete"})
+        self.assertFalse(any(getattr(a, "apply", None) for a in examples))
         for args in cases:
             self.assertTrue(args.author_id and args.dry_run and not args.apply)
             if args.action in ("join", "leave"):

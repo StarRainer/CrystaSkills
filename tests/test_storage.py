@@ -38,15 +38,16 @@ class AccountStorage(unittest.TestCase):
         self.remote = "demo/test.txt"
         self.out = self.root / "copy.txt"
         self.client = Mock(spec=Session)
+        self.client.identity.return_value = {"account_id": MID}
         session = patch.object(command, "Session", return_value=self.client)
         session.start()
         self.addCleanup(session.stop)
 
     def invoke(self, *args):
-        return cli(command, *args, "--author-id", MID)
+        return cli(command, *args)
 
     def upload(self, *args):
-        return self.invoke("upload", self.local, "--remote", self.remote, *args)
+        return self.invoke("upload", self.local, self.remote, *args)
 
     def test_standalone_round_trip(self):
         self.client.html.return_value = listing()
@@ -61,7 +62,7 @@ class AccountStorage(unittest.TestCase):
         exists = listing("demo", files=["test.txt"])
         self.client.html.side_effect = [listing(), listing(), listing("demo"), exists, exists]
         self.client.fetch.side_effect = [SUCCESS, SUCCESS] + [(self.data, {})] * 3
-        uploaded = self.upload("--apply")
+        uploaded = self.upload("--apply", MID)
         self.assertTrue(uploaded["verified"])
         mkdir, send, read = self.client.fetch.call_args_list
         self.assertEqual(mkdir.args, ("/userfile/newfolder",))
@@ -70,21 +71,27 @@ class AccountStorage(unittest.TestCase):
         self.assertIn(b'filename="test.txt"', send.kwargs["data"])
         self.assertIn(self.data, send.kwargs["data"])
         self.assertEqual(read.args, ("/userfiles/demo/test.txt",))
-        downloaded = self.invoke("download", self.remote, "--out", self.out)
-        verified = self.invoke("verify", self.local, "--remote", self.remote)
+        downloaded = self.invoke("download", self.remote, self.out)
+        verified = self.invoke("verify", self.local, self.remote)
         self.assertTrue(verified["verified"])
         for result in (plan, uploaded, downloaded, verified):
             self.assertEqual(result["sha256"], hashlib.sha256(self.data).hexdigest())
         self.assertEqual(self.out.read_bytes(), self.data)
         self.assertEqual(set(self.root.iterdir()), {self.out, self.local})
-        self.assertEqual(self.client.require.call_args_list, [call(MID)] * 4)
+        self.client.require.assert_called_once_with(MID)
+        self.assertEqual(self.client.identity.call_count, 3)
+        self.assertEqual(plan["author_id"], MID)
 
     def test_all_operations_pin_account_before_access(self):
-        self.client.require.side_effect = ValueError("wrong account")
-        for args in (("usage",), ("list",), ("mkdir", "demo", "--apply"),
-                     ("download", self.remote, "--out", self.out),
-                     ("verify", self.local, "--remote", self.remote),
-                     ("upload", self.local, "--remote", self.remote, "--apply")):
+        self.client.require.side_effect = self.client.identity.side_effect = ValueError("wrong account")
+        for args in (("usage",), ("list",), ("mkdir", "demo", "--apply", MID),
+                     ("download", self.remote, self.out),
+                     ("verify", self.local, self.remote),
+                     ("upload", self.local, self.remote, "--apply", MID),
+                     ("delete", "file", "--apply", MID),
+                     ("copy", "file", "b", "--apply", MID),
+                     ("move", "file", "b", "--apply", MID),
+                     ("rename", "file", "b", "--apply", MID)):
             with self.subTest(action=args[0]), self.assertRaisesRegex(ValueError, "wrong account"):
                 self.invoke(*args)
         self.client.html.assert_not_called()
@@ -99,11 +106,11 @@ class AccountStorage(unittest.TestCase):
         self.assertEqual(self.invoke("list")["entries"], {"demo": "folder"})
         self.client.html.side_effect = [listing(folders=["demo"]), listing("demo")] * 2
         self.assertEqual(self.invoke("mkdir", "demo/new")["new_directories"], ["demo/new"])
-        self.assertEqual(self.invoke("mkdir", "demo", "--apply")["new_directories"], [])
+        self.assertEqual(self.invoke("mkdir", "demo", "--apply", MID)["new_directories"], [])
         self.client.fetch.assert_not_called()
         self.client.html.side_effect = [listing(), listing(), listing("demo"), listing("demo/new")]
         self.client.fetch.return_value = SUCCESS
-        result = self.invoke("mkdir", "demo/new", "--apply")
+        result = self.invoke("mkdir", "demo/new", "--apply", MID)
         self.assertEqual(result["new_directories"], ["demo", "demo/new"])
         self.assertEqual(self.client.fetch.call_count, 2)
         self.assertEqual(self.client.fetch.call_args.kwargs["data"], b"path=%2Fdemo&name=new")
@@ -115,7 +122,7 @@ class AccountStorage(unittest.TestCase):
         self.local.write_bytes(raw)
         self.client.html.return_value = listing()
         self.client.fetch.side_effect = [SUCCESS, (raw, {})]
-        self.assertTrue(self.upload("--apply")["verified"])
+        self.assertTrue(self.upload("--apply", MID)["verified"])
         write, read = self.client.fetch.call_args_list
         self.assertIn(b'name="path"\r\n\r\n\r\n', write.kwargs["data"])
         self.assertIn(self.remote.encode(), write.kwargs["data"])
@@ -129,20 +136,20 @@ class AccountStorage(unittest.TestCase):
                       [listing(folders=["demo"]), listing("demo"), listing("demo", files=["test.txt"])]):
             self.client.html.side_effect = pages
             with self.subTest(pages=pages), self.assertRaises(ValueError):
-                self.upload("--apply")
+                self.upload("--apply", MID)
         self.client.fetch.assert_not_called()
 
     def test_identical_file_is_reused_and_different_content_never_overwrites(self):
         self.remote = "test.txt"
         self.client.html.return_value = listing(files=[self.remote], available=0)
         self.client.fetch.side_effect = [(self.data, {}), (b"other", {}), (b"other", {})]
-        result = self.upload("--apply")
+        result = self.upload("--apply", MID)
         self.assertTrue(result["reused"] and result["verified"])
         self.assertEqual(result["bytes_required"], 0)
         with self.assertRaises(ValueError):
-            self.upload("--apply")
+            self.upload("--apply", MID)
         with self.assertRaises(ValueError):
-            self.invoke("verify", self.local, "--remote", self.remote)
+            self.invoke("verify", self.local, self.remote)
         self.assertTrue(all("data" not in c.kwargs for c in self.client.fetch.call_args_list))
 
     def test_upload_checks_readback_and_does_not_retry_ambiguous_writes(self):
@@ -150,24 +157,24 @@ class AccountStorage(unittest.TestCase):
         self.client.html.return_value = listing()
         self.client.fetch.side_effect = [SUCCESS, (b"other", {}), Uncertain()]
         with self.assertRaisesRegex(ValueError, "回读"):
-            self.upload("--apply")
+            self.upload("--apply", MID)
         with self.assertRaises(Uncertain):
-            self.upload("--apply")
+            self.upload("--apply", MID)
         self.assertEqual(self.client.fetch.call_count, 3)
 
     def test_download_requires_file_and_preserves_destination(self):
         self.client.html.return_value = listing("demo", folders=["test.txt"])
         with self.assertRaises(ValueError):
-            self.invoke("download", self.remote, "--out", self.out)
+            self.invoke("download", self.remote, self.out)
         self.client.fetch.assert_not_called()
         self.client.html.return_value = listing("demo", files=["test.txt"])
         for headers in ({"Content-Type": "text/html"}, {"Content-Length": "40"}):
             self.client.fetch.return_value = (b"error", headers)
             with self.assertRaises(ValueError):
-                self.invoke("download", self.remote, "--out", self.out)
+                self.invoke("download", self.remote, self.out)
             self.assertFalse(self.out.exists())
         with self.assertRaises(ValueError):
-            self.invoke("download", self.remote, "--out", self.local)
+            self.invoke("download", self.remote, self.local)
         self.assertEqual(self.local.read_bytes(), self.data)
 
     def test_existing_release_commands_still_verify_the_manifest(self):
@@ -197,6 +204,8 @@ class AccountStorage(unittest.TestCase):
                 forms.multipart({}, "file", name, b"data")
         with self.assertRaises(ValueError):
             forms.multipart({}, "source", "new name.rs", b"source")
-        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
-            self.upload("--app")
+        for options in (("--app", MID), ("--apply",), ("--apply", "not-an-id"), ("--author-id", MID)):
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                self.upload(*options)
+        self.client.identity.assert_not_called()
         self.client.require.assert_not_called()

@@ -34,12 +34,16 @@ class Listing(HTMLParser):
         self.path = path
         self.paths = set()
         self.links = {}
+        self.deletable = set()
+        self.complete = False
         self.link = None
         self.label = None
         self.sizes = {}
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if (a.get("onclick") or "").startswith("Delete("):
+            self.deletable.add(a.get("data-filename"))
         if tag == "input" and a.get("name") == "path":
             self.paths.add(a.get("value"))
         elif tag == "span":
@@ -64,6 +68,8 @@ class Listing(HTMLParser):
             self.sizes[self.label] = int(data.strip())
 
     def handle_endtag(self, tag):
+        if tag == "html":
+            self.complete = True
         if tag == "span":
             self.label = None
         if tag == "a":
@@ -77,7 +83,7 @@ def remote_path(path):
     return path
 
 
-def listing(client, path=""):
+def listing(client, path="", *, check_actions=False):
     if path:
         remote_path(path)
     suffix = "/" + path if path else ""
@@ -86,8 +92,17 @@ def listing(client, path=""):
     parser.close()
     if parser.paths != {suffix} or len(parser.sizes) != 2:
         raise ValueError("不能确认存储目录或容量，请核实登录和页面结构")
+    # A truncated listing could otherwise look like an empty directory.
+    if check_actions and not parser.complete:
+        raise ValueError("存储页面不完整，无法核对目录内容")
+    if check_actions and parser.deletable != {suffix + "/" + name for name in parser.links}:
+        raise ValueError("文件列表与管理页操作不一致，已停止")
     used, capacity = parser.sizes["lblFolderSize"], parser.sizes["lblMaxSize"]
     return dict(path=path, entries=parser.links, used=used, capacity=capacity, available_bytes=max(0, capacity - used))
+
+
+def metadata(data):
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 def checked(raw, item):
@@ -101,7 +116,7 @@ def file_bytes(client, path, limit, *, download=False):
     length = headers.get("Content-Length")
     if length is not None and int(length) != len(data):
         raise ValueError("存储文件下载不完整")
-    # Only a standalone download lacks a known local digest to reject a login page.
+    # A first read without an expected digest must not accept a login page as a file.
     if (download and "text/html" in headers.get("Content-Type", "").lower()
             and "attachment" not in headers.get("Content-Disposition", "").lower()):
         raise ValueError("返回了网页，请核对文件路径和登录状态")

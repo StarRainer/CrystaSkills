@@ -6,40 +6,46 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _botzone import object_id, run, storage
-from _botzone.forms import mode
+from _botzone import object_id, run, storage, storage_ops
+from _botzone.storage import metadata
 from _botzone.session import Session
 
 
 def arguments():
-    parser = argparse.ArgumentParser(description="直接管理 Botzone 账号存储。新建目录和上传默认只预览。")
+    parser = argparse.ArgumentParser(description="管理 Botzone 账号存储。所有远端写入默认只预览。")
     commands = parser.add_subparsers(dest="action", required=True)
     for action, help_text in (
         ("usage", "查看容量和剩余空间"),
         ("list", "列出目录内容"),
         ("mkdir", "按需创建目录及其父目录"),
-        ("upload", "上传单个文件并回读校验，不覆盖已有文件"),
-        ("download", "下载单个文件到新的本地文件"),
+        ("upload", "上传本地文件到远端路径，回读校验"),
+        ("download", "下载远端文件到新的本地文件"),
         ("verify", "比对本地与远端文件的大小和 SHA-256"),
+        ("copy", "复制远端文件或目录到新路径"),
+        ("move", "移动远端文件或目录到新路径"),
+        ("rename", "在原目录内更名"),
+        ("delete", "删除远端文件或目录，非空目录须先预览再确认"),
     ):
-        cmd = commands.add_parser(action, help=help_text, allow_abbrev=False)
-        cmd.add_argument("--author-id", required=True, type=object_id, help="预期的存储账号 ID")
+        cmd = commands.add_parser(action, help=help_text, description=help_text, allow_abbrev=False)
         if action == "list":
-            cmd.add_argument("--path", default="", help="相对存储根目录的路径，默认列出根目录")
+            cmd.add_argument("path", nargs="?", default="", help="省略时列出根目录")
         if action in ("upload", "verify"):
             cmd.add_argument("local", type=Path, help="本地文件")
-            cmd.add_argument("--remote", required=True, type=storage.remote_path, help="含文件名的远端相对路径")
-        if action in ("mkdir", "download"):
-            cmd.add_argument("remote", type=storage.remote_path, help="远端相对路径")
+        if action not in ("usage", "list"):
+            cmd.add_argument("remote", type=storage.remote_path, help="相对存储根目录的路径")
         if action == "download":
-            cmd.add_argument("--out", type=Path, required=True, help="保存到此文件，不覆盖")
-        if action in ("upload", "mkdir"):
-            mode(cmd)
-    return parser.parse_args()
-
-
-def metadata(data):
-    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            cmd.add_argument("out", type=Path, help="保存到此文件，不覆盖")
+        elif action in ("move", "copy", "rename"):
+            cmd.add_argument("target", type=storage.remote_path,
+                             help="同级新名称" if action == "rename" else "完整目标路径，含新名称")
+        elif action == "delete":
+            cmd.add_argument("confirmation", nargs="?", help="非空目录预览返回的确认码")
+        if action in ("mkdir", "upload", "move", "copy", "rename", "delete"):
+            cmd.add_argument("--apply", type=object_id, metavar="ACCOUNT_ID", help="核对已授权的账号后执行")
+    args = parser.parse_args()
+    if args.action == "delete" and args.confirmation and not args.apply:
+        parser.error("确认码仅用于授权删除，请同时指定 --apply ACCOUNT_ID")
+    return args
 
 
 def matches(local, info):
@@ -114,18 +120,27 @@ def main():
     if args.action == "download" and (args.out.exists() or args.out.is_symlink()):
         raise ValueError("下载目标已存在，请指定新文件")
     client = Session()
-    client.require(args.author_id)
+    author_id = getattr(args, "apply", None)
+    apply = author_id is not None
+    if apply:
+        client.require(author_id)
+    else:
+        author_id = client.identity()["account_id"]
     if args.action in ("usage", "list"):
         result = storage.listing(client, getattr(args, "path", ""))
         if args.action == "usage":
             result.pop("entries")
     elif args.action == "mkdir":
-        result = mkdir(client, args.remote, args.apply)
+        result = mkdir(client, args.remote, apply)
     elif args.action == "upload":
-        result = upload(client, args.local, args.remote, args.apply)
-    else:
+        result = upload(client, args.local, args.remote, apply)
+    elif args.action in ("download", "verify"):
         result = read_file(client, args)
-    return dict(action=args.action, author_id=args.author_id, **result)
+    elif args.action == "delete":
+        result = storage_ops.delete(client, args.remote, author_id, apply, args.confirmation)
+    else:
+        result = storage_ops.transfer(client, args.action, args.remote, args.target, apply)
+    return dict(action=args.action, author_id=author_id, **result)
 
 
 if __name__ == "__main__":
