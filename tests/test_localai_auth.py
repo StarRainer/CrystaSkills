@@ -4,6 +4,7 @@ import getpass
 import io
 import json
 import os
+import sys
 import unittest
 from contextlib import ExitStack, redirect_stderr
 from pathlib import Path
@@ -11,7 +12,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from test_botzone import cli, skill
-from _botzone import localai_auth as keys, session
+from _botzone import session
+from _botzone.localai import auth as keys, client, play
 
 auth = skill("auth")
 localai = skill("localai")
@@ -40,6 +42,205 @@ class LocalAIKeys(unittest.TestCase):
             stack.enter_context(patch.object(keys, "CAN_SAVE", True))
             stack.enter_context(patch.object(session, "protect", side_effect=lambda data, decrypt=False: data[::-1]))
 
+    def page(self, href=None):
+        if href is None:
+            href = f"/api/{A}/{MARKER}/localai"
+        return (f'<div id="games"><a href="/user/{A}">Profile</a></div>'
+                f'<form id="frmLocalAIConfig"><a id="aConnectURL_localai" href="{href}">AI</a></form>')
+
+    def test_online_check_only_reads_the_verified_page(self):
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo"), \
+                patch.object(session, "request", return_value=(self.page().encode(), {})) as get, \
+                patch.object(client.Client, "_request", side_effect=AssertionError("Unexpected API call")):
+            result = cli(localai, "key", "check")
+            self.assertEqual(result, dict(account_id=A, login_account=A, key_source="online",
+                                          available=True, authenticated=None))
+            self.assertEqual(cli(localai, "key", "status")["saved_accounts"], [])
+            get.assert_called_once_with("/mybots", cookie="sid=demo")
+        self.prompt.assert_not_called()
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_auto_lookup_reuses_identity_request_without_protected_storage(self):
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo"), patch.object(keys, "CAN_SAVE", False), \
+                patch.object(session, "interactive", return_value=False), \
+                patch.object(session, "request", return_value=(self.page().encode(), {})) as get:
+            info, secret = keys.play_credentials()
+            self.assertEqual(info, dict(account_id=A, login_account=A, key_source="online"))
+            self.assertEqual(secret, MARKER)
+            get.assert_called_once_with("/mybots", cookie="sid=demo")
+            self.assertNotIn(keys.ENV_KEY, os.environ)
+        self.prompt.assert_not_called()
+        self.assertFalse(list(self.folder.iterdir()))
+
+    def test_explicit_account_decodes_an_official_link_once(self):
+        page = self.page(f"https://www.botzone.org.cn/api/{A}/a%2Bb%2521/localai")
+        with patch.dict(os.environ, BOTZONE_USER_ID=A, BOTZONE_COOKIE="sid=demo"), \
+                patch.object(session, "request", return_value=(page.encode(), {})) as get:
+            self.assertEqual(keys.play_credentials()[1], "a+b%21")
+            get.assert_called_once_with("/mybots", cookie="sid=demo")
+        self.prompt.assert_not_called()
+
+    def test_check_does_not_override_existing_sources(self):
+        self.enable_storage()
+        cli(localai, "key", A)
+        page = self.page(f"/api/{A}/remote/localai")
+        with patch.dict(os.environ, BOTZONE_USER_ID=A, BOTZONE_COOKIE="sid=demo", BOTZONE_LOCALAI_KEY="override"), \
+                patch.object(session, "request", return_value=(page.encode(), {})) as get:
+            info = cli(localai, "key", "check")
+            self.assertTrue(info["available"])
+            self.assertEqual(info["key_source"], "environment")
+            self.assertEqual(keys.play_credentials(),
+                             (dict(account_id=A, login_account=A, key_source="environment"), "override"))
+            self.assertEqual(keys.play_credentials(),
+                             (dict(account_id=A, login_account=A, key_source="saved"), MARKER))
+            self.assertEqual(get.call_count, 3)
+            get.assert_called_with("/mybots", cookie="sid=demo")
+        self.prompt.assert_called_once()
+
+    def test_no_login_or_expired_login_gives_guidance(self):
+        for action in (keys.play_credentials, keys.check):
+            with self.assertRaisesRegex(ValueError, "auth.py login"):
+                action()
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=A), \
+                patch.object(session, "request", side_effect=session.AuthRequired()):
+            for action in (keys.play_credentials, keys.check):
+                with self.assertRaisesRegex(ValueError, "auth.py login"):
+                    action()
+        self.prompt.assert_not_called()
+
+    def test_session_mismatch_never_uses_another_accounts_link(self):
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=B), \
+                patch.object(session, "request", return_value=(self.page().encode(), {})):
+            for action in (keys.play_credentials, keys.check):
+                with self.assertRaisesRegex(ValueError, "账号") as error:
+                    action()
+                self.assertNotIn(MARKER, str(error.exception))
+        self.prompt.assert_not_called()
+
+    def test_offline_status_exposes_account_without_external_key(self):
+        self.enable_storage()
+        cli(localai, "key", A)
+        cli(localai, "key", B)
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=B), \
+                patch.object(session, "protect", side_effect=AssertionError("Status decrypted a secret")):
+            result = cli(localai, "key", "status")
+            self.assertFalse(result["external"])
+            self.assertEqual(result["external_account"], B)
+            self.assertEqual(result["saved_accounts"], [A, B])
+            os.environ["BOTZONE_USER_ID"] = "not-an-id"
+            with self.assertRaisesRegex(ValueError, "BOTZONE_USER_ID"):
+                cli(localai, "key", "status")
+
+    def test_conflict_blocks_match_and_implicit_changes_even_with_a_key(self):
+        self.enable_storage()
+        for account in (A, B):
+            cli(localai, "key", account)
+        before = {a: keys.path_for(a).read_bytes() for a in (A, B)}
+        game = dict(game="Amazons", game_id="game", min_players=2, max_players=2)
+        bot = dict(game_id="game", version=1, version_id="c" * 24, disabled=False)
+        for source in ("saved", "environment"):
+            with self.subTest(source=source), patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=B), \
+                    patch.object(session, "request", return_value=(self.page().encode(), {})), \
+                    patch.object(play, "select_game", return_value=game), patch.object(play, "public_bot", return_value=bot), \
+                    patch.object(play, "Client") as connection, \
+                    patch.object(session, "protect", side_effect=AssertionError("Read a key before comparing accounts")):
+                if source == "environment":
+                    os.environ[keys.ENV_KEY] = MARKER
+                self.assertEqual(cli(auth, "whoami")["account_id"], A)
+                for args in (("key", "check"), ("key",), ("key", "clear"),
+                             ("play", "Amazons", sys.executable, "simple", "me", B)):
+                    with self.assertRaisesRegex(ValueError, "BOTZONE_USER_ID") as error:
+                        cli(localai, *args)
+                    self.assertIn(A, str(error.exception))
+                    self.assertIn(B, str(error.exception))
+                    self.assertNotIn(MARKER, str(error.exception))
+                connection.assert_not_called()
+                self.assertEqual({a: keys.path_for(a).read_bytes() for a in (A, B)}, before)
+        self.assertEqual(self.prompt.call_count, 2)
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=B):
+            self.assertEqual(cli(localai, "key", "clear", B)["account_id"], B)
+            self.assertEqual(cli(localai, "key", "status")["saved_accounts"], [A])
+            self.assertEqual(keys.path_for(A).read_bytes(), before[A])
+
+    def test_explicit_account_with_no_session_and_no_cookie_still_works(self):
+        self.enable_storage()
+        cli(localai, "key", A)
+        cli(localai, "key", B)
+        with patch.dict(os.environ, BOTZONE_USER_ID=B):
+            info = cli(localai, "key", "check")
+            self.assertEqual(info, dict(account_id=B, login_account=None, key_source="saved",
+                                        available=False, authenticated=None))
+            self.assertEqual(keys.play_credentials(),
+                             (dict(account_id=B, login_account=None, key_source="saved"), MARKER))
+            with patch.dict(os.environ, BOTZONE_LOCALAI_KEY="custom"):
+                self.assertEqual(keys.play_credentials(),
+                                 (dict(account_id=B, login_account=None, key_source="environment"), "custom"))
+
+    def test_no_session_check_does_not_open_a_prompt(self):
+        with patch.dict(os.environ, BOTZONE_USER_ID=A):
+            self.assertEqual(cli(localai, "key", "check"),
+                             dict(login_account=None, account_id=A, key_source="prompt",
+                                  available=False, authenticated=None))
+            self.prompt.assert_not_called()
+            info, secret = keys.play_credentials()
+            self.assertEqual((info["account_id"], info["key_source"], secret), (A, "prompt", MARKER))
+
+    def test_changed_login_after_check_is_verified_again(self):
+        self.enable_storage()
+        cli(localai, "key", A)
+        pages = [(self.page().encode(), {}), (self.page().replace(A, B).encode(), {})]
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=A), \
+                patch.object(session, "request", side_effect=pages) as get:
+            self.assertEqual(cli(localai, "key", "check")["login_account"], A)
+            with self.assertRaisesRegex(ValueError, "BOTZONE_USER_ID"):
+                keys.play_credentials()
+            self.assertEqual(get.call_count, 2)
+
+    def test_corrupt_session_never_falls_back_to_a_saved_key(self):
+        self.enable_storage()
+        cli(localai, "key", B)
+        self.assertEqual(keys.play_credentials()[0]["account_id"], B)
+        session.save_protected(session.location(), b"malformed")
+        for action in (keys.check, keys.play_credentials):
+            with self.assertRaises(session.AuthRequired):
+                action()
+        with patch.dict(os.environ, BOTZONE_USER_ID=B, BOTZONE_LOCALAI_KEY=MARKER):
+            with self.assertRaises(session.AuthRequired):
+                keys.play_credentials()
+        self.assertTrue(keys.path_for(B).is_file())
+
+    def test_matching_login_check_describes_real_source_without_decrypting(self):
+        self.enable_storage()
+        cli(localai, "key", A)
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=A), \
+                patch.object(session, "request", return_value=(self.page().encode(), {})):
+            with patch.object(session, "protect", side_effect=AssertionError("check read the saved key")):
+                info = cli(localai, "key", "check")
+                self.assertEqual(info, dict(login_account=A, account_id=A, key_source="saved",
+                                            available=True, authenticated=None))
+            selection, secret = keys.play_credentials()
+            self.assertEqual(secret, MARKER)
+            self.assertEqual(selection, {k: info[k] for k in selection})
+            self.assertNotIn(MARKER, json.dumps(info))
+
+    def test_missing_ambiguous_or_untrusted_links_fail_closed(self):
+        path = f"/api/{A}/{MARKER}/localai"
+        pages = [self.page(""), self.page() * 2, self.page().replace("frmLocalAIConfig", "other"),
+                 self.page().replace("aConnectURL_localai", "other"),
+                 self.page(f"/api/{B}/{MARKER}/localai"), self.page(f"https://other.invalid{path}"),
+                 self.page(f"//other.invalid{path}"), self.page(f"http://www.botzone.org.cn{path}"),
+                 self.page(path + "?q=1"), self.page(path.replace(MARKER, "%FF")),
+                 self.page(path.replace(MARKER, "%0A")), self.page(path.replace(MARKER, "%xx"))]
+        with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo"):
+            for index, page in enumerate(pages):
+                with self.subTest(index=index), patch.object(session, "request", return_value=(page.encode(), {})):
+                    with self.assertRaises(ValueError) as error:
+                        keys.play_credentials()
+                    self.assertNotIn(MARKER, str(error.exception))
+                    self.assertNotIn("/api/", str(error.exception))
+        self.prompt.assert_not_called()
+        self.assertFalse(list(self.folder.iterdir()))
+
     def test_login_and_session_status_do_not_use_localai(self):
         with patch.dict(os.environ, BOTZONE_LOCALAI_KEY=MARKER), \
                 patch("builtins.input", return_value="test@example.invalid"), \
@@ -57,7 +258,7 @@ class LocalAIKeys(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
                 cli(auth, "localai")
-            for args in (("status", A), (A, B), ("clear", "bad-id")):
+            for args in (("status", A), ("check", A), (A, B), ("clear", "bad-id")):
                 with self.assertRaises(SystemExit):
                     cli(localai, "key", *args)
         self.prompt.assert_not_called()
@@ -65,8 +266,7 @@ class LocalAIKeys(unittest.TestCase):
 
     def test_key_commands_never_require_an_engine_or_start_a_match(self):
         self.enable_storage()
-        with patch.object(localai, "Client", side_effect=AssertionError("No match")), \
-                patch.object(localai, "make_plan", side_effect=AssertionError("No engine")), \
+        with patch.object(localai, "play", side_effect=AssertionError("No match")), \
                 patch.object(session, "credentials", side_effect=AssertionError("No login")):
             cli(localai, "key", A)
             self.assertEqual(cli(localai, "key", "status")["saved_accounts"], [A])

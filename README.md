@@ -11,7 +11,7 @@
 | 查手动天梯候选和额度、单次计分挑战、上榜退榜与积分 | [天梯管理](skills/botzone/references/ladder.md) |
 | 无人值守预检、诊断网络和账号权限 | [天梯预检](skills/botzone/references/doctor.md) |
 | 查败局、超时，核验换色战绩 | [对局回放](skills/botzone/references/matches.md) |
-| 管理本地 AI 密钥、预览换色对战、查进度或续跑 | [本机对战](skills/botzone/references/localai.md) |
+| 管理本地 AI 密钥，用本机程序与一个或多个线上 Bot 对战一局 | [本机对战](skills/botzone/references/localai.md) |
 | 查线上设置、版本或源码差异 | [版本与源码](skills/botzone/references/history.md) |
 | 查容量、管理目录、上传下载、校验、复制、移动、重命名和删除 | [账号存储](skills/botzone/references/storage.md) |
 | 登记项目成品、新建与更新版本、核对发布结果 | [成品登记与发布](skills/botzone/references/deploy.md) |

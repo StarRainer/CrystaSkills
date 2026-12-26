@@ -73,7 +73,7 @@ python -X utf8 .agents/skills/botzone/scripts/ladder.py plan BOT_ID --strategy a
 | `above` / `below` | 严格选第 N−1 / N+1 名，同分也按榜单名次。不可选或越界时说明原因，不替换 |
 
 - `plan` 和 `watch` 要求己方在榜版与最新版一致且可用。`--version-id VERSION_ID` 可额外锁定该版。候选也须满足版本条件。达到 `--target` 后停止选人或采样。
-- 要保存清单，加 `--out artifacts/plan.json`。确认 `candidates` 非空且用户另要本机测试后，才交给 [本机对战](localai.md)。该清单只用于总榜分析和本机测试，禁止作为手动挑战名单。
+- 要保存清单，加 `--out artifacts/plan.json`。要做[本机对战](localai.md)时从 `candidates` 选出要用的 `bot_id`，核对最新提交和席位。清单仅供分析，不能直接开局或作为手动挑战名单。
 
 ## 跟踪积分
 

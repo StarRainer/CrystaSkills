@@ -1,40 +1,86 @@
-# Botzone 本机对战与进度
+# 本地 AI 与平台 Bot 单局对战
 
-只查赛果用 [对局回放](matches.md)。两名线上 Bot 自测用普通游戏桌。[本地 AI 接口](https://wiki.botzone.org.cn/index.php?title=%E6%9C%AC%E5%9C%B0AI)要求一方是本机。
+用已编译好的本地程序占一个席位，其余席位放线上 Bot。`play` **会实际创建一局**。先核对账号、程序、游戏、格式和席位顺序。用户只问用法、选人或预览时，列出席位和命令即止。不要用开局测试密钥或猜测程序格式。
 
-## 预览配对
+## 怎么填命令
 
-选可信的单次应答引擎。`run --dry-run` 只查公开资料并写新目录，省略 `--dry-run` 会实际开局。每轮与每名对手各先手一局。本机测试不计线上 Bot 天梯分。
+`localai.py play 游戏名 本地程序 simple或json 玩家0 玩家1 [玩家2 …]`
+
+| 参数 | 作用 |
+| --- | --- |
+| 游戏名 | 用 [游戏目录](ranking.md) 的游戏名称。脚本按目录检查人数 |
+| 本地程序 | 本人信任的可执行文件路径，含空格时加引号。保留当前工作目录 |
+| `simple` 或 `json` | 必填，按本地程序读取和输出的格式选一个。普通或长时运行由程序自己决定 |
+| 最后的玩家列表 | 按平台席位从 0 开始，恰好一个 `me`，其余每项填一个完整 Bot ID。席位的角色由游戏决定 |
+
+以下示例各自独立，只有明确获准开局后才运行选定的一条。实际脚本路径见[运行环境与 ID](usage.md)。
+
+**双人局**　Amazons 使用简单交互，本机在席位 0。要换到席位 1，交换最后两个参数。
 
 ```sh
-python -X utf8 .agents/skills/botzone/scripts/localai.py run --game Amazons --account ACCOUNT_ID --engine ./bot.exe --top 5 --pairs 1 --out artifacts/top5 --dry-run
-python -X utf8 .agents/skills/botzone/scripts/localai.py status artifacts/top5
+python -X utf8 .agents/skills/botzone/scripts/localai.py play Amazons ./bot.exe simple me BOT_ID
 ```
 
-- `--top 5` 按榜单版本预览 10 局。指定单个对手改用 `--opponent BOT_ID`，默认最新提交。要打在榜版，另加 `--version VERSION_ID`，填 `ranked_version_id`。
-- 已有[总榜选人](ladder.md)的 `plan` 清单时，`--ladder-plan` 必须配合 `--dry-run`。下面假定清单只有一名对手，计划共 2 局。
+**三人局**　[叫分斗地主](https://wiki.botzone.org.cn/index.php?title=FightTheLandlord2)使用 JSON 交互，线上 Bot 分占席位 0 和 2，本机在席位 1。这一条命令只创建一局。
 
 ```sh
-python -X utf8 .agents/skills/botzone/scripts/localai.py run --game Amazons --account ACCOUNT_ID --engine ./bot.exe --ladder-plan artifacts/plan.json --pairs 1 --out artifacts/paired --dry-run
-python -X utf8 .agents/skills/botzone/scripts/localai.py status artifacts/paired
+python -X utf8 .agents/skills/botzone/scripts/localai.py play FightTheLandlord2 ./player json BOT_ID me BOT_ID_2
 ```
 
-## 中断后查打完了哪些局
+**四人局**　麻将使用简单交互，本机在席位 3。
 
-- 只问进度，对原目录执行 `status` 即止。它只读本地日志。`finished` 含中止局，`planned − finished` 是尚未记终局的场次。`remaining` 只数未登记 ID 的场次。`active` 在平台可能已结束。
-- 要逐局明细，从 `events.jsonl` 的 `finished` 事件读取 `mid`，单列 `result=aborted`。要核实平台赛果，用 [对局回放](matches.md) 的 `report --series` 查原目录。`uncertain=true` 时可能漏掉尚未登记 ID 的对局，先按[恢复指南](recovery.md)核对，查进度无需续跑。
+```sh
+python -X utf8 .agents/skills/botzone/scripts/localai.py play Chinese-Standard-Mahjong ./mahjong simple BOT_ID BOT_ID_2 BOT_ID_3 me
+```
 
-## 管理本地 AI 密钥
+**JSON 程序**　Ataxx 使用 JSON 交互，本机在席位 1。平台若发来四个坐标，脚本负责转换。其他游戏的支持范围见[程序交互](recovery.md)。
 
-普通登录、预览配对和查询对战进度都无需密钥。只有实际对战需要 LocalAI 密钥。持久保存是可选的。先用以下命令离线查看配置，不解密、不联网、不开局。
+```sh
+python -X utf8 .agents/skills/botzone/scripts/localai.py play Ataxx ./ataxx json BOT_ID me
+```
+
+每个 Bot ID 都按公开信息核对游戏并选取最新提交版本。查不到版本或最新版不可用就停止。最新提交可能与在榜版本不同。只打单局，不接受版本 ID、整张榜单或批量计划。
+
+## 账号和结果
+
+- 账号需在平台启用[本地 AI](https://wiki.botzone.org.cn/index.php?title=%E6%9C%AC%E5%9C%B0AI)。[脚本登录会话](auth.md)有效时，`play` 能自动取钥，无需手动保存密钥。
+- 有脚本会话时先核实登录账号。若 `BOTZONE_USER_ID` 指向另一账号，即使已有密钥也会停止。会话损坏或失效时也会停止。请核对用户指定的账号，不自动切换、改环境或删除密钥。
+- 没有脚本会话时，可用 `BOTZONE_USER_ID` 指定对战账号。未指定时，只有本机恰好保存一个账号的密钥且没有环境变量密钥，才会选该账号。用户明确要求使用已登录账号时，须先核实登录身份。
+- 多账号或用户指定账号时先运行 `key check`，核对 `login_account`、`account_id` 和 `key_source`。账号不符合用户要求时不开局。`play` 自己也会重新核对，开局前显示账号和来源，最终结果包含相同字段。
+- 创建后终端立即显示对局链接和本机席位。首手后显示普通或常驻。结束时标准输出是一条 JSON，含 `match_id`、`url`、`seat`、`players`、`scores`、`rank`、本机决策次数 `turns` 和平均本机耗时 `average_ms`。
+- `scores` 与玩家列表顺序一致。双人比较分数得到 `win`、`loss` 或 `draw`。多人返回 `finished`，按分数从高到低给出本机名次，同分并列，不推断队伍胜负。平台中止为 `aborted`。
+- 对局信息仅在内存中使用。结束或中断后凭链接核实，或用 [matches.py replay](matches.md) 查回放。`play` 不建本地记录目录，不自动续跑。遇到问题见[中断处理](recovery.md)。
+
+## 自动获取本地 AI 密钥
+
+普通登录、查榜和看回放都无需密钥。`play` 依次使用 `BOTZONE_LOCALAI_KEY`、对应账号的本机密钥、已登录账号管理页提供的 LocalAI 连接地址。自动读取的密钥只供当前对局使用，不保存、不打印。已有本机密钥损坏时先核对，不自动替换。
+
+| 需要确认什么 | 命令 | 会访问平台吗 |
+| --- | --- | --- |
+| 本机有没有配置密钥 | `key status` | 离线，只查文件名和环境配置，不解密 |
+| 对战用哪个账号、哪种密钥，能否自动获取 | `key check` | 有会话时只读「我的 Bots」页面，不开局 |
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/localai.py key status
+python -X utf8 .agents/skills/botzone/scripts/localai.py key check
 ```
 
-`saved_accounts` 列出有密钥文件的账号。`external` 表示环境变量提供了密钥，`external_account` 是环境中指定的账号或 `null`。`authenticated=null` 表示未在线验证。不要用开局或轮询验证密钥。
+`key status` 的 `saved_accounts` 列出有密钥文件的账号。`external` 只表示是否设置了 `BOTZONE_LOCALAI_KEY`。`external_account` 独立显示 `BOTZONE_USER_ID`，即使 `external=false` 也要核对。只查配置不会验证登录身份。
 
-Windows 上，配置和清除时各选一条命令。提供 `ACCOUNT_ID` 可离线操作，无需登录。省略 ID 时在线核对[脚本登录账号](auth.md)。保存时由本人在可信终端核对账号后隐藏输入密钥。不要把密钥或完整接口地址放进聊天、命令参数、截图或日志。
+| `key check` 返回字段 | 怎么理解 |
+| --- | --- |
+| `login_account` | 核实过的脚本登录账号。没有会话时为 `null` |
+| `account_id` | 当前配置下实际选中的对战账号 |
+| `key_source` | `environment` 环境变量、`saved` 本机副本、`online` 管理页自动获取、`prompt` 需要本人在终端输入 |
+| `available` | `true` 表示能从登录账号的管理页自动获取。没有会话时为 `false`，仍可使用已配置的密钥 |
+
+例如 `available=true` 且 `key_source=saved` 表示能自动获取，但本局将优先使用本机副本。`key check` 不解密本机密钥，不验证手动填写的值。`authenticated=null` 表示尚未向对战接口验证密钥。禁止用开局或轮询验证。
+
+登录过期时，若有外部 `BOTZONE_COOKIE`，先请本人核对或取消失效的覆盖，再用 `auth.py whoami` 检查原会话。仍需登录时请本人在可信终端运行 `auth.py login`。管理页缺少连接地址时核对本地 AI 设置，不自动启用或重置。
+
+## 手动配置和清除
+
+Windows 上，配置和清除时各选一条命令。提供 `ACCOUNT_ID` 可离线操作，无需登录。省略 ID 时在线核对[脚本登录账号](auth.md)，与 `BOTZONE_USER_ID` 冲突则停止。多账号清除密钥时使用已确认的 `key clear ACCOUNT_ID`，不要猜测目标。保存时由本人在可信终端核对账号后隐藏输入密钥。不要把密钥或完整接口地址放进聊天、命令参数、截图或日志。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/localai.py key ACCOUNT_ID
@@ -48,14 +94,4 @@ python -X utf8 .agents/skills/botzone/scripts/localai.py key clear ACCOUNT_ID
 python -X utf8 .agents/skills/botzone/scripts/localai.py key clear
 ```
 
-实际对战按顺序使用 `BOTZONE_LOCALAI_KEY`、对应账号的本机密钥或终端临时输入。`can_save=false` 的系统仅支持环境变量和临时输入。建议同时设置 `BOTZONE_USER_ID`，与对战账号冲突时停止。要保存密钥，先在终端取消密钥环境变量。收到 `LOCALAI_KEY_REQUIRED` 时请本人配置后再继续。
-
-## 已授权才启动或续跑
-
-`resume` 可实际开局。对照原目录的 `lineup.json` 和 `status` 核对账号、引擎、对手版本和局数，保持模型与配置不变。下例只继续 `artifacts/paired` 的两局计划。范围不符时停止。
-
-```sh
-python -X utf8 .agents/skills/botzone/scripts/localai.py resume artifacts/paired --account ACCOUNT_ID --engine ./bot.exe
-```
-
-如需暂停，在另一个终端执行 `stop artifacts/paired`，当前局结束后停止。[协议、凭据与异常恢复](recovery.md) · [运行环境与 ID](usage.md)
+`can_save=false` 的系统仍可自动获取，也可用 `BOTZONE_LOCALAI_KEY` 或临时输入。使用环境变量时建议同时设置 `BOTZONE_USER_ID`。要手动保存密钥，先在终端取消密钥环境变量。清除本机副本后，已登录账号仍可自动获取密钥。

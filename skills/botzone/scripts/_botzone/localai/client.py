@@ -1,18 +1,13 @@
 """Authenticated Botzone local AI protocol. No credentials in URLs outside this module."""
 
-import json
 import math
-import os
 import re
-import subprocess
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
-from . import ID, SITE
+from .. import ID, SITE
 
 MAX_READ = 1024 * 1024
-MOVE = re.compile(r"[0-7](?: [0-7]){5}")
-FIRST = "-1 -1 -1 -1 -1 -1"
 
 
 class Cooldown(Exception):
@@ -91,13 +86,14 @@ class Client:
             self.close()
             raise TransportError("Botzone 连接异常") from None
 
-    def create(self, game, seat, copy_id):
-        if not re.fullmatch(ID, copy_id) or seat not in (0, 1):
-            raise ValueError("对手版本或席位无效")
+    def create(self, game, players):
+        if players.count("me") != 1 or len(players) < 2 or any(
+                p != "me" and not re.fullmatch(ID, p) for p in players):
+            raise ValueError("玩家列表无效")
+        headers = {"X-Game": header(game)}
+        headers.update({f"X-Player-{seat}": player for seat, player in enumerate(players)})
         self.close()
-        status, body, retry = self._request("runmatch", {
-            "X-Game": header(game), f"X-Player-{seat}": "me", f"X-Player-{1-seat}": copy_id,
-        })
+        status, body, retry = self._request("runmatch", headers)
         if status == 200 and re.fullmatch(ID, body):
             return body
         delay = re.search(r"wait (?:for )?(?:another )?([0-9]+) seconds?", body, re.I)
@@ -121,49 +117,3 @@ class Client:
             raise ValueError(f"本地 AI 接口拒绝请求，HTTP {status}")
         moves, finals = parse_poll(body)
         return moves.get(mid), finals.get(mid)
-
-
-def normalize(raw, protocol):
-    if protocol == "amazons":
-        if raw.lstrip().startswith("{"):
-            obj = json.loads(raw)
-            obj = obj.get("request", obj)
-            if isinstance(obj, dict):
-                obj = " ".join(str(obj[k]) for k in ("x0", "y0", "x1", "y1", "x2", "y2"))
-            raw = obj
-        raw = " ".join(raw.split())
-        if raw != FIRST and not MOVE.fullmatch(raw):
-            raise ValueError("Amazons 请求应为六个坐标")
-    return raw
-
-
-def engine_input(history, request, protocol):
-    if protocol == "json":
-        return json.dumps({"requests": [json.loads(r) for r, _ in history] + [json.loads(request)],
-                           "responses": [json.loads(a) for _, a in history]}, ensure_ascii=True) + "\n"
-    lines = [str(len(history) + 1)]
-    for pair in history:
-        lines.extend(pair)
-    return "\n".join([*lines, request, ""])
-
-
-def decide(engine, history, request, protocol, timeout_ms):
-    # Never propagate the local AI secret or the browser session to a player.
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BOTZONE_")}
-    data = engine_input(history, request, protocol).encode("utf8")
-    try:
-        result = subprocess.run([str(engine)], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                env=env, timeout=timeout_ms / 1000, check=True)
-        text = result.stdout.decode("utf8").strip()
-    except (OSError, UnicodeError, subprocess.SubprocessError):
-        raise ValueError("本地引擎执行失败或超时") from None
-    if not text or len(text) > 8192:
-        raise ValueError("引擎输出为空或过长")
-    if protocol == "json":
-        item = json.loads(text)
-        if not isinstance(item, dict) or "response" not in item:
-            raise ValueError("JSON 引擎缺少 response 字段")
-        return header(json.dumps(item["response"], ensure_ascii=True, separators=(",", ":"), allow_nan=False))
-    if protocol == "amazons" and not MOVE.fullmatch(text):
-        raise ValueError("引擎必须输出一行六个坐标")
-    return header(text)

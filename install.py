@@ -46,7 +46,9 @@ def source_files():
     for doc in sorted((SOURCE / "references").glob("*.md")):
         if doc.stem not in COMMANDS:
             yield doc
-    yield from sorted((SOURCE / "scripts" / "_botzone").glob("*.py"))
+    shared = SOURCE / "scripts" / "_botzone"
+    yield from sorted(shared.glob("*.py"))
+    yield from sorted((shared / "localai").glob("*.py"))
     # Make the skill discoverable only after its resources have been installed.
     yield SOURCE / "SKILL.md"
 

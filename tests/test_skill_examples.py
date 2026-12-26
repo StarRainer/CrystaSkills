@@ -10,7 +10,7 @@ from unittest.mock import patch
 from test_botzone import ROOT, skill
 
 IDS = {key: f"{i:024x}" for i, key in enumerate(
-    ("ACCOUNT_ID", "BOT_ID", "VERSION_ID", "NEW_VERSION_ID", "MATCH_ID", "MATCH_ID_2"), 1)}
+    ("ACCOUNT_ID", "BOT_ID", "BOT_ID_2", "BOT_ID_3", "VERSION_ID", "NEW_VERSION_ID", "MATCH_ID", "MATCH_ID_2"), 1)}
 PARSE = argparse.ArgumentParser.parse_args
 
 
@@ -78,16 +78,13 @@ class SkillExamples(unittest.TestCase):
             if args.action in ("join", "leave"):
                 self.assertTrue(args.version_id and not args.accept_score_reset)
 
-    def test_previews_and_resume_use_the_same_plan(self):
-        preview = checked = None
-        for args in self.commands["localai.py"]:
-            if args.action == "run":
-                self.assertTrue(args.dry_run and args.account)
-                preview, checked = args, None
-            elif args.action == "status":
-                checked = args.out
-            elif args.action == "resume":
-                self.assertIsNotNone(preview)
-                self.assertEqual(args.out, checked)
-                self.assertEqual((args.out, args.account, args.engine),
-                                 (preview.out, preview.account, preview.engine))
+    def test_single_matches_have_explicit_protocol_and_ordered_seats(self):
+        commands = self.commands["localai.py"]
+        self.assertEqual({a.action for a in commands}, {"key", "play"})
+        self.assertTrue({"status", "check", "clear"} <= {a.target for a in commands if a.action == "key"})
+        games = [a for a in commands if a.action == "play"]
+        self.assertEqual({a.protocol for a in games}, {"simple", "json"})
+        self.assertEqual({len(a.players) for a in games}, {2, 3, 4})
+        for args in games:
+            self.assertEqual(args.players.count("me"), 1)
+            self.assertTrue(args.engine)

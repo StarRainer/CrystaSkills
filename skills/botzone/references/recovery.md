@@ -1,25 +1,26 @@
-# 本地 AI 对战的进程、凭据与恢复
+# 本地程序怎样与 Botzone 通信
 
-## 开局前
+[单局对战](localai.md)把平台请求送进本地程序的标准输入，将本地程序的应答传回平台。请先在项目里构建和试跑可信程序。Windows 使用 `.exe`，Linux 和 macOS 使用有执行权限的文件。脚本不编译代码，不向子进程传入 `BOTZONE_` 环境变量。进程仍拥有当前系统用户的权限。
 
-- Botzone 账号需启用本地 AI。`--account` 可由本机 `BOTZONE_USER_ID` 提供。实际开局或续跑时按账号[读取 LocalAI 密钥](localai.md)。更改账号设置、重置密钥另需授权。
-- `--ladder-plan` 只用于 `run --dry-run`。清单作者必须匹配账号，脚本复核游戏、对手和版本。不手改 `lineup.json`。恢复时不刷新榜单，游戏、引擎、外部模型和配置均应与原计划一致。
-- 预览后按[原目录恢复](localai.md)，不要把预览命令去掉参数再跑一次。
+## 交互格式由用户指定
 
-## 本机程序
+| 命令中的格式 | 刚启动的程序读什么 | 程序写什么 |
+| --- | --- | --- |
+| `simple` | 本机回合号，随后逐行交替给出以前的请求与回答，再给当前请求、data 和 globaldata。后两项没有内容时各占一个空行 | 首行为应答。其后可依次给调试信息、data 和 globaldata |
+| `json` | 一行 JSON，`requests` 含当前请求，`responses` 是以前的回答。有保存数据时一并传入 | 一行 JSON，必须含 `response`，可带 `debug`、`data` 和 `globaldata` |
 
-每手新启进程，输入完整历史，读取单行应答。不要直接用带常驻标记的提交程序。Windows 用可信的本地 .exe，工作目录为启动脚本时所在目录。`--timeout-ms` 限制本机每手等待时间。
+仅提交应答本身。普通运行时 data 和 globaldata 只在这一局的进程间传递，局后丢弃。本地不保存跨局数据。
 
-Amazons 默认使用六坐标。其他双人游戏默认 `simple`，按回合号和交替历史输入。需要 JSON 时用 `--protocol json`，输出须含 `response`。
+平台的 [LocalAI 接口](https://wiki.botzone.org.cn/index.php?title=%E6%9C%AC%E5%9C%B0AI)优先给简单交互。Amazons 的六个坐标和 Ataxx 的四个坐标支持双向转换。其他游戏可传递原生 JSON 或文本。若平台只提供文本，JSON 程序会在 `requests` 中读到字符串，`response` 也要用对应的字符串。无法从任意游戏文本推导专用 JSON 对象。
 
-## 开局结果不明
+## 运行方式由程序决定
 
-`status` 里的 `active` 是已登记且本地尚未记终局的对局 ID。`uncertain=true` 表示开局请求结果待核实。先暂停，在“我的对局”按时间、对手、版本和席位核对。确认某局确实属于这份计划后才关联。
+按 [Botzone 的长时运行约定](https://wiki.botzone.org.cn/index.php?title=Bot%2Fzh-cn#长时运行)，普通程序输出后退出，下一手用完整历史重启。若要复用进程，每次输出后另起一行打印 `>>>BOTZONE_REQUEST_KEEP_RUNNING<<<` 并刷新输出。后续只读本手请求，JSON 模式直接读请求值。保持原来的应答格式和标记。等待下一手时请阻塞读入，本机不会像线上裁判那样暂停整个进程组。
 
-```sh
-python -X utf8 .agents/skills/botzone/scripts/localai.py resolve artifacts/paired --match-id MATCH_ID
-```
+脚本在等待应答时保持标准输入打开。程序应按回合读取，等待文件结束会超时。每手本机等待上限为 10 秒，含启动时间。应答须能放入单行可打印 ASCII 请求头，最长 8192 个字符，整手输出最多 256 KiB。
 
-仅在回放缺版本 ID 且已人工核实版本时加 `--confirm-version`。仅确定平台未创建时才改用 `--not-created`。两种处理本身均不开局。无法确定、日志损坏或请求重复时保留原日志并停止。
+## 对局中断后
 
-按平台等待时间串行对局。`poll_retry` 是轮询重试，网络异常不等于超时判负。已结束的成绩用 [对局回放](matches.md) 核验。
+- 平台拒绝创建时核对提示。若创建结果未知，先查平台记录，禁止自动重开。
+- 已显示对局 ID 时，保留 ID。网络异常后只继续查询，不自动重发上一手。连续六次没有本局新信息就停止。
+- 程序超时、应答不合规、常驻程序意外退出或手动中断时停止本机转发。平台可能仍在处理这局，凭对局链接或 [回放](matches.md) 核对。重新执行 `play` 会创建新局。

@@ -29,7 +29,9 @@ class ReportTests(unittest.TestCase):
         self.cache = self.folder / "replays"
         self.out = self.root / "summary"
         self.plan = {"schema": 1, "game": "Amazons", "opponents": [BOT], "account_id": ACCOUNT, "pairs": 3}
-        series.save_plan(self.folder, self.plan)
+        self.folder.mkdir()
+        (self.folder / "lineup.json").write_text(json.dumps(self.plan), encoding="utf8")
+        series.append(self.folder, "plan", sha256=series.fingerprint_plan(self.folder))
         self.cache.mkdir()
         self.args = ["--series", self.folder, "--offline"]
         block = patch.object(report, "page", side_effect=AssertionError("unexpected network request"))
@@ -116,6 +118,17 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(data["matches"], [])
         self.assertEqual([r["mid"] for r in data["unverified"]], [mid])
         self.assertEqual(data["platform"]["total"]["games"], 0)
+
+    def test_legacy_series_rejects_damaged_logs_and_replaced_plan(self):
+        log = self.folder / "events.jsonl"
+        original = log.read_bytes()
+        log.write_bytes(original.rstrip())
+        with self.assertRaisesRegex(ValueError, "不完整"):
+            command(*self.args)
+        log.write_bytes(original)
+        (self.folder / "lineup.json").write_text(json.dumps(dict(self.plan, pairs=1)), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            command(*self.args)
 
     def test_public_replay_and_legacy_plan(self):
         mid = "1" * 24

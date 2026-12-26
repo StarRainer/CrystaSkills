@@ -13,7 +13,7 @@ python -X utf8 .agents/skills/botzone/scripts/matches.py replay MATCH_ID --turns
 
 ## 汇总已结束的对局
 
-本机测试跑到哪里用 [本机对战](localai.md) 的 `status`。核实平台赛果用 `report`。
+[本机单局对战](localai.md)显示对局 ID，用 `replay` 查详情。`report --series` 仍可核实旧版留存的换色目录。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/matches.py report --series artifacts/paired --out artifacts/verified

@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from test_botzone import BOT, GAME, MID, VER, cli, deploy, item, matches, skill
-from _botzone import RankingPage, get, ladder, leaderboard, matchlist, series, versions
+from _botzone import RankingPage, get, ladder, leaderboard, matchlist, versions
 
 ladder_cli = skill("ladder")
 OWNER = "1" * 24
@@ -326,7 +326,7 @@ class LadderTests(unittest.TestCase):
         self.assertFalse(self.choose("above", own=(30,))[0]["candidates"])
         self.assertFalse(self.choose("below", unavailable=(32,))[0]["candidates"])
 
-    def test_plan_filters_and_localai_preview(self):
+    def test_plan_filters_and_export(self):
         result, lookup = self.choose("highest", 1, 65, (), (), "--target", "999")
         self.assertTrue(result["target_reached"])
         lookup.assert_not_called()
@@ -334,12 +334,6 @@ class LadderTests(unittest.TestCase):
             out = Path(tmp) / "plan.json"
             plan, _ = self.choose("highest", 1, 65, (3,), (2,), "--out", out)
             self.assertEqual([c["rank"] for c in plan["candidates"]], [4])
-            args = SimpleNamespace(ladder_plan=out, account=OWNER, start=1, version=None)
-            live = current(author_id=OTHER, bot_id=f"{4:024x}", version_id=f"{104:024x}")
-            with patch.object(series, "public_bot", return_value=live):
-                self.assertEqual(series.ladder_roster(args, current())[0]["copy_id"], live["version_id"])
-                live["version_id"] = VER
-                with self.assertRaises(ValueError):
-                    series.ladder_roster(args, current())
+            self.assertEqual(json.loads(out.read_text(encoding="utf8"))["candidates"], plan["candidates"])
         result, _ = self.choose("lowest", 65, 65, (63,), (64,), "--limit", "2")
         self.assertEqual([c["rank"] for c in result["candidates"]], [62, 61])

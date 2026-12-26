@@ -98,8 +98,12 @@ def games(rows):
     for row in rows:
         if row.game_id and row.props[:1] == ["name"]:
             name, _, label = row.cells[0].partition("(")
-            catalog.append({"game": name.strip(), "label": label.rstrip(")").strip(),
-                            "game_id": row.game_id})
+            game = {"game": name.strip(), "label": label.rstrip(")").strip(), "game_id": row.game_id}
+            count = dict(zip(row.props, row.cells)).get("numberOfPlayers", "")
+            bounds = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", count.strip())
+            if bounds:
+                game.update(min_players=int(bounds[1]), max_players=int(bounds[2] or bounds[1]))
+            catalog.append(game)
     if not catalog:
         raise ValueError("未找到游戏列表，请检查站点是否可访问或网页结构是否改变。")
     return catalog

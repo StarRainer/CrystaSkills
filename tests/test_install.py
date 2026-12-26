@@ -1,5 +1,6 @@
 """Exercise clean and split Botzone installations without modifying a user project."""
 
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -59,6 +60,19 @@ class InstallTests(unittest.TestCase):
             install(self.project, True)
         self.assertEqual(old.read_bytes(), b"unrelated")
         self.assertFalse(self.target.exists())
+
+    def test_upgrade_loads_localai_package_over_old_flat_modules(self):
+        scripts = self.target / "scripts"
+        shared = scripts / "_botzone"
+        shared.mkdir(parents=True)
+        for name in ("localai.py", "localai_auth.py"):
+            (shared / name).write_text('raise AssertionError("Old module loaded")\n', encoding="utf8")
+        (scripts / "localai.py").write_text("# old command\n", encoding="utf8")
+        install(self.project, True)
+        self.assertTrue((shared / "localai/auth.py").is_file())
+        result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(scripts / "localai.py"),
+                                 "key", "--help"], check=True, capture_output=True, timeout=15)
+        self.assertIn(b"key check", result.stdout)
 
     def test_new_install_edits_need_update(self):
         install(self.project, False)
