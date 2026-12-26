@@ -11,9 +11,9 @@ def parse_versions(bot_id, result):
     path = "/mybots/detail/" + bot_id
     bot = result.get("bot") or {}
     if result.get("success") is not True or bot.get("_id") != bot_id:
-        raise ValueError("Bot 不存在、不可见或登录已失效")
+        raise ValueError("Bot not found, inaccessible or session expired.")
     if not isinstance(bot.get("desc", ""), str) or not isinstance(bot["name"], str):
-        raise ValueError("Bot 名称或简介格式异常")
+        raise ValueError("Invalid Bot name or description format.")
     latest = bot.get("last_version_update_at")
     items = bot["versions"]
     versions = []
@@ -21,7 +21,7 @@ def parse_versions(bot_id, result):
     for number, item in enumerate(items):
         if (not re.fullmatch(ID, item["_id"]) or item.get("ver", number) != number
                 or item["_id"] in seen):
-            raise ValueError("版本 ID 或顺序异常")
+            raise ValueError("Invalid version IDs or version order.")
         seen.add(item["_id"])
         versions.append({
             "version": number, "version_id": item["_id"], "description": item.get("desc", ""),
@@ -46,19 +46,19 @@ def find_version(info, query):
     for item in rows:
         if query in (str(item["version"]), item["version_id"]):
             return item
-    raise ValueError(f"未找到版本 {query!r}")
+    raise ValueError(f"Version {query!r} not found.")
 
 
 def public_bot(bot_id, *, include_history=False):
     """Only expose the fields explicitly selected by parse_versions."""
     if not re.fullmatch(ID, bot_id):
-        raise ValueError("需要完整 Bot ID")
+        raise ValueError("A full Bot ID is required.")
     info = parse_versions(bot_id, json.loads(page("/mybots/detail/" + bot_id)))
     if (info["deleted"] is not False or not info["versions"]
             or not re.fullmatch(ID, info["game_id"]) or not re.fullmatch(ID, info["author_id"] or "")
             or any(type(info[k]) is not bool for k in ("ranked", "simple_io", "persistent", "open_source"))
             or type(info["score"]) not in (int, float) or not math.isfinite(info["score"])):
-        raise ValueError("Bot 元数据不完整或已删除，无法核实线上状态")
+        raise ValueError("The Bot metadata is incomplete or the Bot was deleted. Cannot verify online status.")
     if include_history:
         info["history"] = [(v["version_id"], v["disabled"]) for v in info["versions"]]
     latest = info.pop("versions")[-1]

@@ -422,7 +422,7 @@ class Recovery(unittest.TestCase):
         with patch.dict(os.environ, WT_SESSION="peer"), patch.object(self.site, "simple", True):
             other = self.bot("repair", token)
             self.assertEqual(set(other["differences"]), {"persistent"})
-        with self.assertRaisesRegex(ValueError, "先预览"):
+        with self.assertRaisesRegex(ValueError, "Preview this operation first"):
             self.bot("repair", token, "--apply", OWNER)
         self.assertEqual(len(self.site.posts), 1)
         self.assertEqual(self.pending()[0]["operation_id"], token)
@@ -433,7 +433,7 @@ class Recovery(unittest.TestCase):
         with patch.dict(os.environ, CODEX_THREAD_ID="peer"):
             with self.assertRaises(Uncertain):
                 self.bot("repair", token, "--reconcile")
-            with self.assertRaisesRegex(ValueError, "先预览"):
+            with self.assertRaisesRegex(ValueError, "Preview this operation first"):
                 self.bot("repair", token, "--apply", OWNER)
         self.assertTrue(self.bot("repair", token, "--apply", OWNER)["repaired"])
         self.assertEqual([p for p, _ in self.site.posts], [CREATE, EDIT])

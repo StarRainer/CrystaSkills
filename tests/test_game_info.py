@@ -105,7 +105,7 @@ class Games(unittest.TestCase):
         info = cli(game, "info", GAME)
         self.assertEqual((info["min_players"], info["max_players"]), (2, 2))
         self.assertIsNone(info["wiki"])
-        with self.assertRaisesRegex(ValueError, "暂未提供"):
+        with self.assertRaisesRegex(ValueError, "No verifiable rules"):
             cli(game, "rules", GAME)
         game_info.wiki_page.assert_not_called()
 
@@ -115,7 +115,7 @@ class Games(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "/game/Amazons"):
                 cli(game, "rules", GAME)
         game_info.page.return_value = detail("<div>truncated")
-        with self.assertRaisesRegex(ValueError, "不完整"):
+        with self.assertRaisesRegex(ValueError, "incomplete"):
             cli(game, "rules", GAME)
 
     def test_duplicate_titles_and_language_choices(self):
@@ -204,7 +204,7 @@ class Games(unittest.TestCase):
             cli(game, "info", GAME)
 
     def test_wiki_rate_limit_stops_without_login_or_retry(self):
-        game_info.wiki_page.side_effect = RateLimited("暂停")
+        game_info.wiki_page.side_effect = RateLimited("Pause requests")
         with self.assertRaises(RateLimited):
             cli(game, "rules", GAME)
         game_info.wiki_page.assert_called_once_with("Amazons", metadata_only=False)

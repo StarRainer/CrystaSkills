@@ -2,6 +2,7 @@
 
 import io
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -21,6 +22,28 @@ class InstallTests(unittest.TestCase):
         self.target = self.agents / "skills/botzone"
         self.entry = self.target / "SKILL.md"
         install(self.project, False)
+
+    def test_missing_project_has_an_english_error_and_preserves_the_path(self):
+        script = Path(__file__).resolve().parents[1] / "install.py"
+        missing = self.project / "missing"
+        result = subprocess.run([sys.executable, "-X", "utf8", str(script), "--project", str(missing)],
+                                capture_output=True, encoding="utf8", timeout=15)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("File or directory not found", result.stderr)
+        self.assertIn(missing.name, result.stderr)
+
+    def test_backup_message_survives_a_limited_console_encoding(self):
+        script = Path(__file__).resolve().parents[1] / "install.py"
+        project = self.project / "棋局"
+        project.mkdir()
+        install(project, False)
+        (project / ".agents/skills/botzone/SKILL.md").write_bytes(b"local edit")
+        result = subprocess.run([sys.executable, str(script), "--project", str(project), "--update"],
+                                capture_output=True, timeout=15, env=dict(os.environ, PYTHONIOENCODING="ascii"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"Backing up", result.stdout)
+        backup, = (project / ".agents/backups").glob("bz-*/botzone")
+        self.assertEqual((backup / "SKILL.md").read_bytes(), b"local edit")
 
     def test_repeat_is_a_noop_even_with_bytecode(self):
         cache = self.target / "scripts/__pycache__"

@@ -19,15 +19,15 @@ def coordinate_object(keys, text):
     try:
         values = list(map(int, text.split()))
     except ValueError:
-        raise ValueError("坐标必须是整数") from None
+        raise ValueError("Coordinates must be integers.") from None
     if len(values) != len(keys):
-        raise ValueError(f"需要 {len(keys)} 个坐标")
+        raise ValueError(f"Expected {len(keys)} coordinates.")
     return dict(zip(keys, values))
 
 
 def coordinate_line(keys, obj):
     if not isinstance(obj, dict) or not all(type(obj.get(k)) is int for k in keys):
-        raise ValueError(f"需要 {len(keys)} 个坐标")
+        raise ValueError(f"Expected {len(keys)} coordinates.")
     return " ".join(str(obj[k]) for k in keys)
 
 
@@ -59,7 +59,7 @@ class Conversation:
                 request = coordinate_line(self.keys, request)
         if not self.json and (not isinstance(request, str) or not request.strip()
                               or "\n" in request or "\r" in request):
-            raise ValueError("无法将此请求转换为简单交互，请核对游戏和交互格式")
+            raise ValueError("Cannot convert this request to simple I/O. Check the game and protocol.")
         self.requests.append(request)
         if self.json:
             value = request if continuing else dict(requests=self.requests, responses=self.responses, **self.saved)
@@ -74,13 +74,13 @@ class Conversation:
 
     def reply(self, lines, persistent):
         if not lines or not lines[0].strip():
-            raise ValueError("本地程序没有输出应答")
+            raise ValueError("The local engine returned no response.")
         if self.json:
             if len(lines) != 1:
-                raise ValueError("JSON 应答必须只有一行")
+                raise ValueError("A JSON response must occupy exactly one line.")
             item = json.loads(lines[0])
             if not isinstance(item, dict) or "response" not in item:
-                raise ValueError("JSON 应答缺少 response")
+                raise ValueError("The JSON reply is missing the response field.")
             response = item["response"]
             self.saved = {key: item[key] for key in ("data", "globaldata") if key in item}
         else:
@@ -97,7 +97,7 @@ class Conversation:
         if self.wire_json:
             response = compact(response)
         elif not isinstance(response, str):
-            raise ValueError("平台要求简单应答，此游戏尚无对应的 JSON 转换规则")
+            raise ValueError("Botzone expects simple I/O. No JSON adapter is available for this game.")
         if not response.strip() or len(response) > 8192:
-            raise ValueError("本地程序应答为空或过长")
+            raise ValueError("The local engine response is empty or too long.")
         return header(response)

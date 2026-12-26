@@ -12,9 +12,9 @@ def identifier(value):
 def conflict(state):
     """Report visibility conflicts before less specific contradictions."""
     if state.get("visibility_conflict"):
-        return "VISIBILITY_CONFLICT", "警告：回执显示源码公开，请立即人工核实"
+        return "VISIBILITY_CONFLICT", "Warning! The receipt shows public source code. Verify visibility immediately."
     if state.get("receipt_conflict"):
-        return "TARGET_CONFLICT", "平台回执与目标冲突，请人工核实"
+        return "TARGET_CONFLICT", "The platform receipt conflicts with the target. Check it manually."
     return None
 
 

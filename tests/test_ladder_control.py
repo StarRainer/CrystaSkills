@@ -65,7 +65,7 @@ class LadderControl(unittest.TestCase):
             preview = cli(ladder, action, BOT)
             self.assertEqual(preview["account_id"], MID)
             self.assertTrue(preview["score_reset_risk"] and preview["dry_run"])
-            with self.assertRaisesRegex(ValueError, "accept-score-reset"):
+            with self.assertRaisesRegex(ValueError, "Preview again before applying with --accept-score-reset"):
                 cli(ladder, action, BOT, "--apply", MID)
         self.client.fetch.assert_not_called()
 
@@ -95,20 +95,20 @@ class LadderControl(unittest.TestCase):
             cli(ladder, "join", BOT)
         self.client.html.return_value += ITEM
         self.public_bot.return_value = live(True, bot_id=MID)
-        with self.assertRaisesRegex(ValueError, "其他 Bot"):
+        with self.assertRaisesRegex(ValueError, "another Bot"):
             cli(ladder, "join", BOT)
         self.client.fetch.assert_not_called()
 
     def test_overlapping_previews_cannot_rebind_version(self):
         cli(ladder, "join", BOT)
         self.status.return_value = live(False, version=4, version_id=GAME)
-        with self.assertRaisesRegex(ValueError, "预览已失效"):
+        with self.assertRaisesRegex(ValueError, "previous preview is invalid"):
             cli(ladder, "join", BOT)
         with self.assertRaises(ValueError):
             cli(ladder, "join", BOT, *APPLY)
         cli(ladder, "join", BOT)
         self.status.return_value = live(False)
-        with self.assertRaisesRegex(ValueError, "预览已失效"):
+        with self.assertRaisesRegex(ValueError, "previous preview is invalid"):
             cli(ladder, "leave", BOT)
         with self.assertRaises(ValueError):
             cli(ladder, "join", BOT, *APPLY)
@@ -137,7 +137,7 @@ class LadderControl(unittest.TestCase):
     def test_state_change_before_post(self):
         cli(ladder, "join", BOT)
         self.status.side_effect = [live(False), live(True)]
-        with self.assertRaisesRegex(ValueError, "已变化"):
+        with self.assertRaisesRegex(ValueError, "changed"):
             cli(ladder, "join", BOT, *APPLY)
         self.client.fetch.assert_not_called()
 
@@ -222,8 +222,11 @@ class LadderControl(unittest.TestCase):
             self.status.return_value = live(False)
             cli(ladder, "join", BOT)
             self.client.fetch.side_effect = [response]
-            with self.assertRaisesRegex(Uncertain, "reconcile"):
+            with self.assertRaises(Uncertain) as error:
                 cli(ladder, "join", BOT, *APPLY)
+            command = ["ladder.py", "join", BOT, "--reconcile"]
+            self.assertEqual(error.exception.details["next_command"], command)
+            self.assertIn(" ".join(command), str(error.exception))
             for args in [("join", BOT, *APPLY), ("leave", BOT), ("join", BOT, "--reconcile"),
                          ("leave", BOT, "--reconcile")]:
                 with self.assertRaises(Uncertain):

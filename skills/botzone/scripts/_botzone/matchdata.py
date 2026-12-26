@@ -18,7 +18,7 @@ def lookup(mid, reader, cache):
         for row in table.rows:
             if cache.setdefault(row["match_id"], row) != row:
                 cache.clear()
-                raise ValueError("同一对局的公开记录不一致")
+                raise ValueError("Conflicting public records for the same match.")
     return cache.get(mid)
 
 
@@ -34,17 +34,19 @@ def detail(mid, reader, cache=None):
     except (ValueError, OSError):
         row = None
     if row is None:
-        return dict(result, warning="公开列表未能核实这局的比赛信息，仅返回公开回放数据。")
+        return dict(result, warning="Could not verify match metadata against the public list. "
+                                    "Returning only the public replay.")
     result.update(game=row["game"], date=row["date"], raw_status=row["raw_status"])
     if len(row["players"]) != len(result["players"]):
-        return dict(result, warning="公开列表与回放人数不符，未补充选手信息。")
+        return dict(result, warning="Player counts differ between the public list and replay. "
+                                    "No player details were added.")
     for seat, player in zip(result["players"], row["players"]):
         name = player["name"]
         if player["author"]:
             name = f'[{player["author"]}]{name}'
         if (name != seat["name"] or player["score"] is not None and seat["score"] is not None
                 and player["score"] != seat["score"]):
-            result["warning"] = "部分席位的名称或比分不一致，未补充这些席位的选手信息。"
+            result["warning"] = "Some names or scores differ. No details were added for those seats."
             continue
         seat.update(name=player["name"], bot_id=player["bot_id"], author=player["author"] or None,
                     version=player["version"])
@@ -58,28 +60,28 @@ def encode_replay(data):
 def validate_existing(path, mid):
     """Check the local replay without fetching, rewriting or trusting its filename alone."""
     if path.is_symlink() or not path.is_file():
-        raise ValueError("同名路径不是普通文件")
+        raise ValueError("The existing path is not a regular file.")
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         # Python can decode non-finite numbers and lone surrogates that cannot be exported.
         encode_replay(data)
     except ValueError:
-        raise ValueError("已有文件不是有效的 UTF-8 JSON") from None
+        raise ValueError("The existing file is not valid UTF-8 JSON.") from None
     if not isinstance(data, dict) or data.get("match_id") != mid or data.get("source") != SITE + "/match/" + mid:
-        raise ValueError("已有文件的对局 ID 或回放链接不符")
+        raise ValueError("The existing file has a different match ID or replay URL.")
     if "warning" in data and not isinstance(data["warning"], str):
-        raise ValueError("已有文件的警告字段格式错误")
+        raise ValueError("Invalid warning field in the existing file.")
     if data.get("status") != "finished":
-        raise ValueError("已有文件缺少已完成状态")
+        raise ValueError("The existing file does not show a finished match.")
     players = data.get("players")
     last = validate_log(data.get("log"), players)
     scores = last.get("content")
     for i, player in enumerate(players):
         if (type(player.get("seat")) is not int or player["seat"] != i
                 or not isinstance(player.get("name"), str) or not player["name"].strip()):
-            raise ValueError("已有文件的席位或玩家名称无效")
+            raise ValueError("Invalid seat or player name in the existing file.")
         if isinstance(scores, dict) and player.get("score") != scores.get(str(i)):
-            raise ValueError("已有文件的比分与终局不符")
+            raise ValueError("The existing scores do not match the final result.")
     return data
 
 
@@ -92,7 +94,8 @@ def download(directory, ids, reader):
         # Use the physical volume for both paths when Windows redirects the profile.
         directory = directory.resolve(strict=True)
     except (OSError, ValueError, RuntimeError) as exc:
-        failures = [dict(match_id=mid, stage="directory", reason=str(exc)) for mid in items]
+        reason = f"Could not open or create the download directory ({type(exc).__name__})."
+        failures = [dict(match_id=mid, stage="directory", reason=reason) for mid in items]
     else:
         for i, mid in enumerate(items):
             path = directory / (mid + ".json")
@@ -113,12 +116,18 @@ def download(directory, ids, reader):
                 else:
                     saved.append(mid)
                 if "warning" in data:
-                    warnings.append(dict(match_id=mid, reason=data["warning"]))
+                    reason = data["warning"]
+                    if stage == "existing":
+                        reason = "The existing replay contains a warning. Check its warning field for details."
+                    warnings.append(dict(match_id=mid, reason=reason))
             except RateLimited as exc:
                 failures.append(dict(match_id=mid, stage=stage, reason=str(exc)))
                 remaining = items[i + 1:]
                 break
-            except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+            except OSError as exc:
+                reason = f"Could not read or save the replay ({type(exc).__name__})."
+                failures.append(dict(match_id=mid, stage=stage, reason=reason))
+            except (ValueError, TypeError, KeyError, RecursionError) as exc:
                 failures.append(dict(match_id=mid, stage=stage, reason=str(exc)))
     return dict(directory=str(directory), requested=len(items), duplicates=len(ids) - len(items),
                 downloaded=len(saved), skipped=len(skipped), failed=len(failures), existing_check="local_structure",

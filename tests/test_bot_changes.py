@@ -156,7 +156,7 @@ class BotChanges(unittest.TestCase):
         for field, value in (("persistent", "off"), ("persistent", "on"),
                              ("protocol", "json"), ("protocol", "simple")):
             args = ("edit", BOT, field, value)
-            self.assertIn("所有版本", self.invoke(*args)["warning"])
+            self.assertIn("all versions", self.invoke(*args)["warning"])
             self.assertTrue(self.invoke(*args, *APPLY)["changed"])
             self.assertNotIn("opensource", self.posts[-1][1])
             self.assertFalse(self.public)
@@ -411,7 +411,9 @@ class BotChanges(unittest.TestCase):
         for field, value in (("description", "changed"), ("protocol", "json"), ("persistent", "off")):
             args = ("edit", BOT, field, value)
             preview = self.invoke(*args)
-            self.assertIn("保留开源", preview["warning"])
+            self.assertIn("keeps the source public", preview["warning"])
+            if field != "description":
+                self.assertIn("all versions. Submitting", preview["warning"])
             self.assertTrue(preview["confirmation_required"])
             self.denied(*args, *APPLY)
             self.denied(*args, "public-invalid", *APPLY)

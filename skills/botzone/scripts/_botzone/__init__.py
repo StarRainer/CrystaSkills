@@ -13,7 +13,7 @@ from .transport import PUBLIC_TIMEOUT, exchange
 from .transport import RateLimited as RateLimited
 
 if sys.version_info < (3, 12):
-    raise SystemExit("Botzone 需要 Python 3.12 或更高版本。")
+    raise SystemExit("Botzone requires Python 3.12 or later.")
 
 SITE = "https://www.botzone.org.cn"
 WIKI = "https://wiki.botzone.org.cn"
@@ -27,14 +27,14 @@ def timestamp():
 
 def object_id(value):
     if not re.fullmatch(ID, value):
-        raise argparse.ArgumentTypeError("请用完整的 24 位小写十六进制 ID")
+        raise argparse.ArgumentTypeError("Enter the full ID (24 lowercase hexadecimal characters).")
     return value
 
 
 def positive(value):
     n = int(value)
     if n < 1:
-        raise argparse.ArgumentTypeError("请输入正整数")
+        raise argparse.ArgumentTypeError("Enter a positive integer.")
     return n
 
 
@@ -50,11 +50,11 @@ class RankingPage(Exception):
 def get(path, private=False, *, timeout=PUBLIC_TIMEOUT):
     """GET from one origin. Never forward a session to a redirect or public page."""
     if not path.startswith("/") or path.startswith("//") or "\\" in path:
-        raise ValueError("无效的站内路径")
+        raise ValueError("Invalid site path.")
     headers = {"Accept-Language": "zh-CN"}
     if private:
         if not (path == "/mybots" or path.startswith("/mybots/")):
-            raise ValueError("该路径不需要身份信息")
+            raise ValueError("This endpoint does not require credentials.")
         from .session import credentials
         headers["Cookie"] = credentials()
     return _read(SITE, path, headers, timeout)

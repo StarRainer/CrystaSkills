@@ -16,7 +16,7 @@ class LocalAIParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse can echo a misplaced secret as an unrecognized argument.
         if sys.argv[1:2] == ["key"]:
-            message = "请核对用法（见 key --help）。密钥只能在终端提示时输入。"
+            message = "Check key --help for usage. Enter keys only at the terminal prompt."
         super().error(message)
 
 
@@ -25,28 +25,36 @@ def key_target(value):
 
 
 def arguments():
-    parser = LocalAIParser(description="本机 AI 单局对战与密钥管理。")
+    parser = LocalAIParser(description="Play one match with a local engine or manage its LocalAI key.")
     sub = parser.add_subparsers(dest="action", required=True)
-    key = sub.add_parser("key", help="单独管理本机 LocalAI 密钥，不开局",
-                         usage="%(prog)s [ACCOUNT_ID] | %(prog)s status | %(prog)s check | %(prog)s clear [ACCOUNT_ID]",
-                         description="key 由本人手动输入后保存。Linux 和 macOS 使用 0600 未加密文件，Windows 使用 DPAPI。check 核对登录账号、对战账号和密钥来源，不开局。账号冲突时先停下核对。仅在用户要求清除时用 key clear ACCOUNT_ID。")
-    key.add_argument("target", nargs="?", type=key_target, metavar="ACCOUNT_ID 或操作",
-                     help="指定账号 ID，或用 status 离线查配置、check 核对对战账号、clear 清除本机副本")
-    key.add_argument("account", nargs="?", type=object_id, metavar="ACCOUNT_ID", help="clear 的目标账号")
-    match = sub.add_parser("play", help="按席位顺序实际创建一局",
-                           description="实际创建一局。玩家依次占用席位 0、1、2……，其中恰好一个 me。")
-    match.add_argument("game", metavar="GAME", help="Botzone 游戏名称")
-    match.add_argument("engine", type=Path, metavar="ENGINE", help="受信任的本地可执行文件路径")
-    match.add_argument("protocol", choices=("simple", "json"), help="本地程序的交互格式，必填")
+    key = sub.add_parser("key", help="Manage LocalAI keys without starting a match",
+                         usage="%(prog)s [ACCOUNT_ID]\n"
+                               "       %(prog)s {status,check}\n"
+                               "       %(prog)s clear [ACCOUNT_ID]",
+                         description="Enter a key interactively to save it. Linux and macOS use an unencrypted "
+                                     "file with mode 0600. Windows uses DPAPI. "
+                                     "Use check to verify the login, match account and key source without "
+                                     "starting a match. Stop on account conflicts. "
+                                     "Use clear ACCOUNT_ID only when asked to remove that key.")
+    key.add_argument("target", nargs="?", type=key_target, metavar="ACCOUNT_ID or action",
+                     help="Account ID, status for offline settings, check for the selected account and key "
+                          "source, or clear to remove a saved key")
+    key.add_argument("account", nargs="?", type=object_id, metavar="ACCOUNT_ID", help="Account whose saved key to remove")
+    match = sub.add_parser("play", help="Start one match with players in seat order",
+                           description="Start a real match. List players in seat order starting at 0. Use me exactly once.")
+    match.add_argument("game", metavar="GAME", help="Botzone game name")
+    match.add_argument("engine", type=Path, metavar="ENGINE", help="Path to a trusted local executable")
+    match.add_argument("protocol", choices=("simple", "json"), help="Required engine protocol")
     match.add_argument("players", type=lambda v: v if v == "me" else object_id(v), nargs="+",
-                       metavar="PLAYER", help="me 代表本机，其余填完整 Bot ID，人数取决于游戏")
+                       metavar="PLAYER", help="Use me for the local engine and full Bot IDs for all other seats. "
+                                              "The game determines the player count.")
     if any(a.split("=")[0] in ("--key", "--secret", "--token", "--cookie", "--localai-key") for a in sys.argv[1:]):
-        parser.error("不要将密钥或 Cookie 放在命令行中")
+        parser.error("Never put keys or cookies on the command line.")
     args = parser.parse_args()
     if args.action == "key" and args.account and args.target != "clear":
-        key.error("只有 clear 后可指定账号")
+        key.error("Only clear accepts a following account ID.")
     if args.action == "play" and (args.players.count("me") != 1 or len(args.players) < 2):
-        match.error("请按席位顺序填写一个 me 和至少一个 Bot ID")
+        match.error("List exactly one me and at least one Bot ID in seat order.")
     return args
 
 

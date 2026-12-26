@@ -19,13 +19,13 @@ MAX_POLLS_WITHOUT_PROGRESS = 6
 
 def lineup(game, players):
     if players.count("me") != 1 or len(players) < 2:
-        raise ValueError("需要一个 me 和至少一个 Bot ID")
+        raise ValueError("Specify exactly one me and at least one Bot ID.")
     low, high = game.get("min_players"), game.get("max_players")
     if not low or not high or low > high:
-        raise ValueError("无法从平台核实游戏人数，尚未开局")
+        raise ValueError("Could not verify the player count. No match was created.")
     if not low <= len(players) <= high:
-        expected = str(low) if low == high else f"{low} 至 {high}"
-        raise ValueError(f"{game['game']} 需要 {expected} 名玩家，当前有 {len(players)} 名")
+        expected = str(low) if low == high else f"{low} to {high}"
+        raise ValueError(f"{game['game']} requires {expected} players. Got {len(players)}.")
     bots = {}
     seats = []
     for seat, player in enumerate(players):
@@ -36,7 +36,7 @@ def lineup(game, players):
             bots[player] = public_bot(player)
         bot = bots[player]
         if bot["game_id"] != game["game_id"] or bot["disabled"] is not False:
-            raise ValueError(f"席位 {seat} 的 Bot 与游戏不符或最新版本不可用")
+            raise ValueError(f"The Bot in seat {seat} is for a different game or its latest version is unavailable.")
         seats.append(dict(seat=seat, player=player, version=bot["version"], version_id=bot["version_id"]))
     return seats
 
@@ -46,7 +46,7 @@ def result(seat, count, final):
     if not scores:
         return dict(result="aborted", scores=[], rank=None)
     if reported_seat != seat or len(scores) != count:
-        raise ValueError("平台返回的本机席位或人数与开局不符，请核实回放")
+        raise ValueError("The reported seat or player count differs from the initial lineup. Check the replay.")
     local = scores[seat]
     outcome = "finished"
     if count == 2:
@@ -82,7 +82,8 @@ async def _next_event(client, mid, previous, reply):
             if reply is not None:
                 uncertain = True
                 reply = None
-                print("上一手是否送达尚未确认，暂停出手并查询原局", file=sys.stderr, flush=True)
+                print("Move delivery is unconfirmed. Pausing moves and checking the original match.",
+                      file=sys.stderr, flush=True)
             continue
 
         reply = None
@@ -93,10 +94,11 @@ async def _next_event(client, mid, previous, reply):
         return request, None
 
     if uncertain:
-        raise ValueError(f"无法确认上一手是否送达，已停止转发。请核实原局 {SITE}/match/{mid}，勿自动重开")
+        raise ValueError("Could not confirm move delivery. Forwarding stopped. "
+                         f"Check {SITE}/match/{mid} and do not restart automatically.")
     if reply is not None:
-        raise ValueError(f"连接失败，上一手未发送，请核实原局 {SITE}/match/{mid}")
-    raise ValueError("未取得下一手或终局，请用已显示的对局 ID 核实赛果")
+        raise ValueError(f"Connection failed. The last move was not sent. Check {SITE}/match/{mid}.")
+    raise ValueError("No next turn or final result received. Check the result using the match ID shown earlier.")
 
 
 async def relay(client, mid, engine, seat, count):
@@ -115,20 +117,22 @@ async def relay(client, mid, engine, seat, count):
         elapsed += time.monotonic() - start
         turns += 1
         if turns == 1:
-            mode = "常驻" if engine.persistent else "普通"
-            print(f"本机首手已完成，{mode}运行", file=sys.stderr, flush=True)
+            mode = "persistent" if engine.persistent else "normal"
+            print(f"First local move complete. Running in {mode} mode.", file=sys.stderr, flush=True)
 
 
 async def run_match(client, name, path, protocol, seats, seat):
     try:
         mid = client.create(name, [p.get("version_id", "me") for p in seats])
     except RequestNotSent:
-        raise Problem("连接失败，开局请求未发送", error_code="CONNECTION_FAILED", phase="create") from None
+        raise Problem("Connection failed. The match creation request was not sent.",
+                      error_code="CONNECTION_FAILED", phase="create") from None
     except TransportError:
-        raise Problem("开局结果不确定，请先核对平台记录，勿重复开局", error_code="WRITE_UNKNOWN",
+        raise Problem("Match creation is unconfirmed. Check your Botzone history. Do not start another match.",
+                      error_code="WRITE_UNKNOWN",
                       phase="create", status="pending") from None
     url = SITE + "/match/" + mid
-    print(f"已创建对局 {url}，本机席位 {seat}", file=sys.stderr, flush=True)
+    print(f"Match created at {url}. Local seat {seat}.", file=sys.stderr, flush=True)
     engine = Engine(path, name, protocol)
     try:
         summary = await relay(client, mid, engine, seat, len(seats))
@@ -143,10 +147,10 @@ def play(game, engine, protocol, players):
     seats = lineup(selected, players)
     identity, secret = play_credentials()
     account = identity["account_id"]
-    print(f"对战账号 {account}，密钥来源 {identity['key_source']}", file=sys.stderr, flush=True)
+    print(f"Match account {account}. Key source {identity['key_source']}.", file=sys.stderr, flush=True)
     try:
         with closing(Client(account, secret)) as client:
             result = asyncio.run(run_match(client, selected["game"], path, protocol, seats, players.index("me")))
             return {**identity, **result}
     except KeyboardInterrupt:
-        raise ValueError("已中断本机对战，请核对平台对局状态，勿自动重开") from None
+        raise ValueError("Local match interrupted. Check the match on Botzone. Do not restart automatically.") from None

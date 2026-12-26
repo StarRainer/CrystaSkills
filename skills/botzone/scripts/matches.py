@@ -20,30 +20,40 @@ class MatchParser(argparse.ArgumentParser):
 
 
 def parsers():
-    parser = MatchParser(description="查询公开对局、读取完整回放或下载 JSON。无需登录。", allow_abbrev=False)
+    parser = MatchParser(description="Find public matches, read complete replays or download JSON. No login required.",
+                         allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
     listing = commands.add_parser(
-        "list", help="查询最近的公开对局", allow_abbrev=False,
+        "list", help="Find recent public matches", allow_abbrev=False,
         usage="%(prog)s [--before MATCH_ID]\n"
               "       %(prog)s game GAME [COUNT] [--before MATCH_ID]\n"
               "       %(prog)s bot BOT_ID [COUNT] [--version N] [--before MATCH_ID]",
-        description="默认取最近 10 局，自动向过去翻页。每局 source 是回放链接，status=finished 表示已完成，"
-                    "raw_status 保留平台原文。")
-    listing.add_argument("scope", choices=("game", "bot"), nargs="?", help="按游戏或 Bot 查，省略时查全平台")
-    listing.add_argument("target", nargs="?", metavar="TARGET", help="游戏中文名、英文名、游戏 ID 或 Bot ID")
-    listing.add_argument("count", type=positive, nargs="?", default=10, metavar="COUNT", help="希望返回的局数")
-    listing.add_argument("--version", type=int, action=Once, metavar="N", help="仅限 bot，填从 0 开始的版本号")
-    listing.add_argument("--before", type=object_id, action=Once, metavar="MATCH_ID", help="从上次的 next_before 继续")
-    detail = commands.add_parser("detail", help="查看单局公开信息和完整交互日志", allow_abbrev=False,
-                                 description="source 是回放链接。已结束的回放返回 status=finished，"
-                                             "raw_status 为公开列表状态原文，无法取得时为空。")
+        description="Return the 10 most recent matches by default and page back automatically. "
+                    "Each source links to the replay. status=finished means the match ended. "
+                    "raw_status preserves the original platform text.")
+    listing.add_argument("scope", choices=("game", "bot"), nargs="?",
+                         help="Filter by game or Bot. Omit to search all public matches.")
+    listing.add_argument("target", nargs="?", metavar="TARGET", help="Chinese or English game name, game ID or Bot ID")
+    listing.add_argument("count", type=positive, nargs="?", default=10, metavar="COUNT", help="Number of matches to return")
+    listing.add_argument("--version", type=int, action=Once, metavar="N",
+                         help="Zero-based version number for list bot only")
+    listing.add_argument("--before", type=object_id, action=Once, metavar="MATCH_ID",
+                         help="Continue from the previous next_before value")
+    detail = commands.add_parser("detail",
+                                 help="Show one public match and its complete interaction log", allow_abbrev=False,
+                                 description="The source field links to the replay. "
+                                             "Completed replays have status=finished. "
+                                             "raw_status contains the original status from the public list, or "
+                                             "null if unavailable.")
     detail.add_argument("match_id", type=object_id, metavar="MATCH_ID")
     download = commands.add_parser(
-        "download", help="下载对局 JSON，已有文件校验通过后跳过", allow_abbrev=False,
-        description="不覆盖已有文件。本地结构校验失败计入 failed。退出码 0 表示全部下载或正常跳过，"
-                    "1 表示有失败或未尝试，2 表示参数错误。非零时也请读取标准输出的 JSON。")
-    download.add_argument("directory", type=Path, metavar="DIR", help="本地目录，缺失时创建")
-    download.add_argument("ids", nargs="+", type=object_id, metavar="MATCH_ID", help="一个或多个对局 ID")
+        "download", help="Download match JSON and skip verified local files", allow_abbrev=False,
+        description="Existing files are never overwritten. Invalid local files count as failed. "
+                    "Exit code 0 means all files were saved or safely skipped, "
+                    "1 means some failed or were not attempted, and 2 means invalid arguments. "
+                    "Check stdout for JSON even on failure.")
+    download.add_argument("directory", type=Path, metavar="DIR", help="Local directory to create if missing")
+    download.add_argument("ids", nargs="+", type=object_id, metavar="MATCH_ID", help="One or more match IDs")
     return parser, listing
 
 
@@ -53,9 +63,9 @@ def arguments(parsers_for_command=None):
     if args.action != "list":
         return args
     if args.scope and not args.target:
-        listing.error("请指定游戏名称、游戏 ID 或 Bot ID")
+        listing.error("Specify a game name, game ID or Bot ID.")
     if args.version is not None and (args.scope != "bot" or args.version < 0):
-        listing.error("--version 只适用于 list bot，版本号从 0 开始")
+        listing.error("Use --version only with list bot. Version numbers start at 0.")
     if args.scope == "bot":
         try:
             object_id(args.target)
@@ -79,7 +89,7 @@ def main():
         bot = args.target
         game = details(bot, private=False)
         if args.version is not None and args.version >= len(game["versions"]):
-            listing.error("Bot 没有这个版本")
+            listing.error("This Bot has no such version.")
     # Bot filtering happens locally. Bound sparse scans and expose a resumable cursor.
     pages = max(50, (args.count + 19) // 20) if bot else None
     return matchlist.recent(args.count, page, game=game, bot=bot, version=args.version, before=args.before,

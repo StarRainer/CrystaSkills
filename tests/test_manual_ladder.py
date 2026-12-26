@@ -164,7 +164,7 @@ class ManualCommands(unittest.TestCase):
         other = LISTING.replace(BOT, MID).replace("Home", "Other")
         self.stub(manual, "select_game", return_value={"game_id": GAME})
         self.client.html.side_effect = [LISTING + LISTING, LISTING + other]
-        with self.assertRaisesRegex(ValueError, "重复"):
+        with self.assertRaisesRegex(ValueError, "Duplicate Bot ID"):
             cli(ladder, "opponents", BOT)
         with self.assertRaisesRegex(ValueError, "Other.*" + MID):
             cli(ladder, "opponents", "--game", "Amazons")
@@ -194,7 +194,7 @@ class ManualCommands(unittest.TestCase):
                 self.assertEqual(cli(ladder, "challenge", BOT, strategy)["selected"]["bot_id"], bid)
         with patch.dict(PLAYERS, {LOW: player(LOW, 37, 1100)}):
             self.roster = form(row(LOW), row(HIGH))
-            with self.assertRaisesRegex(ValueError, "名次冲突"):
+            with self.assertRaisesRegex(ValueError, "Conflicting opponent ranks"):
                 cli(ladder, "challenge", *SELECT)
         self.post.assert_not_called()
 
@@ -264,7 +264,7 @@ class ManualCommands(unittest.TestCase):
             for parent, peer in ((101, 202), (202, 101)):
                 with patch("os.getppid", return_value=parent):
                     cli(ladder, "challenge", *SELECT)
-                with patch("os.getppid", return_value=peer), self.assertRaisesRegex(ValueError, "先预览"):
+                with patch("os.getppid", return_value=peer), self.assertRaisesRegex(ValueError, "Preview this operation first"):
                     cli(ladder, "challenge", *APPLY)
                 if parent == 101:
                     with patch("os.getppid", return_value=parent):
@@ -274,7 +274,7 @@ class ManualCommands(unittest.TestCase):
     def test_shared_parent_cannot_transfer_a_challenge_across_ssh_terminals(self):
         with patch.dict("os.environ", {"SSH_TTY": "/dev/pts/1"}, clear=True), patch("os.getppid", return_value=1):
             cli(ladder, "challenge", *SELECT)
-            with patch.dict("os.environ", SSH_TTY="/dev/pts/2"), self.assertRaisesRegex(ValueError, "先预览"):
+            with patch.dict("os.environ", SSH_TTY="/dev/pts/2"), self.assertRaisesRegex(ValueError, "Preview this operation first"):
                 cli(ladder, "challenge", *APPLY)
             self.assertTrue(cli(ladder, "challenge", *APPLY)["ranked_confirmed"])
         self.post.assert_called_once()
@@ -283,7 +283,7 @@ class ManualCommands(unittest.TestCase):
         with patch.dict("os.environ", BOTZONE_TASK_ID="morning-run"):
             with patch("os.getppid", return_value=100):
                 cli(ladder, "challenge", *SELECT)
-            with patch.dict("os.environ", BOTZONE_TASK_ID="other-run"), self.assertRaisesRegex(ValueError, "先预览"):
+            with patch.dict("os.environ", BOTZONE_TASK_ID="other-run"), self.assertRaisesRegex(ValueError, "Preview this operation first"):
                 cli(ladder, "challenge", *APPLY)
             with patch("os.getppid", return_value=202):
                 self.assertTrue(cli(ladder, "challenge", *APPLY)["ranked_confirmed"])
@@ -295,23 +295,23 @@ class ManualCommands(unittest.TestCase):
             cli(ladder, "challenge", *manual_choice)
         with patch.dict("os.environ", CODEX_THREAD_ID="daily"):
             cli(ladder, "challenge", *SELECT)
-            with self.assertRaisesRegex(ValueError, "先预览"):
+            with self.assertRaisesRegex(ValueError, "Preview this operation first"):
                 cli(ladder, "challenge", *manual_choice, "--apply", OWNER)
             self.assertTrue(cli(ladder, "challenge", *APPLY)["ranked_confirmed"])
         with patch.dict("os.environ", CODEX_THREAD_ID="manual"):
-            with self.assertRaisesRegex(ValueError, "先预览"):
+            with self.assertRaisesRegex(ValueError, "Preview this operation first"):
                 cli(ladder, "challenge", *manual_choice, "--apply", OWNER)
         self.post.assert_called_once()
         self.assertEqual(self.post.call_args.args[2], {BOT: "true", HIGH: "true"})
 
     def test_an_apply_cannot_pick_up_a_preview_created_during_account_check(self):
         def account_check(account):
-            with self.assertRaisesRegex(ValueError, "其他进程"):
+            with self.assertRaisesRegex(ValueError, "Another process"):
                 cli(ladder, "challenge", *SELECT)
             return LISTING
 
         self.client.require.side_effect = account_check
-        with self.assertRaisesRegex(ValueError, "先预览"):
+        with self.assertRaisesRegex(ValueError, "Preview this operation first"):
             cli(ladder, "challenge", *APPLY)
         self.client.require.assert_called_once_with(OWNER)
         self.post.assert_not_called()
@@ -448,7 +448,7 @@ class ManualCommands(unittest.TestCase):
             cli(ladder, "challenge", *CHECK)
         for flags in (dict(submitted=False, ranked_confirmed=True), dict(finished=True), dict(submitted=False)):
             save(dict(pending, **flags))
-            with self.assertRaisesRegex(ValueError, "状态和回执不一致"):
+            with self.assertRaisesRegex(ValueError, "status and receipt disagree"):
                 cli(ladder, "challenge", *CHECK)
         save(pending, dict(pending, event="verified", finished=True, ranked_confirmed=True,
                            bot=dict(PLAYERS[BOT], author_id=RIVAL)))
@@ -497,7 +497,7 @@ class ManualCommands(unittest.TestCase):
     def test_missing_session_and_redirected_profile(self):
         ladder.Session.side_effect = AuthRequired()
         self.stub(manual, "temporary_profile", return_value=True)
-        with self.assertRaisesRegex(ValueError, "重定向"):
+        with self.assertRaisesRegex(ValueError, "redirected"):
             cli(ladder, "opponents", BOT)
         self.post.assert_not_called()
 
@@ -521,7 +521,7 @@ class ManualCommands(unittest.TestCase):
     def test_second_preview_after_opponent_upgrade_invalidates_first(self):
         cli(ladder, "challenge", BOT, HIGH)
         with patch.dict(PLAYERS, {HIGH: dict(PLAYERS[HIGH], version_id=GAME, ranked_version_id=GAME)}):
-            with self.assertRaisesRegex(ValueError, "预览已失效"):
+            with self.assertRaisesRegex(ValueError, "previous preview is invalid"):
                 cli(ladder, "challenge", BOT, HIGH)
             with self.assertRaises(ValueError):
                 cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER)

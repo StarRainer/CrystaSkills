@@ -17,17 +17,21 @@ from .writes import Once, write_options
 
 def arguments(commands):
     cmd = commands.add_parser(
-        "challenge", allow_abbrev=False, help="按指定对手或策略挑战一局，默认预览",
+        "challenge", allow_abbrev=False, help="Challenge one opponent by Bot ID or strategy (preview by default)",
         usage="%(prog)s BOT_ID TARGET [--apply ACCOUNT_ID] [--wait SECONDS]\n"
               "       %(prog)s BOT_ID --reconcile [--wait SECONDS]",
-        description="预览和提交必须指定 TARGET，没有默认策略。交互时未指定且未授权代选就先询问。定时执行按任务选人，缺失则停止并报告。"
-                    "按策略执行会从最新名单重选，只同意某人请用对手 Bot ID 重新预览和执行。")
-    cmd.add_argument("bot_id", type=object_id, metavar="BOT_ID", help="本人 Bot ID")
+        description="TARGET is required for preview and submission. There is no default. "
+                    "Ask for a target unless the user authorized you to choose. "
+                    "If a scheduled task lacks a target, stop and report it."
+                    " A strategy selects from the latest roster at submission. "
+                    "To challenge only one approved opponent, preview and apply using that Bot ID.")
+    cmd.add_argument("bot_id", type=object_id, metavar="BOT_ID", help="Your Bot ID")
     # Only recovery can omit the target. It must not select a new opponent.
     target = cmd.add_mutually_exclusive_group(required=True)
     manual.add_choice(target)
     write_options(cmd, reconcile_group=target)
-    cmd.add_argument("--wait", type=positive, action=Once, metavar="SECONDS", help="执行或回查时等待秒数，默认 60，最多 300")
+    cmd.add_argument("--wait", type=positive, action=Once, metavar="SECONDS",
+                     help="Seconds to wait after submission or during reconciliation (default 60, maximum 300)")
     return cmd
 
 
@@ -51,14 +55,14 @@ def verify(client, args, record):
     found = [row for row in ladder_control.history_rows(client, args) if row["match_id"] == mid]
     ranked = bool(found)
     if len(found) > 1:
-        raise ValueError("回执对应多行天梯记录。")
+        raise ValueError("The receipt matches multiple ladder entries.")
     if ranked:
         # The authenticated table omits game and uses the replay link as the status cell.
         row = found[0]
         if row["status"] != "回放":
             return None
         if row.get("game_id", me["game_id"]) != me["game_id"]:
-            raise ValueError("天梯对局与挑战游戏不符")
+            raise ValueError("The ladder match is for a different game.")
         row.update(game=me["game"], status="finished", selfplay=False)
     else:
         row = next((r for r in for_version(me, 1)["matches"] if r["match_id"] == mid), None)
@@ -66,10 +70,10 @@ def verify(client, args, record):
             return None
     players = row["players"]
     if len(players) != 2 or {p["bot_id"] for p in players} != {me["bot_id"], opponent["bot_id"]}:
-        raise ValueError("回执与双方 Bot 不符。")
+        raise ValueError("The receipt does not match both Bots.")
     expected = {p["bot_id"]: p["author_id"] for p in (me, opponent)}
     if any("author_id" in p and p["author_id"] != expected[p["bot_id"]] for p in players):
-        raise ValueError("对局作者与挑战记录不符")
+        raise ValueError("The match owner differs from the challenge record.")
     proof = verify_replay(row, me)
     seat, = proof["seats"]
     other = proof["players"][1 - seat]
@@ -77,7 +81,7 @@ def verify(client, args, record):
             or players[1 - seat]["name"] != opponent["name"] or players[1 - seat]["author"] != opponent["author"]
             or other["player_id"] not in (None, opponent["version_id"])
             or other["account_id"] not in (None, opponent["author_id"])):
-        raise ValueError("对手版本、账号或终局不符。")
+        raise ValueError("The opponent version, account or final result does not match.")
     return dict(finished=True, ranked_confirmed=ranked, seat=seat, result=result_for(players, seat),
                 scores=[p["score"] for p in players])
 
@@ -91,17 +95,20 @@ def follow(client, args, folder, record):
             ids = ladder_control.recent(client, args)["match_ids"]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return dict(record, event="uncertain", submitted=None, phase="verify", **error_info(exc),
-                        warning="回执和天梯记录均无法确认，稍后用 --reconcile 核对，勿重发。")
+                        warning="Could not confirm the receipt or ladder record. Check later with --reconcile. "
+                                "Do not resubmit.")
         return dict(record, event="uncertain", submitted=None,
                     unconfirmed_ids=[mid for mid in ids if mid not in record["before"]],
-                    warning="没有可核实的回执，停止开局，请核对天梯记录。")
+                    warning="No verifiable receipt. Check the ladder history before starting another match.")
     deadline = time.monotonic() + args.wait
     result = record
     while True:
         try:
             confirmed = verify(client, args, record)
         except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
-            return dict(result, phase="verify", **error_info(exc), warning="回执已保存，核验失败或受限，稍后用 --reconcile 复核，勿重发。")
+            return dict(result, phase="verify", **error_info(exc),
+                        warning="Receipt saved, but verification failed or was rate limited. "
+                                "Check later with --reconcile. Do not resubmit.")
         if confirmed:
             result = dict(record, **confirmed)
             if confirmed["ranked_confirmed"]:
@@ -116,28 +123,29 @@ def transition(folder, record, event, **changes):
     try:
         return append(folder, event, **{**fields, **changes})
     except OSError:
-        raise Uncertain("无法保存挑战进度，核对本地记录和线上状态，勿重发。") from None
+        raise Uncertain("Could not save challenge progress. Check local records and online status. "
+                        "Do not resubmit.") from None
 
 
 def submit(client, args, path, original, listing):
     folder = path.parent
     if original["choice"] != args.choice:
-        raise ValueError("选人方式与预览不符，请重新预览")
+        raise ValueError("The opponent selection differs from the preview. Preview again.")
     journal = records(folder)
     if original["request_id"] in journal:
-        raise Uncertain("本次挑战已有记录，勿重发。")
+        raise Uncertain("This challenge is already recorded. Do not resubmit.")
     before = ladder_control.recent(client, args)["match_ids"]
     # Check both sides on each read. A strategy can select a different eligible Bot.
     versions = {original["opponent_id"]: original["opponent_version_id"]}
     for attempt in range(2):
         result = select(client, args, listing if attempt == 0 else client.require(args.author_id))
         if any(original[k] != v for k, v in binding(args, result).items()):
-            raise ValueError("账号、游戏、Bot 或版本与预览不符，请重新预览")
+            raise ValueError("The account, game, Bot or version differs from the preview. Preview again.")
         opponent = result["selected"]
         if not opponent:
             return dict(result, dry_run=False, ready=False, submitted=False, event="not_submitted")
         if versions.setdefault(opponent["bot_id"], opponent["version_id"]) != opponent["version_id"]:
-            raise ValueError("对手版本已变化，请重新预览")
+            raise ValueError("The opponent's version has changed. Preview again.")
     me = result["bot"]
     request = dict(request_id=original["request_id"], bot=me, opponent=opponent,
                    strategy=args.strategy, before=before)
@@ -148,7 +156,7 @@ def submit(client, args, path, original, listing):
     except Rejected:
         return transition(folder, record, "rejected", submitted=False)
     except (RateLimited, AuthRequired) as exc:
-        raise Uncertain("请暂停请求，恢复后用 --reconcile 核对，勿重发。", **error_info(exc),
+        raise Uncertain("Pause requests. Resume with --reconcile to verify the result. Do not resubmit.", **error_info(exc),
                         next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"]) from None
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result = follow(client, args, folder, record)
@@ -166,7 +174,7 @@ def submit(client, args, path, original, listing):
 
 def validate(args):
     if args.wait and (args.wait > 300 or not (args.apply or args.reconcile)):
-        raise ValueError("--wait 仅在执行或回查时使用，最多 300 秒。")
+        raise ValueError("Use --wait only with --apply or --reconcile, up to 300 seconds.")
     args.wait = args.wait or 60
 
 
@@ -194,7 +202,8 @@ def execute(args):
             result.setdefault("error_code", "WRITE_UNKNOWN")
             result.setdefault("phase", "verify")
             result.update(status="pending", next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"])
-            raise Uncertain("挑战结果待确认，稍后仅用 --reconcile 核验，勿重发。", **result)
+            raise Uncertain("Challenge outcome unknown. Verify later with --reconcile only. Do not resubmit.", **result)
         if result.get("event") == "rejected":
-            raise Problem("平台明确拒绝了本次挑战。", status="rejected", error_code="REJECTED", phase="submit", **result)
+            raise Problem("Botzone explicitly rejected this challenge.", status="rejected",
+                          error_code="REJECTED", phase="submit", **result)
         return result

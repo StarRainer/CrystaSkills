@@ -16,7 +16,7 @@ def inspect(client, path):
     folder = storage.listing(client, parent, check_actions=True)
     kind = folder["entries"].get(name)
     if not kind:
-        raise ValueError("找不到指定的远端文件或目录")
+        raise ValueError("Remote file or directory not found.")
     return kind, folder["capacity"]
 
 
@@ -47,7 +47,7 @@ def describe(root, tree):
 def checked_file(client, path, expected):
     data = storage.file_bytes(client, path, expected["bytes"], download=True)
     if storage.metadata(data) != {k: expected[k] for k in ("bytes", "sha256")}:
-        raise ValueError("文件内容已变化，已停止，请重新核对两端")
+        raise ValueError("File contents changed. Stopped. Recheck the source and destination.")
     return data
 
 
@@ -57,17 +57,17 @@ def remove_tree(client, root, tree, destination=None):
         path = at(root, relative)
         item = tree[relative]
         if inspect(client, path)[0] != item["kind"]:
-            raise ValueError("待删除项目的类型已变化，请重新预览")
+            raise ValueError("The type of the item to delete has changed. Preview again.")
         if item["kind"] == "file":
             checked_file(client, path, item)
             if destination:
                 checked_file(client, at(destination, relative), item)
         elif storage.listing(client, path, check_actions=True)["entries"]:
-            raise ValueError("目录仍有内容，已停止删除，请重新预览")
+            raise ValueError("The directory still contains items. Deletion stopped. Preview again.")
         post(client, "/userfile/delete/" + quote(path), {})
         parent, _, name = path.rpartition("/")
         if name in storage.listing(client, parent, check_actions=True)["entries"]:
-            raise ValueError("未能确认删除结果，请查目录，勿直接重试")
+            raise ValueError("Could not confirm deletion. Check the directory before retrying.")
 
 
 def delete(client, remote, slot, apply, confirmation):
@@ -84,18 +84,18 @@ def delete(client, remote, slot, apply, confirmation):
 def transfer(client, action, source, target, apply, slot):
     if action == "rename":
         if "/" in target:
-            raise ValueError("重命名只需同级新名称，跨目录请用 move")
+            raise ValueError("For rename, specify a new name in the same directory. Use move to change directories.")
         target = at(source.rpartition("/")[0], target)
     if source == target or target.startswith(source + "/") or source.startswith(target + "/"):
-        raise ValueError("源和目标不能相同或互相包含")
+        raise ValueError("The source and destination must be different and neither may contain the other.")
     directory, _, name = target.rpartition("/")
     root, entries, missing = storage.directory_plan(client, directory)
     if name in entries:
-        raise ValueError("远端目标已存在，不覆盖或合并")
+        raise ValueError("The remote destination already exists. Cannot overwrite or merge.")
     tree = snapshot(client, source)
     plan = describe(source, tree)
     if plan["bytes"] > root["available_bytes"]:
-        raise ValueError("存储空间不足，复制完成并核验前必须保留源文件")
+        raise ValueError("Insufficient space. The source must remain until the copy is complete and verified.")
     directories = missing + [at(target, key) for key in sorted(tree) if tree[key]["kind"] == "folder"]
     remove = action in ("move", "rename")
     plan.update(target=target, new_directories=directories, remove_source=remove)
@@ -110,9 +110,9 @@ def transfer(client, action, source, target, apply, slot):
             parent, _, filename = at(target, key).rpartition("/")
             storage.upload_new(client, parent, filename, checked_file(client, at(source, key), item))
     if snapshot(client, target) != tree:
-        raise ValueError("目标与预览清单不一致，已保留源，请核对两端")
+        raise ValueError("The destination differs from the preview. The source was kept. Check both paths.")
     if remove:
         if snapshot(client, source) != tree:
-            raise ValueError("复制期间源发生变化，已保留两份，请重新核对")
+            raise ValueError("The source changed during copying. Both copies were kept. Check both paths.")
         remove_tree(client, source, tree, target)
     return dict(plan, verified=True, source_removed=remove)

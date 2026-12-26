@@ -26,9 +26,10 @@ def report(exc):
         info = dict(error_code="VALIDATION_FAILED", phase="validate")
         message = str(exc)
         if message.startswith(("invalid literal", "could not convert", "invalid header", "Invalid header")):
-            message = "响应或字段格式异常，请核实目标"
+            message = "Invalid response or field format. Verify the target."
     else:
         # Never include raw responses, local paths or codec errors in diagnostic output.
         info = dict(error_code="LOCAL_IO" if isinstance(exc, OSError) else "INVALID_RESPONSE", phase="read")
-        message = "本地文件操作失败" if isinstance(exc, OSError) else "响应或记录格式异常，请核实目标"
+        message = ("Local file operation failed." if isinstance(exc, OSError)
+                   else "Invalid response or record format. Verify the target.")
     print(json.dumps(dict(ok=False, message=message, **info), ensure_ascii=False, allow_nan=False), file=sys.stderr)

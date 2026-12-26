@@ -88,12 +88,12 @@ class Profiles(unittest.TestCase):
 
         def account_check():
             self.client.identity.side_effect = None
-            with self.assertRaisesRegex(ValueError, "其他进程"):
+            with self.assertRaisesRegex(ValueError, "Another process"):
                 cli(profile, *args)
             return {"account_id": BOT}
 
         self.client.identity.side_effect = account_check
-        with self.assertRaisesRegex(ValueError, "先预览"):
+        with self.assertRaisesRegex(ValueError, "Preview this operation first"):
             cli(profile, *args, "--apply", BOT)
         self.client.fetch.assert_not_called()
 
@@ -101,7 +101,7 @@ class Profiles(unittest.TestCase):
         args = ("edit", "nickname", "First")
         self.assertNotIn("preview_id", cli(profile, *args))
         with patch.dict("os.environ", CODEX_THREAD_ID="background"):
-            with self.assertRaisesRegex(ValueError, "先预览"):
+            with self.assertRaisesRegex(ValueError, "Preview this operation first"):
                 cli(profile, *args, "--apply", BOT)
             cli(profile, "edit", "nickname", "Other")
         self.page.side_effect = [card(), card(name="First")]
@@ -110,7 +110,7 @@ class Profiles(unittest.TestCase):
 
     def test_nickname_posts_one_field_once_and_verifies(self):
         args = ("edit", "nickname", "月光_42")
-        with self.assertRaisesRegex(ValueError, "先预览"):
+        with self.assertRaisesRegex(ValueError, "Preview this operation first"):
             cli(profile, *args, "--apply", BOT)
         preview = cli(profile, *args)
         self.assertTrue(preview["dry_run"])
@@ -132,10 +132,10 @@ class Profiles(unittest.TestCase):
         self.assertFalse(cli(profile, *args, "--apply", BOT)["changed"])
         args = ("edit", "nickname", "NewName")
         cli(profile, *args)
-        with self.assertRaisesRegex(ValueError, "账号"):
+        with self.assertRaisesRegex(ValueError, "account"):
             cli(profile, *args, "--apply", GAME)
         self.page.return_value = card(name="Changed")
-        with self.assertRaisesRegex(ValueError, "重新预览"):
+        with self.assertRaisesRegex(ValueError, "Preview again"):
             cli(profile, *args, "--apply", BOT)
         cli(profile, *args)
         self.client.require.side_effect = session.AuthRequired()
@@ -152,7 +152,7 @@ class Profiles(unittest.TestCase):
         self.avatar.write_bytes(png(2, 2))
         cli(profile, *args)
         self.avatar.write_bytes(png(3, 3))
-        with self.assertRaisesRegex(ValueError, "重新预览"):
+        with self.assertRaisesRegex(ValueError, "Preview again"):
             cli(profile, *args, "--apply", BOT)
         cli(profile, *args)
         self.images.return_value = (png(4, 4), {})
@@ -204,9 +204,9 @@ class Profiles(unittest.TestCase):
                 self.client.fetch.reset_mock()
                 self.client.fetch.side_effect = [response]
                 cli(profile, *args)
-                with self.assertRaisesRegex(session.Uncertain, "勿自动重试"):
+                with self.assertRaisesRegex(session.Uncertain, "Do not retry automatically"):
                     cli(profile, *args, "--apply", BOT)
-                with self.assertRaisesRegex(ValueError, "先预览"):
+                with self.assertRaisesRegex(ValueError, "Preview this operation first"):
                     cli(profile, *args, "--apply", BOT)
                 self.client.fetch.assert_called_once()
 
@@ -249,8 +249,9 @@ class Profiles(unittest.TestCase):
         self.page.assert_not_called()
         cli(profile, "edit", "avatar", self.avatar)
         cli(profile, "edit", "nickname", "NewName")
-        with self.assertRaisesRegex(ValueError, "重新预览"):
+        with self.assertRaisesRegex(ValueError, "Preview this operation first") as caught:
             cli(profile, "edit", "avatar", self.avatar, "--apply", BOT)
+        self.assertEqual(caught.exception.details["error_code"], "PREVIEW_REQUIRED")
         self.client.fetch.assert_not_called()
 
     def test_jpeg_and_corrupted_image_headers(self):

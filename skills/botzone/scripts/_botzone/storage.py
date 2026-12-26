@@ -36,10 +36,10 @@ class Listing(HTMLParser):
                 prefix = "/userfiles" + self.path + "/"
                 link = unquote(self.link, errors="strict")
                 if not link.startswith(prefix):
-                    raise ValueError("存储条目与当前目录不符")
+                    raise ValueError("The storage entry does not belong to this directory.")
                 name = link[len(prefix):]
                 if not name or "/" in name or name in (".", "..") or name in self.links:
-                    raise ValueError("无法识别存储目录条目")
+                    raise ValueError("Could not identify a storage entry.")
                 self.links[name] = "folder" if "glyphicon-folder-open" in icons else "file"
         elif tag == "a":
             self.link = a.get("href")
@@ -47,7 +47,7 @@ class Listing(HTMLParser):
     def handle_data(self, data):
         if self.label in ("lblFolderSize", "lblMaxSize") and data.strip():
             if not data.strip().isdigit():
-                raise ValueError("无法确定剩余空间")
+                raise ValueError("Could not determine available space.")
             self.sizes[self.label] = int(data.strip())
 
     def handle_endtag(self, tag):
@@ -62,7 +62,8 @@ class Listing(HTMLParser):
 def remote_path(path):
     if (not path.isprintable() or re.search(r'[\\?#%:"]', path)
             or any(not p or p in (".", "..") or p != p.strip() for p in path.split("/"))):
-        raise ValueError("请给出相对存储根目录的路径，用 / 分隔，不含空段、相对跳转或网址参数")
+        raise ValueError("Use a path relative to the storage root with / separators. "
+                         "Avoid empty segments, dot segments and URL parameters.")
     return path
 
 
@@ -74,12 +75,12 @@ def listing(client, path="", *, check_actions=False):
     parser.feed(client.html("/userfiles" + quote(suffix)))
     parser.close()
     if parser.paths != {suffix} or len(parser.sizes) != 2:
-        raise ValueError("不能确认存储目录或容量，请核实登录和页面结构")
+        raise ValueError("Could not verify the storage directory or capacity. Check your login and the page structure.")
     # A truncated listing could otherwise look like an empty directory.
     if check_actions and not parser.complete:
-        raise ValueError("存储页面不完整，无法核对目录内容")
+        raise ValueError("The storage page is incomplete. Could not verify directory contents.")
     if check_actions and parser.deletable != {suffix + "/" + name for name in parser.links}:
-        raise ValueError("文件列表与管理页操作不一致，已停止")
+        raise ValueError("The file list and available management actions disagree. Stopped.")
     used, capacity = parser.sizes["lblFolderSize"], parser.sizes["lblMaxSize"]
     return dict(remote=path, entries=parser.links, used=used, capacity=capacity, available_bytes=max(0, capacity - used))
 
@@ -92,11 +93,11 @@ def file_bytes(client, path, limit, *, download=False):
     data, headers = client.fetch("/userfiles/" + quote(remote_path(path)), limit=limit)
     length = headers.get("Content-Length")
     if length is not None and int(length) != len(data):
-        raise ValueError("存储文件下载不完整")
+        raise ValueError("Incomplete file download.")
     # A first read without an expected digest must not accept a login page as a file.
     if (download and "text/html" in headers.get("Content-Type", "").lower()
             and "attachment" not in headers.get("Content-Disposition", "").lower()):
-        raise ValueError("返回了网页，请核对文件路径和登录状态")
+        raise ValueError("Received a web page instead of a file. Check the path and your login.")
     return data
 
 
@@ -131,7 +132,7 @@ def directory_plan(client, directory):
         elif entries[name] == "folder":
             entries = listing(client, child)["entries"]
         else:
-            raise ValueError("存储目录与已有文件冲突")
+            raise ValueError("A file already exists at the requested directory path.")
         parent = child
     return root, entries, create
 
@@ -140,16 +141,16 @@ def create_directories(client, paths):
     for path in paths:
         parent, _, name = path.rpartition("/")
         if name in listing(client, parent)["entries"]:
-            raise ValueError("目录状态已变化，请重新预览")
+            raise ValueError("The directory state has changed. Preview again.")
         post(client, "/userfile/newfolder", dict(path="/" + parent if parent else "", name=name))
 
 
 def check_destination(client, directory, name, size):
     current = listing(client, directory)
     if name in current["entries"]:
-        raise ValueError("文件状态已变化，请重新预览")
+        raise ValueError("The file state has changed. Preview again.")
     if size > current["available_bytes"]:
-        raise ValueError("存储空间不足，不会自动删除文件")
+        raise ValueError("Insufficient storage space. No files will be deleted automatically.")
 
 
 def upload_new(client, directory, name, data):

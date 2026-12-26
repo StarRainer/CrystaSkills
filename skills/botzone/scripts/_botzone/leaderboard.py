@@ -19,10 +19,10 @@ def leaders(rows, first):
                 or row.props[5] != "version" or not cells[1] or not cells[2]
                 or not re.fullmatch(ID, row.bot_id) or not row.copy_id
                 or not re.fullmatch(r"-?\d+(?:\.\d+)?", cells[3])):
-            raise ValueError("榜单列或 ID 不完整，已停止读取以免误报。")
+            raise ValueError("The leaderboard is missing columns or IDs. Stopped to avoid reporting incorrect results.")
         rank = int(cells[0])
         if rank != len(entries) + first:
-            raise ValueError("排名不连续，请核对原榜单。")
+            raise ValueError("Ranks are not consecutive. Check the original leaderboard.")
         entries.append({"rank": rank, "name": cells[1], "author": cells[2],
                         "score": float(cells[3]), "version": int(cells[5]),
                         "author_id": row.author_id, "description": cells[4],
@@ -45,7 +45,7 @@ def board(game, start=1, end=10):
         sources.append(SITE + url)
         for bot in rows:
             if bot["bot_id"] in seen:
-                raise ValueError("跨页排名发生变化，请稍后重试")
+                raise ValueError("Ranks changed between pages. Try again later.")
             seen.add(bot["bot_id"])
             if bot["rank"] >= start and len(bots) < limit:
                 bots.append(bot)
@@ -53,7 +53,8 @@ def board(game, start=1, end=10):
             break
         page_number += 1
     if not bots:
-        raise ValueError("请求的范围没有排名记录，可能是空榜、超出排名范围或页面已变化")
+        raise ValueError("No rankings in this range. The board may be empty, the range out of bounds or the page "
+                         "structure different.")
     return {**selected, "source": sources[0], "pages": sources, "start": start,
             "end": end, "requested": limit, "returned": len(bots), "fetched_at": timestamp(), "bots": bots}
 
@@ -74,7 +75,7 @@ def locate(info):
     rows = leaders(rows, first)
     found = [item for item in rows if item["bot_id"] == target]
     if len(found) != 1 or found[0]["author_id"] != info["author_id"]:
-        raise ValueError("榜单分页已变化或作者不一致，请稍后重新查询")
+        raise ValueError("Leaderboard pages changed or the owner does not match. Query again later.")
     return found[0], SITE + url
 
 
@@ -86,7 +87,7 @@ def status(bot_id):
         row, source = locate(info)
         version = row["version"]
         if not 0 <= version < len(versions) or versions[version][0] != row["copy_id"]:
-            raise ValueError("榜单与版本列表的复制 ID 冲突，请重新查询")
+            raise ValueError("The version IDs in the leaderboard and version history conflict. Query again.")
         info.update(rank=row["rank"], score=row["score"], ranked_version=version,
                     ranked_version_id=row["copy_id"], rank_source=source)
     info["latest_on_ladder"] = info["ranked"] and info["ranked_version_id"] == info["version_id"]

@@ -43,7 +43,7 @@ class Replacement(unittest.TestCase):
         folder = self.root / ".offline" / "storage" / OWNER
         with storage.writes.exclusive(folder):
             failed = self.invoke(*cmd, "--apply", OWNER, failure=True)
-            self.assertIn("其他进程", failed["message"])
+            self.assertIn("Another process", failed["message"])
         fixture = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))
         self.assertEqual(fixture["posts"], [])
         self.assertTrue(self.invoke(*cmd, "--apply", OWNER)["verified"])

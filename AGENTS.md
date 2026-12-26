@@ -13,8 +13,9 @@
 
 - Keep `SKILL.md` focused on when to use the skill and how to operate it.
   Match the frontmatter name to the directory and update `agents/openai.yaml`
-  when discovery metadata changes. Preserve the existing language of user-facing
-  instructions. Write new code comments in English.
+  when discovery metadata changes. Keep guides in their existing language.
+  Write CLI help, prompts, diagnostics, progress logs and code comments in
+  English. Preserve user input and platform data in their original language.
 - Target Python 3.12+ and keep Botzone runtime scripts standard-library only.
   Test on Linux, macOS and Windows with Python 3.12. Exercise native OS behavior
   in offline tests. Optimize for the current workflow during rapid iteration.

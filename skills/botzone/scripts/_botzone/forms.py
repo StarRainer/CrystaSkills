@@ -38,30 +38,30 @@ def verify_switch(name, attrs):
     # bots.js enables simpleio dynamically for the selected game.
     if ((attrs.get("type") or "").lower() != "checkbox"
             or "inherited_disabled" in attrs or ("disabled" in attrs and name != "simpleio")):
-        raise ValueError("平台开关缺失、类型不符或已禁用，请核对表单")
+        raise ValueError("A checkbox is missing, invalid or disabled. Check the form.")
 
 
 def bot_switches(settings):
     """FormConfig sets the submitted value to true, regardless of the HTML value."""
     if any(type(settings[key]) is not bool for key in BOT_SWITCHES.values()):
-        raise ValueError("未核实 Bot 设置")
+        raise ValueError("Bot settings have not been verified.")
     return {name: "true" for name, key in BOT_SWITCHES.items() if settings[key]}
 
 
 class Rejected(Problem):
     """The platform returned an explicit negative acknowledgement."""
 
-    def __init__(self, message="平台明确拒绝了本次操作"):
+    def __init__(self, message="Botzone explicitly rejected the operation."):
         super().__init__(message, error_code="REJECTED", status="rejected", phase="submit")
 
 
 def multipart(fields, field, name, contents, *, content_type="application/octet-stream"):
     if content_type not in ("application/octet-stream", "image/png", "image/jpeg"):
-        raise ValueError("无效的文件类型")
+        raise ValueError("Invalid file type.")
     if field != "file" and not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
-        raise ValueError("无效的文件名")
+        raise ValueError("Invalid filename.")
     if not name or not name.isprintable() or name in (".", "..") or re.search(r'["/\\]', name):
-        raise ValueError("无效的文件名")
+        raise ValueError("Invalid filename.")
     boundary = secrets.token_hex(24)
     parts = []
     for key, value in fields.items():
@@ -90,7 +90,7 @@ def result(raw):
         if not isinstance(data, dict) or type(data.get("success")) is not bool:
             raise ValueError
     except ValueError:
-        raise Uncertain("无法确认响应，请回读核对，勿直接重试。") from None
+        raise Uncertain("Could not verify the response. Check the saved result before retrying.") from None
     if not data["success"]:
-        raise Rejected("Botzone 拒绝了操作，请核对权限、目标和内容。")
+        raise Rejected("Botzone rejected the operation. Check permissions, target and content.")
     return data

@@ -50,10 +50,11 @@ def locked(client, args, account):
             plans.append(plan)
             if plan["remote"] == getattr(args, "remote", None):
                 if record is not None:
-                    raise ValueError("同一文件存在多项待核实上传，请人工核实")
+                    raise ValueError("Multiple uploads are pending for this file. Verify manually.")
                 record = path
             if args.action not in ("usage", "verify") and any(overlaps(p, plan["remote"]) for p in affected(args)):
-                raise session.Uncertain("此路径涉及未核实的上传，请用 storage.py verify 核实原文件，勿重发",
+                raise session.Uncertain("This path overlaps a pending upload. Check the original file with "
+                                        "storage.py verify. Do not resubmit.",
                                         phase="preflight", error_code="PENDING_OPERATION", **plan,
                                         uploaded=None, verified=False, verification="unverified")
         if args.action == "usage":
@@ -64,7 +65,7 @@ def locked(client, args, account):
             key = upload_key(args.remote)
             record = folder / (key + ".json")
             if record.exists() or record.is_symlink():
-                raise ValueError("本地存储记录冲突，请人工核实")
+                raise ValueError("Conflicting local storage records. Verify manually.")
         yield record, plans
 
 
@@ -73,7 +74,9 @@ def complete(record, plans, result):
     for plan in plans:
         if plan["remote"] == result["remote"]:
             if any(plan[k] != result[k] for k in ("bytes", "sha256")):
-                raise session.Uncertain("当前文件与原上传摘要不符，保留待核实记录", error_code="UPLOAD_MISMATCH",
+                raise session.Uncertain("The current file does not match the original upload digest. "
+                                        "The pending record was kept.",
+                                        error_code="UPLOAD_MISMATCH",
                                         phase="verify", **plan, verified=False, uploaded=None)
             record.unlink()
             result.update(reconciled=True, uploaded=None, reused=None)

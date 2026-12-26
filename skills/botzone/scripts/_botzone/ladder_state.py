@@ -15,7 +15,8 @@ from .writes import JOURNAL_FORMAT, bot_directory, ensure_available, exclusive, 
 
 def directory(account):
     if temporary_profile():
-        raise ValueError("Windows 用户目录已重定向，请使用能持久保存会话和挑战记录的原环境。")
+        raise ValueError("Windows redirected the user profile. Use the original environment that retains sessions "
+                         "and challenge records.")
     return session.account_directory("ladder", account)
 
 
@@ -34,7 +35,7 @@ def records(folder):
     latest = {}
     receipts = {}
     if path.is_symlink():
-        raise ValueError("挑战记录路径异常")
+        raise ValueError("Invalid challenge record path.")
     if path.exists():
         with path.open(encoding="utf8") as log:
             for line in log:
@@ -42,26 +43,27 @@ def records(folder):
                 key = entry["request_id"]
                 if (not line.endswith("\n") or not isinstance(key, str) or not key
                         or entry["event"] not in ("sending", "submitted", "verified", "rejected")):
-                    raise ValueError("挑战记录异常，请手动核对，勿重复开局。")
+                    raise ValueError("Invalid challenge record. Verify manually. Do not start another match.")
                 event = entry["event"]
                 has_receipt = event in ("submitted", "verified")
                 if (("submitted" in entry and entry["submitted"] is not has_receipt)
                         or entry.get("ranked_confirmed", False) is not (event == "verified")
                         or entry.get("finished", False) is not (event == "verified")
                         or ("match_id" in entry) != has_receipt):
-                    raise ValueError("挑战状态和回执不一致，请手动核对")
+                    raise ValueError("The challenge status and receipt disagree. Verify manually.")
                 previous = latest.get(key)
                 if previous:
                     allowed = {"sending": ("submitted", "rejected"), "submitted": ("verified",)}
                     if (entry["event"] not in allowed.get(previous["event"], ())
                             or any(entry.get(k) != previous.get(k) for k in ("bot", "opponent", "strategy", "before"))
                             or previous.get("match_id") and previous["match_id"] != entry.get("match_id")):
-                        raise ValueError("同一挑战的目标、回执或状态不一致，请手动核对")
+                        raise ValueError("Conflicting target, receipt or status for the same challenge. Verify manually.")
                 if has_receipt:
                     mid = entry["match_id"]
                     if (not re.fullmatch(ID, mid) or mid in entry["before"]
                             or receipts.setdefault(mid, key) != key):
-                        raise ValueError("挑战回执已使用或与原记录冲突，请手动核对")
+                        raise ValueError("This challenge receipt was already used or conflicts with the original "
+                                         "record. Verify manually.")
                 latest[key] = entry
     return latest
 
@@ -78,7 +80,7 @@ def unresolved(folder, account):
             if (bot["author_id"] != account or not re.fullmatch(ID, bot["bot_id"])
                     or not re.fullmatch(ID, bot["version_id"])
                     or entry["event"] == "submitted" and not re.fullmatch(ID, entry["match_id"])):
-                raise ValueError("待核验的挑战记录与账号或目标不符")
+                raise ValueError("The pending challenge does not match the account or target.")
             pending.append(("challenge", bot["bot_id"], entry))
     switch = load_state(folder / "switch.json", account)
     if switch:
@@ -92,7 +94,7 @@ def unresolved(folder, account):
             raise invalid_pending()
         pending.append((plan["action"], plan["bot_id"], plan))
     if len(pending) > 1:
-        raise Uncertain("有多条未核实的天梯操作，无法唯一确定，请手动核对，勿重发。")
+        raise Uncertain("Multiple ladder operations are pending. Verify them manually. Do not resubmit.")
     return pending[0] if pending else None
 
 
@@ -137,11 +139,13 @@ def locked(client, args):
         if pending:
             action, bot_id, original = pending
             if not args.reconcile or (args.action, args.bot_id) != (action, bot_id):
-                raise Uncertain(f"有待核实的天梯操作，请用 {action} {bot_id} --reconcile 回查，勿重发。",
+                raise Uncertain(f"A ladder operation is pending. Run ladder.py {action} {bot_id} --reconcile. "
+                                "Do not resubmit.",
                                 error_code="PENDING_OPERATION", phase="preflight",
                                 next_command=["ladder.py", action, bot_id, "--reconcile"])
         elif args.reconcile:
-            raise ValueError("当前账号和 Bot 没有待核实的操作，请核对原电脑、会话与目标。")
+            raise ValueError("No pending operation for this account and Bot. "
+                             "Check the original machine, session and target.")
         else:
             slot = previews.Preview(path, account, args.action, getattr(args, "choice", None))
             if args.apply:

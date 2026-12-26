@@ -15,16 +15,17 @@ from _botzone.session import AuthRequired, Session, login
 class AuthParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse may otherwise echo misplaced credentials in diagnostics.
-        super().error("请核对命令（见 --help）。密码只能在终端提示时输入。")
+        super().error("Check --help for usage. Enter passwords only at the terminal prompt.")
 
 
 def arguments():
-    cli = AuthParser(description="Botzone 本机会话。登录仅在交互终端读取，密码不落盘。")
+    cli = AuthParser(description="Manage the Botzone session on this machine. Login is interactive. "
+                                 "Passwords are never saved.")
     sub = cli.add_subparsers(dest="action", required=True)
-    sub.add_parser("login", help="在本机登录并保存已核实的会话")
-    sub.add_parser("status", help="检查本机是否有会话，不联网")
-    sub.add_parser("whoami", help="在线验证身份")
-    sub.add_parser("logout", help="移除本机保存的会话，不影响其他客户端")
+    sub.add_parser("login", help="Sign in and save the verified session")
+    sub.add_parser("status", help="Check local session settings offline")
+    sub.add_parser("whoami", help="Verify the signed-in account online")
+    sub.add_parser("logout", help="Remove the local session without affecting other clients")
     return cli.parse_args()
 
 
@@ -37,16 +38,16 @@ def main():
         return {"saved": session.location().is_file(), "external": external, "authenticated": None}
     if action == "login":
         if external:
-            raise ValueError("BOTZONE_COOKIE 优先于保存的会话，先在当前终端取消该环境变量。")
+            raise ValueError("BOTZONE_COOKIE takes precedence. Unset it in this terminal before signing in.")
         if not session.interactive():
-            raise ValueError("请在本人终端交互登录。")
+            raise ValueError("Sign in from your own interactive terminal.")
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 email = input("Botzone email: ").strip()
                 password = getpass.getpass("Botzone password: ")
         except (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
-            raise ValueError("已取消登录。") from None
+            raise ValueError("Login canceled.") from None
         if not email or not password:
             raise AuthRequired()
         return login(email, password)

@@ -23,11 +23,11 @@ def setting_value(field, text):
     if field == "description":
         value = text.strip()
         if not 1 <= len(value) <= 100 or "\0" in value:
-            raise ValueError("简介应为 1 至 100 个字符")
+            raise ValueError("The description must be 1 to 100 characters long.")
         return value
     choices = SWITCH_VALUES[field]
     if text not in choices:
-        raise ValueError(f"{field} 只能填 {' 或 '.join(choices)}")
+        raise ValueError(f"Choose {' or '.join(choices)} for {field}.")
     return choices[text]
 
 
@@ -38,7 +38,7 @@ def setting_argument(field, settings):
     for text, enabled in SWITCH_VALUES[field].items():
         if value is enabled:
             return text
-    raise ValueError("原记录的设置值无效，请人工核对")
+    raise ValueError("The recorded setting is invalid. Check the original operation manually.")
 
 
 class CreateForm(FormParser):
@@ -65,7 +65,7 @@ class CreateForm(FormParser):
                 self.unavailable.add(name)
             if name in BOT_SWITCHES:
                 if name in self.switches or tag != "input":
-                    raise ValueError("创建表单开关异常")
+                    raise ValueError("Unexpected checkbox controls on the creation form.")
                 self.switches[name] = a
         if tag == "select":
             self.select = a.get("name")
@@ -127,7 +127,7 @@ class Controls(FormParser):
             self.items[-1][1].append(not disabled)
         if self.edit and tag in ("input", "textarea") and name:
             if name in self.fields:
-                raise ValueError("修改表单字段重复")
+                raise ValueError("Duplicate field on the edit form.")
             self.fields[name] = (tag, a)
 
     def handle_endtag(self, tag):
@@ -142,13 +142,13 @@ class Controls(FormParser):
     def verify_list(self, bots):
         if (not self.games or "botid" not in self.fields or self.items
                 or sorted(self.listed) != sorted(b["bot_id"] for b in bots)):
-            raise ValueError("无法确认本人 Bot 列表完整，禁止推断目标或删除结果")
+            raise ValueError("Could not verify that your Bot list is complete. Do not infer the target or deletion status.")
 
     def verify_edit(self, html, game_id, simple):
         for name in ("botid", "description", *BOT_SWITCHES):
             tag, attrs = self.fields.get(name, (None, {}))
             if not tag or (name != "simpleio" and "disabled" in attrs):
-                raise ValueError("修改表单不完整或已禁用")
+                raise ValueError("The edit form is incomplete or disabled.")
             if name in BOT_SWITCHES:
                 verify_switch(name, attrs if tag == "input" else {})
         if simple:
@@ -158,4 +158,4 @@ class Controls(FormParser):
             form.close()
             support = [enabled for rows in form.games.values() for game, enabled in rows if game == game_id]
             if support != [True]:
-                raise ValueError("无法确认该游戏支持简单交互")
+                raise ValueError("Could not verify that this game supports simple I/O.")

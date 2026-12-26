@@ -49,7 +49,7 @@ class RankingTests(unittest.TestCase):
             self.assertEqual([b["rank"] for b in default["bots"]], list(range(1, 11)))
             exact = cli(ladder_cli, "board", GAME, 30, 30)
             self.assertEqual([b["rank"] for b in exact["bots"]], [30])
-            with self.assertRaisesRegex(ValueError, "中文名、英文名或游戏 ID"):
+            with self.assertRaisesRegex(ValueError, "Chinese or English name or game ID"):
                 cli(ladder_cli, "board", "missing")
             self.assertEqual(get_page.call_count, 2)
 
@@ -77,7 +77,7 @@ class RankingTests(unittest.TestCase):
             self.assertEqual([b["rank"] for b in result["bots"]], list(range(26, 41)))
             self.assertEqual(fetch.call_count, 3)
             pages[path + "?page=1"] = html(31).replace(f"{31:024x}", f"{30:024x}")
-            with self.assertRaisesRegex(ValueError, "跨页"):
+            with self.assertRaisesRegex(ValueError, "between pages"):
                 cli(ladder_cli, "board", "亚马逊棋", 26, 40)
 
     def test_invalid_range_stops_before_lookup(self):

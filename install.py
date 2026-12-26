@@ -85,11 +85,23 @@ def install(project, update):
 
 
 if __name__ == "__main__":
+    # A redirected console may not be able to encode every character in a backup path.
+    sys.stdout.reconfigure(errors="backslashreplace")
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project", required=True, type=Path)
     cli.add_argument("--update", action="store_true", help="Back up and replace the entire Botzone directory")
     args = cli.parse_args()
     try:
         install(args.project, args.update)
-    except (OSError, ValueError) as error:
+    except OSError as error:
+        if isinstance(error, FileNotFoundError):
+            reason = "File or directory not found"
+        elif isinstance(error, PermissionError):
+            reason = "Permission denied"
+        else:
+            reason = "Could not access installation files"
+        if error.errno is not None:
+            reason += f" (errno {error.errno})"
+        cli.error(f"{reason} at {error.filename or args.project}")
+    except ValueError as error:
         cli.error(str(error))
