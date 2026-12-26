@@ -1,6 +1,7 @@
 """Exercise installation and replacement in isolated temporary projects."""
 
 import io
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -49,6 +50,35 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.entry.read_bytes(), original)
         self.assertFalse(extra.exists())
         self.assertEqual(other.read_bytes(), b"unrelated")
+
+    def test_ignores_finder_metadata_but_detects_case_only_renames(self):
+        extra = self.target / "references/.DS_Store"
+        extra.write_bytes(b"local metadata")
+        install(self.project, False)
+        self.assertEqual(extra.read_bytes(), b"local metadata")
+        script = self.target / "scripts/auth.py"
+        script.rename(script.with_name("swap")).rename(script.with_name("Auth.py"))
+        with self.assertRaisesRegex(ValueError, "--update"):
+            install(self.project, False)
+
+    def test_unreadable_package_never_replaces_an_install(self):
+        with patch.object(Path, "iterdir", side_effect=PermissionError), self.assertRaises(PermissionError):
+            install(self.project, True)
+        self.assertTrue(self.entry.is_file())
+        self.assertFalse((self.agents / "backups").exists())
+
+    def test_managed_directory_must_not_be_a_link(self):
+        other = self.project / "备用 副本"
+        self.target.rename(other)
+        if os.name == "nt":
+            # A junction does not require developer mode or elevated symlink permissions.
+            import _winapi
+            _winapi.CreateJunction(str(other), str(self.target))
+        else:
+            self.target.symlink_to(other, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "linked path"):
+            install(self.project, True)
+        self.assertTrue((other / "SKILL.md").is_file())
 
     def test_failed_staging_never_touches_the_install(self):
         self.entry.write_bytes(b"original")

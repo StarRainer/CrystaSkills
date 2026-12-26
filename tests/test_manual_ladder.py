@@ -271,6 +271,24 @@ class ManualCommands(unittest.TestCase):
                         self.assertTrue(cli(ladder, "challenge", *APPLY)["ranked_confirmed"])
         self.post.assert_called_once()
 
+    def test_shared_parent_cannot_transfer_a_challenge_across_ssh_terminals(self):
+        with patch.dict("os.environ", {"SSH_TTY": "/dev/pts/1"}, clear=True), patch("os.getppid", return_value=1):
+            cli(ladder, "challenge", *SELECT)
+            with patch.dict("os.environ", SSH_TTY="/dev/pts/2"), self.assertRaisesRegex(ValueError, "先预览"):
+                cli(ladder, "challenge", *APPLY)
+            self.assertTrue(cli(ladder, "challenge", *APPLY)["ranked_confirmed"])
+        self.post.assert_called_once()
+
+    def test_schedule_uses_one_run_id_across_shells(self):
+        with patch.dict("os.environ", BOTZONE_TASK_ID="morning-run"):
+            with patch("os.getppid", return_value=100):
+                cli(ladder, "challenge", *SELECT)
+            with patch.dict("os.environ", BOTZONE_TASK_ID="other-run"), self.assertRaisesRegex(ValueError, "先预览"):
+                cli(ladder, "challenge", *APPLY)
+            with patch("os.getppid", return_value=202):
+                self.assertTrue(cli(ladder, "challenge", *APPLY)["ranked_confirmed"])
+        self.post.assert_called_once()
+
     def test_schedule_cannot_use_manual_choice_or_leave_a_second_challenge_ready(self):
         manual_choice = (BOT, LOW)
         with patch.dict("os.environ", CODEX_THREAD_ID="manual"):

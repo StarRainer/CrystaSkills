@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -163,7 +164,13 @@ class AccountStorage(unittest.TestCase):
         self.assertIn(b'filename="test.txt"', send.kwargs["data"])
         self.assertIn(self.data, send.kwargs["data"])
         self.assertEqual(read.args, ("/userfiles/demo/test.txt",))
-        downloaded = self.invoke("download", self.remote, self.out)
+        previous = os.umask(0)
+        try:
+            downloaded = self.invoke("download", self.remote, self.out)
+        finally:
+            os.umask(previous)
+        if os.name == "posix":
+            self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
         verified = self.invoke("verify", self.local, self.remote)
         self.assertTrue(verified["verified"])
         for result in (plan, uploaded, downloaded, verified):
@@ -290,6 +297,27 @@ class AccountStorage(unittest.TestCase):
             self.invoke("verify", self.local, self.remote)
         self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
         self.assertEqual(path.read_bytes(), original)
+        self.client.fetch.assert_not_called()
+
+    def test_malformed_upload_cannot_authorize_a_delete(self):
+        state = command.storage_state
+        folder = state.session.location().parent.resolve() / "storage" / MID
+        folder.mkdir(parents=True)
+        for change in (dict(bytes=-1), dict(sha256="bad"), dict(remote="../test.txt"), dict(remote="renamed"),
+                       dict(extra="private-marker")):
+            plan = dict(action="upload", account_id=MID, remote=self.remote, bytes=1, sha256="a" * 64)
+            plan.update(change)
+            key = self.remote if change.get("remote") == "renamed" else plan["remote"]
+            path = folder / (state.upload_key(key) + ".json")
+            command.writes.save_pending(path, plan)
+            original = path.read_bytes()
+            for args in (("usage",), ("verify", self.local, self.remote), ("delete", self.remote, "--apply", MID)):
+                with self.subTest(change=change, args=args), self.assertRaises(Uncertain) as error:
+                    self.invoke(*args)
+                self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+                self.assertNotIn("private-marker", str(error.exception.details))
+                self.assertEqual(path.read_bytes(), original)
+            path.unlink()
         self.client.fetch.assert_not_called()
 
     def test_interrupted_upload_blocks_overlapping_writes_until_verified(self):

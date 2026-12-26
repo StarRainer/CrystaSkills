@@ -17,16 +17,27 @@ def local(path):
     return path
 
 
+def tree(folder):
+    # iterdir propagates unreadable directories. An incomplete scan must never authorize replacement.
+    for path in folder.iterdir():
+        if path.name == "__pycache__":
+            continue
+        if local(path).is_dir():
+            yield from tree(path)
+        elif path.name != ".DS_Store":
+            yield path
+
+
 def package():
     files = [SOURCE / "SKILL.md", SOURCE / "agents/openai.yaml"]
-    files.extend((SOURCE / "references").glob("*.md"))
-    files.extend((SOURCE / "scripts").rglob("*.py"))
-    return {path.relative_to(SOURCE): local(path).read_bytes() for path in files}
+    files.extend(p for p in tree(local(SOURCE / "references")) if p.suffix == ".md")
+    files.extend(p for p in tree(local(SOURCE / "scripts")) if p.suffix == ".py")
+    return {path.relative_to(SOURCE).as_posix(): local(path).read_bytes() for path in files}
 
 
 def matches(target, files):
-    paths = {p.relative_to(target) for p in target.rglob("*")
-             if "__pycache__" not in p.parts and local(p).is_file()}
+    # Compare exact spellings even on case-insensitive volumes.
+    paths = {p.relative_to(target).as_posix() for p in tree(target)}
     return paths == files.keys() and all((target / name).read_bytes() == data for name, data in files.items())
 
 

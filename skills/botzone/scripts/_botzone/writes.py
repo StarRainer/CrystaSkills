@@ -1,6 +1,7 @@
 """Shared account confirmation, read-only recovery and protected preview storage."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -47,9 +48,7 @@ def exclusive(folder):
 
 
 def bot_directory(account):
-    folder = session.location().parent.resolve() / "bot" / account
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return folder
+    return session.account_directory("bot", account)
 
 
 def invalid_pending():
@@ -62,33 +61,68 @@ def has_settings(record):
                                             for k in ("simple_io", "persistent", "open_source"))
 
 
+def journal_paths(folder):
+    # glob can silently ignore unreadable directories and match different names on each OS.
+    for path in sorted(folder.iterdir()):
+        if path.suffix.casefold() == ".json":
+            if path.suffix != ".json" or path.is_symlink() or not path.is_file():
+                raise invalid_pending()
+            yield path
+
+
+def valid_id(value):
+    return isinstance(value, str) and bool(re.fullmatch(ID, value))
+
+
+def has_digest(plan):
+    return (type(plan.get("bytes")) is int and plan["bytes"] >= 0
+            and isinstance(plan.get("sha256"), str) and bool(re.fullmatch(r"[0-9a-f]{64}", plan["sha256"])))
+
+
+def creation_key(game, name):
+    key = [game.strip().casefold(), name.strip().casefold()]
+    return "c-" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:32]
+
+
 def load_bot(path, account):
     state = load_state(path, account)
     if state is None:
         return None
     plan = state["plan"]
     action = plan.get("action")
+    if (not valid_id(plan.get("game_id")) or not isinstance(plan.get("name"), str) or not plan["name"]
+            or state.get("repair_status") not in (None, "sending", "submitted", "rejected")
+            or any(state.get(k) is not None and not valid_id(state[k]) for k in ("response_id", "observed_id"))):
+        raise invalid_pending()
+    if action == "create":
+        game = plan.get("game")
+        if (not isinstance(game, str) or not game or plan.get("bot_id", False) is not None
+                or path.stem != creation_key(game, plan["name"])):
+            raise invalid_pending()
+    elif not valid_id(plan.get("bot_id")) or path.stem != plan["bot_id"]:
+        raise invalid_pending()
     if action in ("create", "publish"):
-        required = {"base_version_id", "expected_version", "language", "description", "bytes"}
-        valid = (required <= plan.keys() and has_settings(plan)
-                 and re.fullmatch(r"[0-9a-f]{64}", str(plan.get("sha256")))
+        base = plan.get("base_version_id")
+        version = plan.get("expected_version")
+        valid = (has_settings(plan) and has_digest(plan) and plan.get("language") and plan.get("description")
+                 and type(version) is int and "base_version_id" in plan
+                 and (base is None and version == 0 if action == "create" else valid_id(base) and version > 0)
                  and re.fullmatch(r"release-[0-9a-f]{24}", str(state.get("operation_id"))))
     elif action in ("edit", "delete"):
         ids = plan.get("version_ids")
         valid = (isinstance(ids, list) and bool(ids) and len(ids) == plan.get("version_count")
-                 and has_settings(plan.get("settings", {}))
-                 and (action == "delete" or has_settings(plan.get("after", {}))))
+                 and all(map(valid_id, ids)) and plan.get("version_id") in ids
+                 and has_settings(plan.get("settings"))
+                 and (action == "delete" or has_settings(plan.get("after"))))
     else:
         valid = False
-    if (not valid or "bot_id" not in plan or not plan.get("game_id") or not plan.get("name")
-            or state.get("repair_status") not in (None, "sending", "submitted", "rejected")
-            or state.get("response_id") is not None and not re.fullmatch(ID, str(state["response_id"]))):
+    if not valid:
         raise invalid_pending()
     return state
 
 
 def pending_bots(folder, account):
-    for path in sorted(folder.glob("*.json")):
+    for path in journal_paths(folder):
         state = load_bot(path, account)
         if state:
             yield path, state
@@ -121,7 +155,7 @@ def save_pending(path, plan, **details):
 
 
 def load_state(path, account, *, pending=True):
-    if path.is_symlink():
+    if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError("本地提交记录路径异常")
     if not path.exists():
         return None

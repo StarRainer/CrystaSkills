@@ -1,19 +1,12 @@
 """Coordinate Bot writes with outstanding operations in the same account."""
 
-import hashlib
-import json
 from contextlib import contextmanager
 
 from . import ladder_state
 from .bot_forms import setting_argument
 from .bot_receipt import conflict
 from .session import Uncertain
-from .writes import bot_directory, ensure_available, exclusive, load_bot, pending_bots, persist
-
-
-def creation_key(game, name):
-    key = [game.strip().casefold(), name.strip().casefold()]
-    return "c-" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:32]
+from .writes import bot_directory, creation_key, ensure_available, exclusive, load_bot, pending_bots, persist
 
 
 def recovery_command(state):

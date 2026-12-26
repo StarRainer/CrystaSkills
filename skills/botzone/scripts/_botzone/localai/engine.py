@@ -2,9 +2,14 @@
 
 import asyncio
 import os
+import signal
 import subprocess
+import sys
 
 from .protocol import Conversation
+
+if os.name == "nt":
+    from . import winjob
 
 MARKER = ">>>BOTZONE_REQUEST_KEEP_RUNNING<<<"
 MAX_OUTPUT = 256 * 1024
@@ -15,10 +20,23 @@ def executable(path):
     path = path.resolve(strict=True)
     if not path.is_file() or not os.access(path, os.X_OK):
         raise ValueError("请指定受信任的本地可执行文件")
+    with path.open("rb") as stream:
+        header = stream.readline(512)
     if os.name == "nt":
-        with path.open("rb") as stream:
-            if path.suffix.lower() != ".exe" or stream.read(2) != b"MZ":
-                raise ValueError("请选择有效的 Windows 可执行文件")
+        if path.suffix.lower() != ".exe" or not header.startswith(b"MZ"):
+            raise ValueError("请选择有效的 Windows 可执行文件")
+    elif header.startswith(b"#!"):
+        # The kernel executes the interpreter directly. A CRLF shebang fails on Linux.
+        interpreter = header[2:].split()
+        if not interpreter or b"\r" in header or not os.access(interpreter[0], os.X_OK):
+            raise ValueError("请核对脚本首行的解释器和 LF 换行")
+    elif sys.platform == "darwin":
+        # Native Mach-O and universal binaries, including swapped byte order.
+        magic = header[:4]
+        if not {magic, magic[::-1]} & {bytes.fromhex(m) for m in ("feedface", "feedfacf", "cafebabe", "cafebabf")}:
+            raise ValueError("请选择 macOS 可执行文件或带解释器声明的脚本")
+    elif sys.platform.startswith("linux") and not header.startswith(b"\x7fELF"):
+        raise ValueError("请选择 Linux 可执行文件或带解释器声明的脚本")
     return path
 
 
@@ -27,21 +45,34 @@ class Engine:
         self.path = path
         self.conversation = Conversation(game, protocol)
         self.process = None
+        self.job = None
         self.persistent = False
 
     async def close(self):
         proc = self.process
-        if proc is not None:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            proc.stdin.close()
-            # Drain the bounded pipe even after a timeout or oversized output.
-            await proc.stdout.read()
-            await proc.wait()
-            self.process = None
+        if proc is None:
+            return
+        self.process = None
+        proc.stdin.close()
+        try:
+            if os.name == "posix":
+                # A wrapper can exit first, leaving a worker holding the stdout pipe.
+                os.killpg(proc.pid, signal.SIGKILL)
+            elif self.job is not None:
+                job, self.job = self.job, None
+                winjob.terminate(job)
+            elif proc.returncode is None:
+                proc.kill()
+        except ProcessLookupError:
+            pass
+        # Never wait indefinitely for EOF or retain unbounded output during shutdown.
+        try:
+            async with asyncio.timeout(2):
+                while await proc.stdout.read(65536):
+                    await asyncio.sleep(0)
+                await proc.wait()
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
+            pass
 
     async def decide(self, request):
         try:
@@ -55,9 +86,16 @@ class Engine:
         data = self.conversation.receive(request, continuing=self.persistent)
         if self.process is None:
             env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BOTZONE_")}
+            command = [str(self.path)]
+            if os.name == "nt":
+                command = [sys.executable, "-I", "-S", "-B", winjob.__file__, *command]
             self.process = await asyncio.create_subprocess_exec(
-                str(self.path), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL, env=env, limit=MAX_OUTPUT)
+                *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, env=env, limit=MAX_OUTPUT,
+                start_new_session=os.name == "posix")
+            if os.name == "nt":
+                self.job = winjob.attach(self.process.pid)
+                self.process.stdin.write(b"+")
         proc = self.process
         if proc.returncode is not None:
             raise ValueError("常驻程序提前退出")
@@ -73,8 +111,7 @@ class Engine:
             if not raw:
                 if await proc.wait() or self.persistent:
                     raise ValueError("本地程序异常退出或未按约定保持运行")
-                proc.stdin.close()
-                self.process = None
+                await self.close()
                 break
             size += len(raw)
             if size > MAX_OUTPUT:

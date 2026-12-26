@@ -71,8 +71,8 @@ async def _next_event(client, mid, previous, reply):
     """Submit one decision, then wait for a distinguishable request or a result."""
     uncertain = False
     for attempt in range(MAX_POLLS_WITHOUT_PROGRESS):
-        if attempt:
-            await asyncio.sleep(1)
+        # A signal received during synchronous HTTP must cancel before the next request.
+        await asyncio.sleep(1 if attempt else 0)
         try:
             request, final = client.poll(mid, reply)
         except RequestNotSent:
@@ -109,6 +109,7 @@ async def relay(client, mid, engine, seat, count):
             return dict(**result(seat, count, final), turns=turns,
                         running="persistent" if engine.persistent else "normal" if turns else None,
                         average_ms=round(elapsed * 1000 / turns, 1) if turns else None)
+        await asyncio.sleep(0)
         start = time.monotonic()
         reply = await engine.decide(request)
         elapsed += time.monotonic() - start

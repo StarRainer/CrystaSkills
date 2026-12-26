@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -96,6 +97,11 @@ class Replacement(unittest.TestCase):
         self.assertTrue(call("ladder", "status", OLD)["latest_on_ladder"])
         files = call("bot", "export", OLD, "backups", "all", "--private")["files"]
         self.assertEqual([v["version_id"] for v in files], [v["version_id"] for v in versions])
+        if os.name == "posix":
+            directory = self.root / "backups" / OLD
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            for path in directory.iterdir():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         for file in files:
             data = Path(file["path"]).read_bytes()
             self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (file["bytes"], file["sha256"]))

@@ -18,7 +18,16 @@ def fingerprint(*values):
 def caller():
     """Scope a plan to its task or terminal. Never authorize a write by process identity alone."""
     task = [os.environ.get(key) for key in ("BOTZONE_TASK_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID")]
-    terminal = [os.environ.get(key) for key in ("WT_SESSION", "TERM_SESSION_ID", "TMUX_PANE")]
+    terminal = [os.environ.get(key) for key in ("WT_SESSION", "TERM_SESSION_ID", "TMUX_PANE", "SSH_TTY", "STY")]
+    if os.name == "posix":
+        terminal.append(os.uname().nodename)
+        if not any(task):
+            for fd in (2, 0, 1):
+                try:
+                    terminal.append(os.ttyname(fd))
+                    break
+                except OSError:
+                    continue
     # Agent tasks can span short-lived shells. A terminal alone can be inherited
     # by several independent shells, so also bind ordinary CLI use to its launcher.
     return fingerprint(task, terminal, None if any(task) else os.getppid())
