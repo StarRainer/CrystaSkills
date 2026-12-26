@@ -1,4 +1,4 @@
 interface:
   display_name: "Botzone 助手"
-  short_description: "登录、个人资料、游戏规则、天梯与对局、本地 AI、存储、Bot 预检与发布、同名重建和提交中断恢复"
-  default_prompt: "用 $botzone 看看我的亚马逊棋 Bot 现在能打谁，先别开局。"
+  short_description: "查游戏和排名、复盘比赛、管理账号与文件、发布 Bot，或用本机程序对战"
+  default_prompt: "$botzone 帮我找出只支持两人对战的游戏。"

@@ -90,7 +90,7 @@ python -X utf8 .agents/skills/botzone/scripts/ladder.py challenge BOT_ID BOT_ID_
 
 ## 参加或退出天梯
 
-参加后由平台安排天梯对局。根据用户要求只预览其中一个方向。发版授权不包含上下榜。
+参加后由平台安排天梯对局。`join` 只接受 Bot ID，不能指定某个历史版本。想让刚发布的版本参赛，先核对发版回执的 `version_id` 和 `status` 显示的最新版本 ID 是否相同，若不同就停止。根据用户要求只预览其中一个方向。发版授权不包含上下榜。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/ladder.py join BOT_ID

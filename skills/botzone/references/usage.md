@@ -2,7 +2,7 @@
 
 使用 Python 3.12+，仅需标准库。示例从已安装 Skill 的项目根目录执行。若安装位置不同，用实际脚本绝对路径替换 `.agents/skills/…`，保留 `scripts/_botzone/` 共享代码。替换示例里的大写占位符，路径含空格时加引号。
 
-示例用 `python` 代表所选解释器。Linux 和 macOS 先看 `python3 --version`，符合要求就用 `python3` 替换开头的 `python`。Windows 可用 `py -3.12`。保留 `-X utf8`，让中文昵称、游戏名和路径等数据在重定向到文件或管道时也使用 UTF-8。命令行帮助、交互提示、错误和进度日志使用英文，用户输入和平台数据保留原文。
+示例用 `python` 代表所选解释器。Linux 和 macOS 先看 `python3 --version`，符合要求就用 `python3` 替换开头的 `python`。Windows 可用 `python --version` 或 `py -3.12 --version` 确认版本。保留 `-X utf8`，让中文昵称、游戏名和路径等数据在重定向到文件或管道时也使用 UTF-8。命令行帮助、交互提示、错误和进度日志使用英文，用户输入和平台数据保留原文。
 
 | 占位符 | 填什么 |
 | --- | --- |
@@ -13,9 +13,21 @@
 
 以上 ID 均为 24 位小写十六进制字符串。数字版本号 `version` 从 0 开始。例如查 v3 的对局用 `matches.py list bot BOT_ID --version 3`，核对某次发版用该版的复制 ID。
 
+创建或发布后看到的 `OPERATION_ID` 是本机操作编号。用 `bot.py pending` 查对应记录的 `operation_id`，保留完整的 `release-` 前缀和后续字符。只核实原结果用 `bot.py repair OPERATION_ID --reconcile`。它和 Bot ID、版本 ID 不能互换。
+
 ## 预览和执行
 
-Bot 管理、个人资料修改、文件存储写入和天梯操作先预览，核实后在同一终端或任务中给原命令加 `--apply ACCOUNT_ID`。预览有效期为 10 分钟。删除、公开源码和积分风险按各指南单独确认。预览后换了终端、程序或文件内容有变化，先重新核实。若请求可能已发出，先按[异常恢复](troubleshooting.md)回查。
+Bot 管理、个人资料、账号存储和天梯的远端修改先预览，预览有效期为 10 分钟。核对账号、目标并获准后，在同一终端或任务中给预览命令追加 `--apply ACCOUNT_ID`。以下情形还需要单独确认。
+
+- 删除整个 Bot、递归删除非空目录、修改设置时公开或保留公开勾选，按对应指南把本次预览的确认码放在 `--apply` 前。仅删除一个文件或空目录无需递归删除确认码。
+- 创建开源 Bot 或给开源 Bot 发版，须先取得公开授权，再用 `--public` 预览。
+- 实际上下榜须确认积分风险，并加 `--accept-score-reset`。
+
+预览后换了终端，或程序、文件内容有变化，先重新核实。若请求可能已发出，先按[异常恢复](troubleshooting.md)回查。
+
+**本机对战例外。** `localai.py play` 会直接开局，没有预览步骤。只有用户授权开局后才能执行。
+
+**在 Windows 终端手动执行时**，如果启动器每次都新建进程，即使窗口没变，脚本也可能找不到刚才的预览（`PREVIEW_REQUIRED`）。使用 `py` 的用户可先在 PowerShell 运行 `py -3.12 -c "import sys; print(sys.executable)"` 找到解释器。预览和执行都在同一个 PowerShell 里直接调用这个路径，例如将命令开头的 `python` 换成 `& "E:\Program Files\Python312\python.exe"`，路径以实际输出为准。确认尚未提交后再重新预览。
 
 普通终端、SSH 和定时任务分别预览。外部调度器若会并发运行或分多个 shell 执行，应为每次运行提供唯一的 `BOTZONE_TASK_ID` 环境变量，同一轮预览和执行共用它，保持同一台主机、SSH 会话、终端和 Agent 会话。更换这些环境后重新预览。不要把任务标识设为全局常量。跨机器、不同系统用户或不同家目录无法共享本机锁与记录。
 
