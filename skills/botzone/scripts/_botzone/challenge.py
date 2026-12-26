@@ -1,65 +1,52 @@
-"""A single manual ladder request, with a durable pre-send record and read-only recovery."""
+"""Preview, submit once and recover a single manual ladder challenge."""
 
-import json
 import re
+import secrets
 import time
 
-from . import ID, RateLimited, SITE, positive
+from . import ID, RateLimited, SITE, object_id, positive
 from . import ladder_control, manual
 from .forms import Rejected, post
-from .matchlist import MatchTable, for_version, result_for, verify_replay
-from .series import append, exclusive
-from .session import Session, Uncertain, location
+from .ladder_state import locked, records, save_preview
+from .matchlist import for_version, result_for, verify_replay
+from .series import append
+from .session import Session, Uncertain
+from .writes import Once, write_options
 
 
 def arguments(commands):
-    cmd = commands.add_parser("challenge", allow_abbrev=False, help="预览、发起一次或核验一次手动天梯挑战")
-    manual.arguments(cmd, challenge=True)
-    mode = cmd.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="只预览（默认）")
-    mode.add_argument("--apply", action="store_true", help="按授权提交一次，同一请求编号不会重发")
-    mode.add_argument("--check", action="store_true", help="按请求编号只读回查，不开局")
-    cmd.add_argument("--request-id", help="为同一次授权保留的唯一编号，提交和回查必填")
-    cmd.add_argument("--wait", type=positive, default=60, help="回查等待秒数，默认 60，最多 300")
+    cmd = commands.add_parser(
+        "challenge", allow_abbrev=False, help="按指定对手或策略挑战一局，默认预览",
+        usage="%(prog)s BOT_ID TARGET [--apply ACCOUNT_ID] [--wait SECONDS]\n"
+              "       %(prog)s BOT_ID --reconcile [--wait SECONDS]",
+        description="预览和提交必须指定 TARGET，没有默认策略。交互时未指定且未授权代选就先询问。定时执行按任务选人，缺失则停止并报告。"
+                    "按策略执行会从最新名单重选，只同意某人请用对手 Bot ID 重新预览和执行。")
+    cmd.add_argument("bot_id", type=object_id, metavar="BOT_ID", help="本人 Bot ID")
+    # Only recovery can omit the target. It must not select a new opponent.
+    target = cmd.add_mutually_exclusive_group(required=True)
+    manual.add_choice(target)
+    write_options(cmd, allow_dry_run=True, reconcile_group=target)
+    cmd.add_argument("--wait", type=positive, action=Once, metavar="SECONDS", help="执行或回查时等待秒数，默认 60，最多 300")
+    return cmd
 
 
-def directory(author_id):
-    if manual.temporary_profile():
-        raise ValueError("Windows 应用目录已重定向，无法保证挑战记录持久化。请用固定用户环境预检。")
-    return location().parent / "ladder" / author_id
-
-
-def preview(client, args):
-    me = manual.target(client, args)
-    me.update(manual.ranked(me, me["game_id"]))
+def select(client, args, listing):
+    me = manual.target(client, args, listing, args.author_id)
     result = manual.select(manual.roster(client, me), args)
     result.pop("candidates")
-    return dict(result, kind="manual_challenge", dry_run=True, request_id=args.request_id,
-                submitted=False, ready=result["selected"] is not None)
+    return result
 
 
-def records(folder):
-    """Keep the last durable event per request, failing closed on a torn journal."""
-    path = folder / "events.jsonl"
-    latest = {}
-    if path.exists():
-        with path.open(encoding="utf8") as log:
-            for line in log:
-                entry = json.loads(line)
-                if not line.endswith("\n") or entry["event"] not in (
-                        "sending", "submitted", "verified", "rejected"):
-                    raise ValueError("挑战记录异常，请手动核对，勿重复开局。")
-                latest[entry["request_id"]] = entry
-    return latest
+def binding(args, result):
+    me = result["bot"]
+    return dict(action=args.action, account_id=me["author_id"], bot_id=me["bot_id"], game_id=me["game_id"],
+                version_id=me["version_id"], version=me["version"], choice=args.choice)
 
 
 def verify(client, args, record):
     """Require the receipt ID, both versioned players, a finished replay and ranked evidence."""
     mid, me, opponent = record["match_id"], record["bot"], record["opponent"]
-    table = MatchTable()
-    table.feed(ladder_control.history_table(client, args))
-    table.close()
-    found = [row for row in table.rows if row["match_id"] == mid]
+    found = [row for row in ladder_control.history_rows(client, args) if row["match_id"] == mid]
     ranked = bool(found)
     if len(found) > 1:
         raise ValueError("回执对应多行天梯记录。")
@@ -68,6 +55,8 @@ def verify(client, args, record):
         row = found[0]
         if row["status"] != "回放":
             return None
+        if row.get("game_id", me["game_id"]) != me["game_id"]:
+            raise ValueError("天梯对局与挑战游戏不符")
         row.update(game=me["game"], status="已完成", selfplay=False)
     else:
         row = next((r for r in for_version(me, 1)["matches"] if r["match_id"] == mid), None)
@@ -76,6 +65,9 @@ def verify(client, args, record):
     players = row["players"]
     if len(players) != 2 or {p["bot_id"] for p in players} != {me["bot_id"], opponent["bot_id"]}:
         raise ValueError("回执与双方 Bot 不符。")
+    expected = {p["bot_id"]: p["author_id"] for p in (me, opponent)}
+    if any("author_id" in p and p["author_id"] != expected[p["bot_id"]] for p in players):
+        raise ValueError("对局作者与挑战记录不符")
     proof = verify_replay(row, me)
     seat, = proof["seats"]
     other = proof["players"][1 - seat]
@@ -97,7 +89,7 @@ def follow(client, args, folder, record):
             ids = ladder_control.recent(client, args)["match_ids"]
         except (OSError, ValueError, KeyError, TypeError):
             return dict(record, event="uncertain", submitted=None,
-                        warning="回执和天梯记录均无法确认，稍后用 --check 核对，勿重发。")
+                        warning="回执和天梯记录均无法确认，稍后用 --reconcile 核对，勿重发。")
         return dict(record, event="uncertain", submitted=None,
                     unconfirmed_ids=[mid for mid in ids if mid not in record["before"]],
                     warning="没有可核实的回执，停止开局，请核对天梯记录。")
@@ -107,7 +99,7 @@ def follow(client, args, folder, record):
         try:
             confirmed = verify(client, args, record)
         except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
-            return dict(result, warning="回执已保存，核验失败或受限，稍后用 --check 复核，勿重发。")
+            return dict(result, warning="回执已保存，核验失败或受限，稍后用 --reconcile 复核，勿重发。")
         if confirmed:
             result = dict(record, **confirmed)
             if confirmed["ranked_confirmed"]:
@@ -125,19 +117,27 @@ def transition(folder, record, event, **changes):
         raise Uncertain("无法保存挑战进度，核对本地记录和线上状态，勿重发。") from None
 
 
-def submit(client, args, folder):
+def submit(client, args, path, original, listing):
+    folder = path.parent
+    if original["choice"] != args.choice:
+        raise ValueError("选人方式与预览不符，请重新预览")
+    journal = records(folder)
+    if original["request_id"] in journal:
+        raise Uncertain("本次挑战已有记录，勿重发。")
     before = ladder_control.recent(client, args)["match_ids"]
-    plan = preview(client, args)
-    if not plan["ready"]:
-        return dict(plan, dry_run=False, event="not_submitted")
-    me, previous = plan["bot"], plan["selected"]
-    # A strategy applies to the latest roster. A named target must never be substituted.
-    fresh = manual.roster(client, me)
-    opponent = manual.choose(fresh, args.strategy, args.opponent)
-    if not opponent or (opponent["bot_id"] == previous["bot_id"]
-                        and opponent["version_id"] != previous["version_id"]):
-        raise ValueError("候选已变化，未提交，请重新预览。")
-    request = dict(request_id=args.request_id, bot=me, opponent=opponent,
+    # Check both sides on each read. A strategy can select a different eligible Bot.
+    versions = {original["opponent_id"]: original["opponent_version_id"]}
+    for attempt in range(2):
+        result = select(client, args, listing if attempt == 0 else client.require(args.author_id))
+        if any(original[k] != v for k, v in binding(args, result).items()):
+            raise ValueError("账号、游戏、Bot 或版本与预览不符，请重新预览")
+        opponent = result["selected"]
+        if not opponent:
+            return dict(result, dry_run=False, ready=False, submitted=False, event="not_submitted")
+        if versions.setdefault(opponent["bot_id"], opponent["version_id"]) != opponent["version_id"]:
+            raise ValueError("对手版本已变化，请重新预览")
+    me = result["bot"]
+    request = dict(request_id=original["request_id"], bot=me, opponent=opponent,
                    strategy=args.strategy, before=before)
     record = transition(folder, request, "sending")
     try:
@@ -145,11 +145,12 @@ def submit(client, args, folder):
     except Rejected:
         return transition(folder, record, "rejected", submitted=False)
     except RateLimited:
-        raise Uncertain("平台限流，暂停请求，稍后用 --check 核对，勿重发。") from None
+        raise Uncertain("平台限流，暂停请求，稍后用 --reconcile 核对，勿重发。") from None
     except (OSError, ValueError, KeyError, TypeError):
         return follow(client, args, folder, record)
     mid = reply.get("matchid")
-    if not isinstance(mid, str) or not re.fullmatch(ID, mid) or mid in before:
+    if (not isinstance(mid, str) or not re.fullmatch(ID, mid) or mid in before
+            or any(r.get("match_id") == mid for r in journal.values())):
         return follow(client, args, folder, record)
     receipt = transition(folder, record, "submitted", submitted=True, match_id=mid,
                          source=SITE + "/match/" + mid, ranked_confirmed=False)
@@ -157,34 +158,28 @@ def submit(client, args, folder):
 
 
 def execute(args):
-    if args.check and (args.opponent or args.strategy):
-        raise ValueError("--check 只需原请求编号、本人 Bot 与版本，不重新选人。")
-    if not args.check and not (args.opponent or args.strategy):
-        raise ValueError("请提供 --strategy 或 --opponent。")
-    if args.wait > 300:
-        raise ValueError("--wait 最多 300 秒。")
-    if not args.apply and not args.check:
-        return preview(Session(), args)
-    if args.request_id == "REQUEST_KEY" or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.request_id or ""):
-        raise ValueError("提交和核验须提供 --request-id（1 至 64 个字母、数字、下划线或短横线）。")
-    folder = directory(args.author_id)
+    if args.reconcile and (args.choice or args.apply or args.dry_run):
+        raise ValueError("--reconcile 只回查原操作，不可指定目标、预览或提交。")
+    if not args.reconcile and not args.choice:
+        raise ValueError("请指定对手 Bot ID 或策略。")
+    if args.wait and (args.wait > 300 or not (args.apply or args.reconcile)):
+        raise ValueError("--wait 仅在执行或回查时使用，最多 300 秒。")
+    args.wait = args.wait or 60
     client = Session()
-    folder.mkdir(parents=True, exist_ok=True)
-    with exclusive(folder):
-        journal = records(folder)
-        prior = journal.get(args.request_id)
-        if prior:
-            me = prior["bot"]
-            if (me["bot_id"] != args.bot_id or me["author_id"] != args.author_id
-                    or me["version_id"] != args.version_id or (args.apply and (
-                        args.strategy != prior["strategy"]
-                        or args.opponent and args.opponent != prior["opponent"]["bot_id"]))):
-                raise ValueError("原请求的目标、版本或策略不符，未提交。")
-            client.require(args.author_id)
-            return follow(client, args, folder, prior)
-        if args.check:
-            raise ValueError("未找到该请求的记录，未提交。")
-        for op in journal.values():
-            if op["event"] in ("sending", "submitted"):
-                raise ValueError("有待核验的挑战，请先用 --check 回查 " + op["request_id"])
-        return submit(client, args, folder)
+    with locked(client, args) as (account, listing, path, original):
+        args.author_id = account
+        if args.reconcile:
+            result = follow(client, args, path.parent, original)
+        elif args.apply:
+            result = submit(client, args, path, original, listing)
+        else:
+            result = select(client, args, listing)
+            chosen = result["selected"]
+            if chosen:
+                plan = binding(args, result)
+                plan.update(request_id=secrets.token_hex(16), opponent_id=chosen["bot_id"],
+                            opponent_version_id=chosen["version_id"])
+                save_preview(path, plan, original)
+            return dict(result, account_id=account, kind="manual_challenge", dry_run=True,
+                        submitted=False, ready=bool(chosen))
+        return {k: v for k, v in result.items() if k not in ("before", "request_id")}

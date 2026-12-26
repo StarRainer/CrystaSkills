@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _botzone import object_id, run, storage, storage_ops
 from _botzone.storage import metadata
 from _botzone.session import Session
+from _botzone.writes import Once
 
 
 def arguments():
@@ -41,7 +42,7 @@ def arguments():
         elif action == "delete":
             cmd.add_argument("confirmation", nargs="?", help="非空目录预览返回的确认码")
         if action in ("mkdir", "upload", "move", "copy", "rename", "delete"):
-            cmd.add_argument("--apply", type=object_id, metavar="ACCOUNT_ID", help="核对已授权的账号后执行")
+            cmd.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="核对已授权的账号后执行")
     args = parser.parse_args()
     if args.action == "delete" and args.confirmation and not args.apply:
         parser.error("确认码仅用于授权删除，请同时指定 --apply ACCOUNT_ID")

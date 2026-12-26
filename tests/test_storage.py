@@ -49,6 +49,11 @@ class AccountStorage(unittest.TestCase):
     def upload(self, *args):
         return self.invoke("upload", self.local, self.remote, *args)
 
+    def test_repeated_apply_never_replaces_the_account(self):
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            cli(command, "delete", self.remote, "--apply", MID, "--apply", "f" * 24)
+        command.Session.assert_not_called()
+
     def test_standalone_round_trip(self):
         self.client.html.return_value = listing()
         plan = self.upload()

@@ -15,7 +15,7 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py versions BOT_ID 3
 
 - `list` 默认用[登录会话](auth.md)查本人。指定作者账号 ID 时查公开列表。重名时按作者、游戏和 Bot ID 核对。
 - `info` 查当前设置和最新版本。看 `simple_io`（简单交互）、`persistent`（长时运行）、`open_source`（开源）、`latest_extension`（最新语言）。平台没有独立的重启开关。长时运行已勾选不能证明线上进程全程常驻，重启测试看项目报告。
-- `versions` 查历次提交。版本可填从 0 开始的数字、复制 ID 或 `latest`。筛选版本时开关仍是当前设置。上一提交从版本列表取，上一在榜版需要历史证据。当前在榜版看[排名](ranking.md)的 `ranked_version_id`。
+- `versions` 查历次提交。版本可填从 0 开始的数字、复制 ID 或 `latest`。筛选版本时开关仍是当前设置。上一提交从版本列表取，上一在榜版需要历史证据。当前在榜版看[天梯](ladder.md) 中 `status`的 `ranked_version_id`。
 
 ## 修改设置或删除整个 Bot
 

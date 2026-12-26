@@ -1,6 +1,7 @@
 """Offline behavioral tests. No live Botzone login or network calls."""
 
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -29,7 +30,7 @@ def skill(name):
     return module
 
 
-ranking, bot_cli, matches = map(skill, ["ranking", "bot", "matches"])
+ladder_cli, bot_cli, matches = map(skill, ["ladder", "bot", "matches"])
 
 
 def cli(module, *args):
@@ -70,11 +71,63 @@ class RankingTests(unittest.TestCase):
         self.assertFalse(first["open_source"])
         self.assertEqual((first["bot_id"], first["copy_id"]), (BOT, VER))
 
+    def test_game_lookup_is_internal_and_never_requires_login(self):
+        game = Row(game_id=GAME, cells=["Amazons (亚马逊棋)", "2"], props=["name", "numberOfPlayers"])
+        page = [item(n) for n in range(1, 31)]
+        with patch.object(ladder_cli, "Session", side_effect=AssertionError("Unexpected login")), \
+                patch("_botzone.catalog.fetch", return_value=[game]) as catalog, \
+                patch.object(leaderboard, "fetch", return_value=page) as get_page:
+            default = cli(ladder_cli, "board", "Amazons")
+            catalog.assert_called_once_with("/games")
+            self.assertEqual((default["game_id"], default["label"]), (GAME, "亚马逊棋"))
+            self.assertEqual((default["min_players"], default["max_players"]), (2, 2))
+            self.assertEqual([b["rank"] for b in default["bots"]], list(range(1, 11)))
+            exact = cli(ladder_cli, "board", GAME, 30, 30)
+            self.assertEqual([b["rank"] for b in exact["bots"]], [30])
+            with self.assertRaisesRegex(ValueError, "中文名、英文名或游戏 ID"):
+                cli(ladder_cli, "board", "missing")
+            self.assertEqual(get_page.call_count, 2)
+
+    def test_removed_games_command_never_fetches(self):
+        with patch("_botzone.catalog.fetch") as fetch, patch("sys.stderr", io.StringIO()), \
+                self.assertRaises(SystemExit) as error:
+            cli(ladder_cli, "games")
+        self.assertEqual(error.exception.code, 2)
+        fetch.assert_not_called()
+
+    def test_chinese_range_across_pages_and_duplicate_detection(self):
+        catalog = f'<tr><td itemprop="name"><a href="/game/ranklist/{GAME}">Amazons (亚马逊棋)</a></td></tr>'
+
+        def html(first):
+            return "".join(
+                f"""<tr data-botid="{n:024x}"><td>{n}</td><td itemprop="name">Bot</td>
+                <td itemprop="author">player</td><td>1000</td><td></td><td itemprop="version">0</td>
+                <td><button class="btnCopyID" onclick="Botzone.copy('{n+100:024x}')"></button></td></tr>"""
+                for n in range(first, first + 30))
+
+        path = "/game/ranklist/" + GAME
+        pages = {"/games": catalog, path: html(1), path + "?page=1": html(31)}
+        with patch("_botzone.catalog.page", side_effect=pages.__getitem__) as fetch:
+            result = cli(ladder_cli, "board", "亚马逊棋", 26, 40)
+            self.assertEqual([b["rank"] for b in result["bots"]], list(range(26, 41)))
+            self.assertEqual(fetch.call_count, 3)
+            pages[path + "?page=1"] = html(31).replace(f"{31:024x}", f"{30:024x}")
+            with self.assertRaisesRegex(ValueError, "跨页"):
+                cli(ladder_cli, "board", "亚马逊棋", 26, 40)
+
+    def test_invalid_range_stops_before_lookup(self):
+        with patch.object(leaderboard, "select_game") as lookup, patch("sys.stderr", io.StringIO()):
+            for bounds in [(5,), (0, 1), (2, 1), (-1, 3)]:
+                with self.subTest(bounds=bounds), self.assertRaises(SystemExit):
+                    cli(ladder_cli, "board", GAME, *bounds)
+            lookup.assert_not_called()
+
     def test_cross_page_and_invalid_rank(self):
         pages = [[item(i) for i in range(1, 31)], [item(31)]]
         with patch.object(leaderboard, "select_game", return_value={"game_id": GAME}), \
                 patch.object(leaderboard, "fetch", side_effect=pages):
-            data = ranking.query(GAME, 3, start=30)
+            data = cli(ladder_cli, "board", GAME, 30, 32)
+            self.assertEqual((data["requested"], data["returned"]), (3, 2))
             self.assertEqual([b["rank"] for b in data["bots"]], [30, 31])
         with self.assertRaises(ValueError):
             leaderboard.leaders([item(3)], 1)

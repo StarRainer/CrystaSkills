@@ -6,9 +6,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import ID, object_id, session, timestamp
-from .bots import download, inventory
+from .bots import check_listing, download, inventory
 from .forms import Rejected, multipart, result
-from .bot_write import check_pending_create, locked_target, save_state, write_options
+from .bot_write import check_pending_create, locked_target
+from .writes import save_state, write_options
 from .session import Uncertain
 from .versions import public_bot
 
@@ -85,16 +86,6 @@ class CreateForm(HTMLParser):
 def matching(bots, game_id, name):
     return [b["bot_id"] for b in bots if b["game_id"] == game_id
             and b["name"].casefold() == name.casefold()]
-
-
-def check_listing(bots, live):
-    rows = [b for b in bots if b["bot_id"] == live["bot_id"]]
-    if len(rows) != 1:
-        raise ValueError("无法唯一确定本人 Bot")
-    row = rows[0]
-    for field, detail in (("open_source", "open_source"), ("extension", "latest_extension"), ("version", "version")):
-        if row[field] is not None and row[field] != live[detail]:
-            raise ValueError("本人列表和版本详情不一致，请稍后重新核实")
 
 
 def target(html, args, account, source):

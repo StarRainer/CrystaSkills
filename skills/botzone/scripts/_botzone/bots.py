@@ -73,6 +73,17 @@ def inventory(html):
     return parser.bots
 
 
+def check_listing(bots, live):
+    rows = [b for b in bots if b["bot_id"] == live["bot_id"]]
+    if len(rows) != 1:
+        raise ValueError("无法唯一确定本人 Bot")
+    row = rows[0]
+    for field, detail in (("game_id", "game_id"), ("version", "version"),
+                          ("open_source", "open_source"), ("extension", "latest_extension")):
+        if row[field] is not None and row[field] != live[detail]:
+            raise ValueError("本人列表和版本详情不一致，请稍后重新核实")
+
+
 def profile(account=None):
     path = f"/account/{account}" if account else "/mybots"
     return SITE + path, inventory(page(path, private=not account))
