@@ -20,14 +20,20 @@ CONFIRM_SECONDS = 600
 
 
 def arguments(sub):
-    for action, label in (("edit", "修改本人 Bot 的一个设置，不发版"), ("delete", "删除本人整个 Bot，涉及所有版本")):
-        cmd = sub.add_parser(action, help=label + "，默认预览", allow_abbrev=False,
-                             description=label + "。默认预览。删除或提交开源勾选（含保留开源）须先单独获准。")
-        cmd.add_argument("bot_id", type=object_id, help="本人 Bot 的完整 ID")
+    for action, label in (("edit", "Change one setting on your Bot without publishing a version"),
+                          ("delete", "Delete your Bot and all its versions")):
+        cmd = sub.add_parser(action, help=label + " (preview by default)", allow_abbrev=False,
+                             description=label + ". Preview first. Get separate approval to delete a Bot or "
+                                                 "submit a form with public source selected, even if the source "
+                                                 "is already public.")
+        cmd.add_argument("bot_id", type=object_id, help="Full ID of your Bot")
         if action == "edit":
             cmd.add_argument("field", choices=FIELDS)
-            cmd.add_argument("value", help="简介、on/off、simple/json 或 public/private。运行和交互设置影响所有版本")
-        cmd.add_argument("confirmation", nargs="?", help="删除或提交开源勾选时，填获准的本次确认码，10 分钟内有效")
+            cmd.add_argument("value", help="Description, on/off, simple/json or public/private. "
+                                           "Runtime and protocol changes affect all versions.")
+        cmd.add_argument("confirmation", nargs="?",
+                         help="Confirmation code from the approved deletion or public-source preview. "
+                              "Valid for 10 minutes.")
         write_options(cmd)
 
 
@@ -35,19 +41,19 @@ def snapshot(html, bot_id, account, *, expect_private=False):
     bots = inventory(html)
     rows = [b for b in bots if b["bot_id"] == bot_id]
     if len(rows) != 1:
-        raise ValueError("无法在当前账号列表中唯一确认目标 Bot")
+        raise ValueError("Could not identify a unique Bot in your account.")
     row = rows[0]
     check_visibility(row, expect_private)
     live = public_bot(bot_id, include_history=True)
     if live["author_id"] != account or live["bot_id"] != bot_id or live["deleted"] is not False:
-        raise ValueError("目标、作者或删除状态不符")
+        raise ValueError("The Bot, owner or deletion status does not match.")
     check_visibility(live, expect_private)
     if matching(bots, live["game_id"], live["name"]) != [bot_id]:
-        raise ValueError("同一游戏存在重名 Bot 或目标不一致，请先核实")
+        raise ValueError("Check for duplicate Bot names in this game and verify the target.")
     check_listing(bots, live)
     for name in ("name", "game_id", "description", "version", "open_source", "simple_io", "persistent"):
         if row[name] is None or row[name] != live[name]:
-            raise ValueError("本人列表与版本详情不一致或设置缺失，已停止")
+            raise ValueError("Your Bot list and version details disagree or omit settings. Stopped.")
     settings = {key: live[key] for key in FIELDS.values()}
     return dict(account_id=account, bot_id=bot_id, name=live["name"], game=live["game"], game_id=live["game_id"],
                 version_id=live["version_id"], version_count=live["version"] + 1, ranked=live["ranked"],
@@ -58,7 +64,7 @@ def snapshot(html, bot_id, account, *, expect_private=False):
 
 def validate(args):
     if args.confirmation is not None and not args.apply:
-        raise ValueError("确认码只能在获准执行时与 --apply 账号ID 一起使用")
+        raise ValueError("Use a confirmation code only with an authorized --apply ACCOUNT_ID.")
     args.value = None if args.action == "delete" else setting_value(args.field, args.value)
 
 
@@ -68,9 +74,10 @@ def prepare(args, html, account, value):
     if args.action == "delete":
         controls.verify_list(inventory(html))
         if args.bot_id not in controls.removable:
-            raise ValueError("无法识别删除 Bot 控件")
+            raise ValueError("Could not find the Bot deletion control.")
         return dict(current, action="delete", change_required=True, confirmation_required=True,
-                    warning="将删除整个 Bot，涉及全部历史版本。无法保证恢复，请单独确认。")
+                    warning="This will delete the entire Bot and all its versions. Recovery is not guaranteed. "
+                            "Confirm deletion separately.")
     key = FIELDS[args.field]
     before = current["settings"]
     after = dict(before, **{key: value})
@@ -82,16 +89,19 @@ def prepare(args, html, account, value):
                 confirmation_required=sends_public)
     warnings = []
     if args.field in ("persistent", "protocol"):
-        warnings.append("运行和交互设置修改后立即影响所有版本。")
+        warnings.append("Runtime and protocol changes take effect immediately for all versions.")
     if sends_public:
         if before["open_source"]:
-            warnings.append("提交会保留开源勾选。若他人同时改为闭源，可能重新公开源码。请单独确认允许公开。")
+            warnings.append("Submitting this form keeps the source public. "
+                            "If another client makes it private, this could expose it again. "
+                            "Obtain separate approval to make the source public.")
         else:
-            warnings.append("将把闭源 Bot 改为开源，所有人都能查看源码。需单独确认，改回闭源也无法收回副本。")
+            warnings.append("This will make private source code visible to everyone. Obtain separate approval. "
+                            "Making it private again cannot recall existing copies.")
     if warnings:
         if sends_public:
-            warnings.append("请勿从其他客户端同时改设置或发布新版。")
-        plan["warning"] = "".join(warnings)
+            warnings.append("Do not edit settings or publish a version from another client at the same time.")
+        plan["warning"] = " ".join(warnings)
     return plan
 
 
@@ -109,15 +119,16 @@ def verify(client, plan, html=None):
         bots = inventory(html)
         Controls(html).verify_list(bots)
         if any(row["bot_id"] == plan["bot_id"] for row in bots):
-            raise Uncertain("本人列表中仍有该 Bot，删除结果待核实")
+            raise Uncertain("The Bot is still listed in your account. Deletion is unconfirmed.")
         # Disappearance from a partial or stale list cannot override a live detail page.
         detail = json.loads(versions.page("/mybots/detail/" + plan["bot_id"]))
         bot = detail.get("bot") or {}
         if (detail.get("success") is not True or bot.get("_id") != plan["bot_id"]
                 or bot.get("deleted") is not True or bot.get("user", {}).get("_id") != plan["account_id"]):
-            raise Uncertain("详情未能证实删除，请核实，勿重发")
+            raise Uncertain("The details do not confirm deletion. Check the result manually. Do not resubmit.")
         if "versions" in bot and receipt({"bot": {"versions": bot["versions"]}}, plan).get("receipt_conflict"):
-            raise Uncertain("删除详情的历史版本与预览不一致，可能存在未备份版本，请人工核实",
+            raise Uncertain("The deleted Bot's version history differs from the preview. "
+                            "Check for versions missing from your backup.",
                             status="conflict", phase="verify", error_code="TARGET_CONFLICT")
         return dict(removed_from_list=True, deleted=True)
     actual = snapshot(html, plan["bot_id"], plan["account_id"], expect_private=not plan["after"]["open_source"])
@@ -127,7 +138,8 @@ def verify(client, plan, html=None):
         differences = {k: dict(expected=v, actual=actual["settings"][k]) for k, v in plan["after"].items()
                        if actual["settings"][k] != v}
         code = "SETTINGS_MISMATCH" if dict(actual, settings=plan["after"]) == expected else "TARGET_CONFLICT"
-        raise Uncertain("线上设置或版本与预期不符，请核对 Bot 详情", phase="verify", error_code=code,
+        raise Uncertain("The saved settings or version differ from the plan. Check the Bot details.", phase="verify",
+                        error_code=code,
                         status="partial" if code == "SETTINGS_MISMATCH" else "conflict",
                         differences=differences, repairable=False, settings_verified=False)
     return dict(settings=actual["settings"])
@@ -147,9 +159,9 @@ def check_confirmation(plan, confirmation):
         code = plan.get("confirmation")
         expires = plan.get("expires_at", 0)
         if not code or not confirmation or code != confirmation or time.time() >= expires:
-            raise ValueError("缺少有效确认码，请核对本次预览并单独确认")
+            raise ValueError("A valid confirmation code is required. Review this preview and obtain separate approval.")
     elif confirmation is not None:
-        raise ValueError("此操作不应提供确认码")
+        raise ValueError("This operation does not accept a confirmation code.")
 
 
 def complete_change(client, path, state, *, html=None, submission=None):
@@ -166,7 +178,8 @@ def complete_change(client, path, state, *, html=None, submission=None):
             code, message = problem
             raise Uncertain(message, status="conflict", error_code=code)
         if state.get("response_id") not in (None, plan["bot_id"]):
-            raise Uncertain("回执与目标不符，请人工核实", status="conflict", error_code="TARGET_CONFLICT")
+            raise Uncertain("The receipt does not match the target. Check it manually.", status="conflict",
+                            error_code="TARGET_CONFLICT")
         phase = "verify"
         evidence = verify(client, plan, html)
     except Rejected:
@@ -175,7 +188,7 @@ def complete_change(client, path, state, *, html=None, submission=None):
         raise
     except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError) as exc:
         failure = exc if isinstance(exc, Uncertain) else Uncertain(
-            "结果待确认，请按 next_command 回查，勿重试", **error_info(exc))
+            "The result is unconfirmed. Follow next_command to verify it. Do not retry.", **error_info(exc))
         info = failure.details
         previous = state.pop("differences", None) or state.pop("previous_differences", None)
         state.pop("settings_verified", None)
@@ -197,7 +210,7 @@ def execute(args):
         if args.reconcile:
             plan = state["plan"]
             if args.action == "edit" and (plan["field"] != args.field or plan["after"][FIELDS[args.field]] != value):
-                raise ValueError("请使用原修改命令和 --reconcile 核对")
+                raise ValueError("Use the original edit command with --reconcile.")
             evidence = complete_change(client, path, state, html=html)
             return dict(action=args.action, bot_id=args.bot_id, account_id=account, reconciled=True, **evidence)
 
@@ -211,7 +224,7 @@ def execute(args):
         plan = prepare(args, html, account, value)
         check_target(path.parent, plan)
         if previews.stable(saved) != plan:
-            raise ValueError("预览目标、版本或设置已变化，请重新预览")
+            raise ValueError("The target, version or settings have changed. Preview again.")
         check_confirmation(saved, args.confirmation)
         if not plan["change_required"]:
             return dict(plan, dry_run=False, changed=False)
@@ -223,7 +236,7 @@ def execute(args):
         if plan["confirmation_required"]:
             latest = prepare(args, client.require(account), account, value)
             if latest != plan:
-                raise ValueError("提交前目标或设置已变化，请重新预览")
+                raise ValueError("The target or settings changed before submission. Preview again.")
             check_confirmation(saved, args.confirmation)
         previews.invalidate(path)
         submitted = save_pending(path, plan, status="pending", phase="submit")

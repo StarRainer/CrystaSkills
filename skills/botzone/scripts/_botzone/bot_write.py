@@ -27,7 +27,9 @@ def recovery_command(state):
 def check_visibility(record, expect_private):
     """Warn on either verified source of information, even if the other is unavailable."""
     if expect_private and record["open_source"] is True:
-        raise Uncertain("原计划闭源，列表或详情显示公开，请立即人工核实", error_code="VISIBILITY_CONFLICT",
+        raise Uncertain("The plan requires private source, but the list or details show public access. "
+                        "Verify visibility immediately.",
+                        error_code="VISIBILITY_CONFLICT",
                         status="conflict", bot_id=record["bot_id"], settings_verified=False,
                         differences={"open_source": dict(expected=False, actual=True)})
 
@@ -45,7 +47,7 @@ def check_ladder(account, bot_id):
     pending = ladder_state.unresolved(folder, account)
     if pending and pending[1] == bot_id:
         action = pending[0]
-        raise Uncertain(f"此 Bot 的天梯操作尚未核实，请用 ladder.py {action} {bot_id} --reconcile 回查",
+        raise Uncertain(f"This Bot has an unconfirmed ladder operation. Run ladder.py {action} {bot_id} --reconcile.",
                         error_code="PENDING_OPERATION", phase="preflight",
                         next_command=["ladder.py", action, bot_id, "--reconcile"])
 
@@ -101,7 +103,7 @@ def locked_target(client, args):
         if args.action == "repair":
             found = [(p, s) for p, s in pending_bots(folder, account) if s.get("operation_id") == args.operation_id]
             if len(found) != 1 or found[0][1]["plan"]["action"] not in ("create", "publish"):
-                raise ValueError("找不到当前账号对应的提交记录，请用 bot.py pending 核对")
+                raise ValueError("No matching submission found for the current account. Check bot.py pending.")
             path, state = found[0]
         else:
             key = creation_key(args.game, args.name) if args.action == "create" else args.bot_id
@@ -111,9 +113,11 @@ def locked_target(client, args):
                 plan = state["plan"]
                 if (not args.reconcile or plan["action"] != args.action
                         or plan["bot_id"] != getattr(args, "bot_id", None)):
-                    raise Uncertain("此目标有待确认操作，请先用原命令加 --reconcile 回查，勿重复执行",
+                    raise Uncertain("This target has a pending operation. Check it with the original command and "
+                                    "--reconcile. Do not repeat it.",
                                     error_code="PENDING_OPERATION", phase="preflight",
                                     next_command=recovery_command(state))
             elif args.reconcile:
-                raise ValueError("当前账号和目标没有待确认操作，请核对原运行环境、账号和目标")
+                raise ValueError("No pending operation for this account and target. "
+                                 "Check the original environment, account and target.")
         yield account, path, state, html

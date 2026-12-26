@@ -108,7 +108,7 @@ class ProtocolTests(unittest.TestCase):
         for code in (401, 403):
             with patch.object(client, "_request", return_value=(code, "mockOnly", None)):
                 for call in (lambda: client.create("Amazons", ["me", COPY]), lambda: client.poll(MID)):
-                    with self.assertRaisesRegex(Problem, "密钥") as denied:
+                    with self.assertRaisesRegex(Problem, "key") as denied:
                         call()
                     self.assertNotIn("mockOnly", str(denied.exception))
                     with redirect_stderr(io.StringIO()) as output:
@@ -205,7 +205,7 @@ class CommandTests(unittest.TestCase):
             game = catalog.games([row])[0]
             self.assertEqual((game.get("min_players"), game.get("max_players")), bounds)
             if bounds[0] is None:
-                with self.assertRaisesRegex(ValueError, "人数"):
+                with self.assertRaisesRegex(ValueError, "player count"):
                     play.lineup(game, ["me", BOT])
 
     def test_account_selection(self):
@@ -254,12 +254,12 @@ class MatchTests(unittest.TestCase):
         return command("play", "Demo", sys.executable, "simple", *players)
 
     def test_reject_before_auth_or_creation(self):
-        with self.assertRaisesRegex(ValueError, "2 名玩家"):
+        with self.assertRaisesRegex(ValueError, "2 players"):
             self.match(BOT, "me", COPY)
         self.public_bot.assert_not_called()
         for changes in [dict(disabled=True), dict(disabled=None), dict(game_id=MID)]:
             self.public_bot.return_value = {**LIVE, **changes}
-            with self.assertRaisesRegex(ValueError, "席位 1"):
+            with self.assertRaisesRegex(ValueError, "seat 1"):
                 self.match("me", BOT)
         with self.assertRaises((ValueError, OSError)):
             command("play", "Demo", Path(sys.executable).parent, "simple", "me", BOT)
@@ -349,7 +349,7 @@ class MatchTests(unittest.TestCase):
             player = engine.return_value
             player.persistent = False
             player.decide.return_value = MOVE
-            with self.assertRaisesRegex(ValueError, "未发送"):
+            with self.assertRaisesRegex(ValueError, "not sent"):
                 self.match("me", BOT)
             player.decide.assert_awaited_once_with(FIRST)
             player.close.assert_awaited_once()
@@ -379,7 +379,7 @@ class MatchTests(unittest.TestCase):
             player = engine.return_value
             player.persistent = True
             player.decide.return_value = MOVE
-            with self.assertRaisesRegex(ValueError, "上一手") as error:
+            with self.assertRaisesRegex(ValueError, "confirm move delivery") as error:
                 self.match("me", BOT)
             player.decide.assert_awaited_once_with(FIRST)
             player.close.assert_awaited_once()
@@ -394,12 +394,12 @@ class MatchTests(unittest.TestCase):
         for scores, expected in [([1, 0], "loss"), ([0, 1], "win"), ([1, 1], "draw"), ([], "aborted")]:
             self.assertEqual(play.result(1, 2, (1, scores))["result"], expected)
         for final in [(1, [1, 2]), (0, [3, 1, 0])]:
-            with self.assertRaisesRegex(ValueError, "席位"):
+            with self.assertRaisesRegex(ValueError, "seat"):
                 play.result(0, 2, final)
 
     def test_never_recreate_after_unknown_creation_or_cooldown(self):
         self.client.create.side_effect = [api.RequestNotSent(), api.TransportError(), RateLimited(after=42)]
-        for message in ("未发送", "不确定", "42"):
+        for message in ("not sent", "unconfirmed", "42"):
             with self.assertRaisesRegex(ValueError, message):
                 self.match(BOT, "me")
         self.assertEqual(self.client.create.call_count, 3)
@@ -407,11 +407,11 @@ class MatchTests(unittest.TestCase):
 
     def test_poll_timeout_and_ctrl_c_release_client(self):
         self.client.poll.side_effect = api.TransportError()
-        with patch("asyncio.sleep"), self.assertRaisesRegex(ValueError, "核实"):
+        with patch("asyncio.sleep"), self.assertRaisesRegex(ValueError, "Check the result"):
             self.match("me", BOT)
         self.client.create.assert_called_once()
         self.assertEqual(self.client.poll.call_count, 6)
         self.client.poll.side_effect = KeyboardInterrupt()
-        with self.assertRaisesRegex(ValueError, "中断"):
+        with self.assertRaisesRegex(ValueError, "interrupted"):
             self.match("me", BOT)
         self.assertEqual(self.client.close.call_count, 2)

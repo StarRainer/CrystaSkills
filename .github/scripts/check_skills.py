@@ -84,8 +84,8 @@ def check_install(project):
         help_text = subprocess.check_output(
             [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(script), "--help"],
             cwd=project, encoding="utf8", timeout=15)
-        if "--help" not in help_text or not re.search(r"[一-鿿]", help_text):
-            raise ValueError(f"Missing Chinese help for {script}")
+        if "--help" not in help_text or "usage:" not in help_text or re.search(r"[\u3400-\u9fff]", help_text):
+            raise ValueError(f"Expected English help for {script}")
     before = {path: path.stat().st_mtime_ns for path in installed.rglob("*") if path.is_file()}
     subprocess.run(cmd, check=True, cwd=project)
     after = {path: path.stat().st_mtime_ns for path in installed.rglob("*") if path.is_file()}

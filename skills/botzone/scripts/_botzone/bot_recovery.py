@@ -34,9 +34,9 @@ def uncertain(path, state, cause, phase):
     code = details["error_code"]
     previews.invalidate(path)
     record_problem(path, state, "pending", code, phase)
-    message = "提交尚未核实，请用 --reconcile 回查，勿重复提交"
+    message = "The submission is unconfirmed. Check it with --reconcile. Do not resubmit."
     if code == "RATE_LIMITED":
-        message = "平台限流，请暂停请求。稍后用 --reconcile 回查，勿重发"
+        message = "Botzone is rate limiting requests. Pause and verify later with --reconcile. Do not resubmit."
     raise Uncertain(message, **details, phase=phase, next_command=recovery_command(state),
                     **facts(state)) from None
 
@@ -46,7 +46,8 @@ def stop(path, state, code, message, *, status="conflict", repairable=False):
         previews.invalidate(path)
     record_problem(path, state, status, code, "verify", repairable=repairable)
     command = ["bot.py", "repair", state["operation_id"]] if repairable else recovery_command(state)
-    raise Uncertain(message + "，请核对原提交记录，勿重发", error_code=code, phase="verify",
+    message = message.rstrip(".") + ". Check the original submission record. Do not resubmit."
+    raise Uncertain(message, error_code=code, phase="verify",
                     status=status, next_command=command, **facts(state))
 
 
@@ -60,26 +61,26 @@ def observe(client, html, path, state):
     bots = inventory(html)
     matches = matching(bots, plan["game_id"], plan["name"])
     if not matches:
-        stop(path, state, "WRITE_UNKNOWN", "本人列表暂未找到目标", status="pending")
+        stop(path, state, "WRITE_UNKNOWN", "The target does not yet appear in your Bot list", status="pending")
     ids = (plan["bot_id"], state.get("response_id"), state.get("observed_id"))
     if len(matches) != 1 or any(value and matches[0] != value for value in ids):
-        stop(path, state, "TARGET_CONFLICT", "无法唯一确认提交目标")
+        stop(path, state, "TARGET_CONFLICT", "Could not identify a unique submission target")
     bot = matches[0]
     row, = [item for item in bots if item["bot_id"] == bot]
     check_visibility(row, not plan["open_source"])
     live = public_bot(bot, include_history=True)
     if live["bot_id"] != bot or live["author_id"] != plan["account_id"]:
-        stop(path, state, "TARGET_CONFLICT", "目标或作者不符")
+        stop(path, state, "TARGET_CONFLICT", "The Bot or its owner does not match")
     check_visibility(live, not plan["open_source"])
     expected = dict(name=plan["name"], game_id=plan["game_id"], version=plan["expected_version"],
                     latest_extension=plan["language"])
     if any(live[k] != value for k, value in expected.items()):
-        stop(path, state, "TARGET_CONFLICT", "账号、游戏、名称、语言或版本不符")
+        stop(path, state, "TARGET_CONFLICT", "The account, game, name, language or version does not match")
     version = live["version_id"]
     base = plan["base_version_id"]
     if ((base and (len(live["history"]) < 2 or live["history"][-2][0] != base))
             or version == base or state.get("version_id", version) != version):
-        stop(path, state, "TARGET_CONFLICT", "原版本或新版本 ID 已变化")
+        stop(path, state, "TARGET_CONFLICT", "The original or new version ID has changed")
     state.update(observed_id=bot, version_id=version, created=True)
     persist(path, state)
     expected_settings = {k: plan[k] for k in (*SWITCHES, "description")}
@@ -88,12 +89,13 @@ def observe(client, html, path, state):
     state.update(differences=differences, settings_verified=not differences)
     if any(row[k] != live[k] for k in ("version", "name", "description", *SWITCHES)):
         state.update(settings_verified=False)
-        stop(path, state, "LISTING_MISMATCH", "本人列表和详情不一致，无法确认设置", status="pending")
+        stop(path, state, "LISTING_MISMATCH", "Your Bot list and the details disagree. Could not verify the settings",
+             status="pending")
     check_listing(bots, live)
     _, evidence = download(live, live, True, client=client)
     state["source_verified"] = evidence["sha256"] == plan["sha256"]
     if not state["source_verified"]:
-        stop(path, state, "SOURCE_MISMATCH", "线上源码与原提交摘要不同")
+        stop(path, state, "SOURCE_MISMATCH", "The remote source digest differs from the submitted digest")
     return live
 
 
@@ -125,7 +127,8 @@ def verify_release(client, path, state, html=None, *, repair=False):
         if prior_differences != state["differences"]:
             previews.invalidate(path)
         if not repair or not safe:
-            stop(path, state, "SETTINGS_MISMATCH", "Bot 和源码已核实，线上设置与计划不符",
+            stop(path, state, "SETTINGS_MISMATCH", "The Bot and source are verified, but the runtime settings "
+                                                   "differ from the plan",
                  status="partial", repairable=safe)
         # Preserve the fresh evidence even if a stale authorization stops the next step.
         record_problem(path, state, "partial", "SETTINGS_MISMATCH", "verify", repairable=True)
@@ -173,21 +176,22 @@ def repair(client, args, path, state, html):
         return dict(finish_verified(path, state, live), reconciled=True, changed=False)
     current = repair_plan(html, path, state, live)
     if not args.apply:
-        warning = "修正原创建计划中的运行设置，影响全部版本。"
+        warning = "Restore the planned runtime settings for all versions."
         if current["confirmation_required"]:
             current.update(confirmation="public-" + secrets.token_hex(8), expires_at=time.time() + CONFIRM_SECONDS)
-            warning += "提交会保留开源勾选，可能重新公开源码。必须单独获得公开授权。"
+            warning += (" This keeps the source public and could expose it again. "
+                        "Obtain separate approval for public access.")
         slot.save(current)
         return {**facts(state), **current, "action": "repair", "dry_run": True, "status": "preview", "warning": warning}
     if previous is None or previews.stable(previous) != current:
-        raise ValueError("远端差异变化，请重新核对后预览")
+        raise ValueError("The remote differences have changed. Review them and preview again.")
     if current["confirmation_required"]:
         latest = client.require(args.apply)
         checked = verify_release(client, path, state, latest, repair=True)
         if not state["differences"]:
             return dict(finish_verified(path, state, checked), reconciled=True, changed=False)
         if repair_plan(latest, path, state, checked) != current or time.time() >= previous["expires_at"]:
-            raise ValueError("公开确认已失效，请重新预览和确认")
+            raise ValueError("Approval to make the source public has expired. Preview and confirm again.")
     previews.invalidate(path)
     state.update(repair_status="sending", repairable=False, status="pending", phase="repair")
     persist(path, state)

@@ -238,7 +238,7 @@ print("{engine.MARKER}")
 
     async def test_timeout_cleanup(self):
         player, procs = self.bot("import time; time.sleep(30)")
-        with patch.object(engine, "TURN_TIMEOUT", 1), self.assertRaisesRegex(ValueError, "超时"):
+        with patch.object(engine, "TURN_TIMEOUT", 1), self.assertRaisesRegex(ValueError, "timed out"):
             await player.decide(FIRST)
         await player.close()
         self.assertIsNotNone(procs[0].returncode)
@@ -256,7 +256,7 @@ print("{engine.MARKER}")
         player, procs = self.bot(f"print('{MOVE}'); print('{engine.MARKER}')")
         await player.decide(FIRST)
         await procs[0].wait()
-        with self.assertRaisesRegex(ValueError, "退出"):
+        with self.assertRaisesRegex(ValueError, "exited"):
             await player.decide(WHITE)
         self.assertEqual(len(procs), 1)
 
@@ -346,5 +346,7 @@ else:
                          (account, account, "online"))
         self.assertEqual((result["seat"], result["rank"], result["turns"]), (1, 1, 2))
         self.assertEqual(result["scores"], [-1, 2, -1])
+        self.assertIn(f"Match account {account}. Key source online.", err.getvalue())
+        self.assertIn("First local move complete. Running in normal mode.", err.getvalue())
         self.assertIn(result["url"], err.getvalue())
         self.assertNotIn("mockKey", out.getvalue() + err.getvalue())

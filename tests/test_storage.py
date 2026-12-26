@@ -52,12 +52,12 @@ class AccountStorage(unittest.TestCase):
 
     def test_upload_cannot_take_a_preview_made_during_account_check(self):
         def account_check(account):
-            with self.assertRaisesRegex(ValueError, "其他进程"):
+            with self.assertRaisesRegex(ValueError, "Another process"):
                 self.upload()
 
         self.client.require.side_effect = account_check
         self.client.html.return_value = listing()
-        with self.assertRaisesRegex(ValueError, "先预览"):
+        with self.assertRaisesRegex(ValueError, "Preview this operation first"):
             self.upload("--apply", MID)
         self.client.require.assert_called_once_with(MID)
         self.client.fetch.assert_not_called()
@@ -68,10 +68,10 @@ class AccountStorage(unittest.TestCase):
             with patch("os.getppid", return_value=123), patch("time.time", return_value=10):
                 self.upload()
             with patch("os.getppid", return_value=456), patch("time.time", return_value=20):
-                with self.assertRaisesRegex(ValueError, "先预览"):
+                with self.assertRaisesRegex(ValueError, "Preview this operation first"):
                     self.upload("--apply", MID)
             with patch("os.getppid", return_value=123), patch("time.time", return_value=610):
-                with self.assertRaisesRegex(ValueError, "先预览"):
+                with self.assertRaisesRegex(ValueError, "Preview this operation first"):
                     self.upload("--apply", MID)
         self.client.fetch.assert_not_called()
 
@@ -79,12 +79,13 @@ class AccountStorage(unittest.TestCase):
         self.client.html.return_value = listing()
         self.upload()
         self.local.write_bytes(b"HELLO")
-        with self.assertRaisesRegex(ValueError, "重新预览"):
+        with self.assertRaisesRegex(ValueError, "Preview again"):
             self.upload("--apply", MID)
         self.local.write_bytes(self.data)
         self.remote = "demo/other.txt"
-        with self.assertRaisesRegex(ValueError, "重新预览"):
+        with self.assertRaisesRegex(ValueError, "Preview this operation first") as caught:
             self.upload("--apply", MID)
+        self.assertEqual(caught.exception.details["error_code"], "PREVIEW_REQUIRED")
         self.client.fetch.assert_not_called()
 
     def test_conflict_after_preview_is_not_an_unknown_submission(self):
@@ -217,7 +218,7 @@ class AccountStorage(unittest.TestCase):
         self.assertEqual(self.invoke("mkdir", "demo", "--apply", MID)["new_directories"], [])
         self.client.fetch.assert_not_called()
         self.client.html.side_effect = [listing()] * 4 + [listing("demo"), listing("demo/new")]
-        with self.assertRaisesRegex(ValueError, "预览已失效"):
+        with self.assertRaisesRegex(ValueError, "previous preview is invalid"):
             self.invoke("mkdir", "demo/new")
         self.invoke("mkdir", "demo/new")
         self.client.fetch.return_value = SUCCESS
@@ -270,7 +271,7 @@ class AccountStorage(unittest.TestCase):
         self.remote = "test.txt"
         self.client.html.return_value = listing()
         self.client.fetch.side_effect = [SUCCESS, (b"other", {}), Uncertain()]
-        with self.assertRaisesRegex(ValueError, "回读"):
+        with self.assertRaisesRegex(ValueError, "verification is unconfirmed"):
             self.execute_upload()
         with self.assertRaises(Uncertain):
             self.execute_upload()
@@ -346,7 +347,7 @@ class AccountStorage(unittest.TestCase):
         self.remote = "test.txt"
         self.client.html.return_value = listing()
         def upload(*args):
-            with self.assertRaisesRegex(ValueError, "其他进程"):
+            with self.assertRaisesRegex(ValueError, "Another process"):
                 self.execute_upload()
         with patch.object(storage, "send_file", side_effect=upload) as send:
             self.client.fetch.return_value = (self.data, {})

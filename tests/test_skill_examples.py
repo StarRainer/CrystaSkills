@@ -36,6 +36,17 @@ class SkillExamples(unittest.TestCase):
                 argv = [IDS.get(token, token) for token in tokens[3:]]
                 cls.commands[name].append(parse_example(modules[name], argv))
 
+    def test_subcommand_help_is_in_english(self):
+        for name, examples in self.commands.items():
+            module = skill(name.removesuffix(".py"))
+            for action in sorted({args.action for args in examples}):
+                with self.subTest(name=name, action=action), patch("sys.stdout", io.StringIO()) as output:
+                    with self.assertRaises(SystemExit) as done:
+                        parse_example(module, [name, action, "--help"])
+                    self.assertEqual(done.exception.code, 0)
+                    self.assertIn("usage:", output.getvalue())
+                    self.assertNotRegex(output.getvalue(), r"[\u3400-\u9fff]")
+
     def test_invalid_argument_combinations_fail_without_running_a_handler(self):
         for name, args in [("ladder", ["board", "Amazons", "5"]), ("matches", ["list", "game"]),
                            ("localai", ["play", "Demo", "demo.exe", "simple", "me", "me"])]:

@@ -2,7 +2,7 @@
 
 使用 Python 3.12+，仅需标准库。示例从已安装 Skill 的项目根目录执行。若安装位置不同，用实际脚本绝对路径替换 `.agents/skills/…`，保留 `scripts/_botzone/` 共享代码。替换示例里的大写占位符，路径含空格时加引号。
 
-示例用 `python` 代表所选解释器。Linux 和 macOS 先看 `python3 --version`，符合要求就用 `python3` 替换开头的 `python`。Windows 可用 `py -3.12`。保留 `-X utf8`，让中文输出在重定向到文件或管道时也使用 UTF-8。
+示例用 `python` 代表所选解释器。Linux 和 macOS 先看 `python3 --version`，符合要求就用 `python3` 替换开头的 `python`。Windows 可用 `py -3.12`。保留 `-X utf8`，让中文昵称、游戏名和路径等数据在重定向到文件或管道时也使用 UTF-8。命令行帮助、交互提示、错误和进度日志使用英文，用户输入和平台数据保留原文。
 
 | 占位符 | 填什么 |
 | --- | --- |

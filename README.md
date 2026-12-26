@@ -7,7 +7,7 @@
 先确认目标项目目录已存在。从仓库根目录安装，把 `../my-project` 换成项目路径，含空格时加引号，例如 `"$HOME/棋类 项目"`。查看帮助无需联网，列游戏时只查询公开数据。
 
 ```sh
-python3 install.py --project ../my-project
+python3 -X utf8 install.py --project ../my-project
 cd ../my-project
 python3 -X utf8 .agents/skills/botzone/scripts/bot.py --help
 python3 -X utf8 .agents/skills/botzone/scripts/game.py list
@@ -41,7 +41,7 @@ Bot、存储、个人资料和天梯的写操作先预览。核对账号和目�
 在 CrystaSkills 仓库根目录运行。重复安装相同内容不会改写文件。若安装目录与当前版本不同，先检查本地改动和待确认操作。
 
 ```sh
-python3 install.py --project ../my-project --update
+python3 -X utf8 install.py --project ../my-project --update
 ```
 
 `--update` 用当前版本替换整个 `.agents/skills/botzone/`。原目录连同本地修改一起保存在 `.agents/backups/bz-…/botzone/`，其他 Skill 目录不受影响。请将 `.agents/` 留在版本控制之外。

@@ -112,7 +112,7 @@ class PublishTests(unittest.TestCase):
         self.client.fetch.assert_not_called()
 
     def test_requires_unchanged_preview_and_verified_owner(self):
-        with self.assertRaisesRegex(ValueError, "预览"):
+        with self.assertRaisesRegex(ValueError, "[Pp]review"):
             self.invoke(*self.create, *self.apply)
         self.invoke(*self.create)
         self.client.require.side_effect = ValueError("wrong account")
@@ -124,7 +124,7 @@ class PublishTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.invoke(*self.create, *extras, *self.apply)
         self.source.write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "预览"):
+        with self.assertRaisesRegex(ValueError, "[Pp]review"):
             self.invoke(*self.create, *self.apply)
         self.client.fetch.assert_not_called()
 
@@ -245,7 +245,7 @@ class PublishTests(unittest.TestCase):
         self.assertIn("--public", preview["warning"])
         with self.assertRaisesRegex(ValueError, "--public"):
             self.invoke(*self.update, *self.apply)
-        with self.assertRaisesRegex(ValueError, "预览"):
+        with self.assertRaisesRegex(ValueError, "[Pp]review"):
             self.invoke(*self.update, "--public", *self.apply)
         self.assertTrue(self.invoke(*self.update, "--public")["ready_to_submit"])
         self.client.fetch.assert_not_called()
@@ -298,7 +298,7 @@ class PublishTests(unittest.TestCase):
         self.client.fetch.return_value = (b'{"success":false}', {})
         with self.assertRaises(forms.Rejected):
             self.invoke(*self.create, *self.apply)
-        with self.assertRaisesRegex(ValueError, "预览"):
+        with self.assertRaisesRegex(ValueError, "[Pp]review"):
             self.invoke(*self.create, *self.apply)
         self.assertTrue(self.invoke(*self.create)["dry_run"])
         self.client.fetch.assert_called_once()

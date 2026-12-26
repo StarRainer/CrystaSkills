@@ -41,7 +41,7 @@ class MatchTable(HTMLParser):
                 self.cursor = values[0]
         if tag == "tr":
             if self.ladder and self.row is not None:
-                raise ValueError("天梯对局表结构异常")
+                raise ValueError("Unexpected ladder history table format.")
             self.cells = []
             self.row = {"players": []}
             self.player = None
@@ -53,7 +53,7 @@ class MatchTable(HTMLParser):
         if tag == "a" and re.fullmatch(rf"/match/{ID}", href):
             mid = href.split("/")[-1]
             if self.row.get("match_id", mid) != mid:
-                raise ValueError("同一行有多个对局链接")
+                raise ValueError("Multiple match links in one row.")
             self.row["match_id"] = mid
         if tag == "div" and "matchresult" in css:
             self.player = {"name": "", "author": "", "score": "", "version": "", "bot_id": None}
@@ -74,13 +74,13 @@ class MatchTable(HTMLParser):
             if self.ladder:
                 author = re.fullmatch(rf"/account/({ID})", href)
                 if author and self.player.setdefault("author_id", author[1]) != author[1]:
-                    raise ValueError("同席账号不一致")
+                    raise ValueError("Conflicting accounts for the same seat.")
                 if match and self.row.setdefault("game_id", match[1]) != match[1]:
-                    raise ValueError("天梯对局游戏不一致")
+                    raise ValueError("The ladder match lists conflicting games.")
             for bid in (match[2] if match else None, favorite[1] if favorite else None):
                 if bid:
                     if self.ladder and self.player["bot_id"] not in (None, bid):
-                        raise ValueError("同席 Bot ID 不一致")
+                        raise ValueError("Conflicting Bot IDs for the same seat.")
                     self.player["bot_id"] = bid
                     if not self.ladder:
                         break
@@ -99,14 +99,14 @@ class MatchTable(HTMLParser):
         if tag != "tr" or self.row is None:
             return
         if self.ladder and "match_id" not in self.row:
-            raise ValueError("无法核实天梯对局链接")
+            raise ValueError("Could not verify the ladder match link.")
         if self.ladder and not self.row["players"]:
             # Older tables may expose only a link. Do not infer a result or expose arbitrary cell text.
             self.row.update(date=None, status=None, source=SITE + "/match/" + self.row["match_id"])
             self.rows.append(self.row)
         elif "match_id" in self.row:
             if len(self.cells) < 3 or not self.row["players"]:
-                raise ValueError("无法识别对局表格")
+                raise ValueError("Could not parse the match table.")
             for slot, player in enumerate(self.row["players"]):
                 player["seat"] = slot
                 player["name"] = player["name"].strip()
@@ -141,7 +141,7 @@ def public_table(reader, before=None, game=None):
     table.feed(reader(path))
     table.close()
     if table.row is not None or not table.rows:
-        raise ValueError("未识别公开对局列表，请检查页面是否可用")
+        raise ValueError("Could not read the public match list.")
     return table, SITE + path
 
 
@@ -158,7 +158,7 @@ def recent(count, reader, *, game=None, bot=None, version=None, before=None, pag
             if not urls or count is None:
                 raise
             reason = "rate_limited" if isinstance(exc, RateLimited) else "interrupted"
-            warning = str(exc)
+            warning = "Could not read the next page of matches." if isinstance(exc, OSError) else str(exc)
             break
         urls.append(source)
         for index, row in enumerate(table.rows):
@@ -167,7 +167,7 @@ def recent(count, reader, *, game=None, bot=None, version=None, before=None, pag
                 continue
             seen.add(mid)
             if game and key(row["game"]) != key(game["game"]):
-                raise ValueError("返回的对局与请求的游戏不符")
+                raise ValueError("The match does not belong to the requested game.")
             if bot and not any(p["bot_id"] == bot and (version is None or version == p["version"])
                                for p in row["players"]):
                 continue
@@ -204,28 +204,28 @@ def verify_replay(row, info):
     """Bind the exact Bot and numeric version from the list when replay IDs are absent."""
     mid = row["match_id"]
     if not re.fullmatch(ID, mid) or row["game"] != info["game"]:
-        raise ValueError("对局来源或游戏不符")
+        raise ValueError("The match source or game does not match.")
     result = parse_replay(page("/match/" + mid), mid)
     if result.get("malformed_identity"):
-        raise ValueError("回放提供了格式无效的选手 ID")
+        raise ValueError("The replay contains an invalid player ID.")
     if len(row["players"]) != 2 or len(result["players"]) != 2 or match_status(row["status"]) != "finished":
-        raise ValueError("无法确认双人对局正常结束")
+        raise ValueError("Could not verify that the two-player match finished normally.")
     found = []
     for seat, (expected, actual) in enumerate(zip(row["players"], result["players"])):
         if (expected["seat"] != seat or actual["seat"] != seat or expected["score"] is None
                 or expected["score"] != actual["score"] or expected["version"] is None
                 or not expected["bot_id"] or actual["name"] != "[{}]{}".format(expected["author"], expected["name"])):
-            raise ValueError("回放与对局列表的身份、席位或比分不符")
+            raise ValueError("The replay and match list disagree on identity, seats or scores.")
         if expected["bot_id"] != info["bot_id"] and actual["player_id"] == info["version_id"]:
-            raise ValueError("对手复制 ID 与目标版本冲突")
+            raise ValueError("The opponent's version ID conflicts with the target version.")
         if expected["bot_id"] == info["bot_id"]:
             if (expected["version"] != info["version"] or expected["name"] != info["name"]
                     or expected["author"] != info["author"]
                     or actual["player_id"] not in (None, info["version_id"])
                     or actual["account_id"] not in (None, info["author_id"])):
-                raise ValueError("回放与指定的 Bot 或版本不符")
+                raise ValueError("The replay does not match the specified Bot or version.")
             found.append(seat)
     if not found:
-        raise ValueError("缺少目标 Bot")
+        raise ValueError("Missing target Bot.")
     result["seats"] = found
     return result

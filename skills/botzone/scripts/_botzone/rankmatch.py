@@ -8,7 +8,7 @@ from .forms import FormParser
 
 def require(condition):
     if not condition:
-        raise ValueError("无法核实手动天梯表单，请检查权限、额度或页面变化。")
+        raise ValueError("Could not verify the manual challenge form. Check permissions, quota and page structure.")
 
 
 def counts(value):
@@ -156,7 +156,7 @@ class RankMatch(FormParser):
         selected, seats = counts(info.get("已经选取的 Bot 数目", ""))
         require(selected == 1 and used <= limit)
         if seats != 2:
-            raise ValueError("目前仅支持双人手动天梯。")
+            raise ValueError("Manual ladder challenges currently support only two players.")
         choices = [r for r in self.rows.values() if not r["disabled"] and r["author_id"] != me["author_id"]]
         if used == limit:
             reason = "quota_exhausted"

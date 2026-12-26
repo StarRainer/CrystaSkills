@@ -103,7 +103,7 @@ class LocalAIKeys(unittest.TestCase):
         with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=B), \
                 patch.object(session, "request", return_value=(self.page().encode(), {})):
             for action in (keys.play_credentials, keys.check):
-                with self.assertRaisesRegex(ValueError, "账号") as error:
+                with self.assertRaisesRegex(ValueError, "account") as error:
                     action()
                 self.assertNotIn(MARKER, str(error.exception))
         self.prompt.assert_not_called()
@@ -260,7 +260,7 @@ class LocalAIKeys(unittest.TestCase):
         self.assertTrue(result["saved"])
         self.assertIsNone(result["authenticated"])
         self.assertNotIn(MARKER, json.dumps(result))
-        self.assertIn(A, self.prompt.call_args.args[0])
+        self.assertIn(f"LocalAI key for account {A} (input hidden,", self.prompt.call_args.args[0])
         path = keys.path_for(A)
         if os.name == "nt":
             self.assertEqual(path.suffix, ".dpapi")
@@ -268,7 +268,7 @@ class LocalAIKeys(unittest.TestCase):
         else:
             self.assertEqual(path.suffix, ".key")
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            self.assertIn("未加密", self.prompt.call_args.args[0])
+            self.assertIn("unencrypted", self.prompt.call_args.args[0])
         with patch.object(session, "protect", side_effect=AssertionError("Status decrypted the key")):
             status = cli(localai, "key", "status")
             self.assertNotIn("saved", status)
@@ -325,7 +325,7 @@ class LocalAIKeys(unittest.TestCase):
         cli(localai, "key", A)
         for failure in (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
             self.prompt.side_effect = failure
-            with self.assertRaisesRegex(ValueError, "取消"):
+            with self.assertRaisesRegex(ValueError, "canceled"):
                 cli(localai, "key", A)
         self.prompt.side_effect = None
         for bad in ("", " ", ".", "..", "bad\nvalue", "12345678901"):
@@ -353,19 +353,19 @@ class LocalAIKeys(unittest.TestCase):
         path = keys.path_for(A)
         if os.name == "posix":
             path.chmod(0o644)
-            with self.assertRaisesRegex(ValueError, "凭据异常"):
+            with self.assertRaisesRegex(ValueError, "Invalid saved LocalAI credentials"):
                 keys.credential(A)
             path.chmod(0o600)
             actual = path.rename(path.with_suffix(".original"))
             path.symlink_to(actual)
-            with self.assertRaisesRegex(ValueError, "凭据异常"):
+            with self.assertRaisesRegex(ValueError, "Invalid saved LocalAI credentials"):
                 keys.credential(A)
-            with self.assertRaisesRegex(ValueError, "安全访问"):
+            with self.assertRaisesRegex(ValueError, "safely access"):
                 cli(localai, "key", "clear", A)
             self.assertTrue(actual.is_file())
         else:
             path.write_bytes(f"{A}\n{MARKER}".encode())
-            with self.assertRaisesRegex(ValueError, "凭据异常"):
+            with self.assertRaisesRegex(ValueError, "Invalid saved LocalAI credentials"):
                 keys.credential(A)
 
     def test_temporary_input_and_missing_key_never_persist(self):
@@ -374,14 +374,14 @@ class LocalAIKeys(unittest.TestCase):
         with patch.object(session, "interactive", return_value=False):
             with self.assertRaisesRegex(ValueError, "LOCALAI_KEY_REQUIRED.*localai.py key " + B):
                 keys.credential(B)
-            with self.assertRaisesRegex(ValueError, "交互终端"):
+            with self.assertRaisesRegex(ValueError, "interactive terminal"):
                 cli(localai, "key", A)
         self.prompt.assert_called_once()
 
     def test_no_plaintext_fallback_without_protected_storage(self):
         with patch.object(keys, "CAN_SAVE", False):
             self.assertFalse(cli(localai, "key", "status")["can_save"])
-            with self.assertRaisesRegex(ValueError, "本机保存"):
+            with self.assertRaisesRegex(ValueError, "Local storage"):
                 cli(localai, "key")
             self.assertEqual(keys.credential(A), MARKER)
             self.assertFalse(list(self.folder.iterdir()))

@@ -95,7 +95,7 @@ def games(rows):
                 game.update(min_players=int(bounds[1]), max_players=int(bounds[2] or bounds[1]))
             catalog.append(game)
     if not catalog:
-        raise ValueError("未找到游戏列表，请检查站点是否可访问或网页结构是否改变。")
+        raise ValueError("Could not find the game catalog. Check site availability and page structure.")
     return catalog
 
 
@@ -106,15 +106,15 @@ def key(name):
 def resolve(catalog, query):
     term = key(query)
     if not term:
-        raise ValueError("请指定游戏名。")
+        raise ValueError("Specify a game name.")
     exact = [g for g in catalog if term in (key(g["game"]), key(g["label"]), g["game_id"])]
     if len(exact) == 1:
         return exact[0]
     choices = exact or [g for g in catalog if term in key(g["game"]) or term in key(g["label"])]
     if choices:
-        names = "、".join(f"{g['game']} ({g['label']})" for g in choices)
-        raise ValueError("请指定完整游戏名。候选游戏有 " + names)
-    raise ValueError("没有匹配的游戏，请核对完整的中文名、英文名或游戏 ID。")
+        names = ", ".join(f"{g['game']} ({g['label']})" for g in choices)
+        raise ValueError("Enter the full game name. Possible matches include " + names)
+    raise ValueError("No matching game. Check the full Chinese or English name or game ID.")
 
 
 def select_game(query):

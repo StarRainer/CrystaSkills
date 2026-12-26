@@ -22,7 +22,7 @@ class RequestNotSent(TransportError):
 
 def header(value):
     if not isinstance(value, str) or not value or not value.isascii() or not value.isprintable():
-        raise ValueError("接口请求头只能包含可打印的 ASCII 字符")
+        raise ValueError("Request headers must contain only printable ASCII characters.")
     return value
 
 
@@ -30,28 +30,28 @@ def parse_poll(message):
     """Parse new requests and terminal scores, including platform aborts."""
     lines = message.splitlines()
     if not lines or not re.fullmatch(r"[0-9]+ +[0-9]+", lines[0]):
-        raise ValueError("本地 AI 响应无效，请核对账号与连接状态")
+        raise ValueError("Invalid LocalAI response. Check the account and connection.")
     requests, results = map(int, lines[0].split())
     if len(lines) != 1 + 2 * requests + results:
-        raise ValueError("本地 AI 响应行数异常")
+        raise ValueError("Unexpected number of lines in the LocalAI response.")
     moves, finals = {}, {}
     for i in range(requests):
         mid, move = lines[1 + 2 * i:3 + 2 * i]
         if not re.fullmatch(ID, mid) or mid in moves or not move.strip():
-            raise ValueError("对局请求格式异常")
+            raise ValueError("Invalid match request format.")
         moves[mid] = move
     for line in lines[1 + requests * 2:]:
         parts = line.split()
         if len(parts) < 3 or not re.fullmatch(ID, parts[0]) or parts[0] in finals:
-            raise ValueError("对局结果格式异常")
+            raise ValueError("Invalid match result format.")
         mid = parts[0]
         try:
             seat, count = map(int, parts[1:3])
             scores = list(map(float, parts[3:]))
         except ValueError:
-            raise ValueError("比分格式异常") from None
+            raise ValueError("Invalid score format.") from None
         if len(scores) != count or (count and not 0 <= seat < count) or not all(map(math.isfinite, scores)):
-            raise ValueError("比分或席位数量错误")
+            raise ValueError("Invalid scores or seat count.")
         finals[mid] = seat, scores
     return moves, finals
 
@@ -65,14 +65,15 @@ def check_access(status, body, seconds, mid=None):
         delay = re.search(r"wait (?:for )?(?:another )?([0-9]{1,10}) seconds?", body, re.I)
         if status == 429 or delay or seconds is not None:
             after = max(int(delay[1]), seconds or 0) if delay else seconds
-            raise RateLimited("平台限制请求频率，请暂停请求。", after=after, **context)
+            raise RateLimited("Botzone is rate limiting requests. Pause requests.", after=after, **context)
     if status in (401, 403):
-        raise Problem("LocalAI 拒绝访问，请核对账号权限及密钥配置，勿自动重试",
+        raise Problem("LocalAI access denied. Check account permissions and key settings. Do not retry automatically.",
                       error_code="LOCALAI_ACCESS_DENIED", next_command=["localai.py", "key", "check"], **context)
     if 400 <= status < 500 and status != 408:
-        raise Problem(f"平台拒绝本地 AI 请求，HTTP {status}", error_code="REJECTED", **context)
+        raise Problem(f"Botzone rejected the LocalAI request (HTTP {status}).", error_code="REJECTED", **context)
     if (status == 408 or status >= 500) and seconds is not None:
-        raise Problem("平台暂不可用，请暂停请求，稍后核实原局，勿重开",
+        raise Problem("Botzone is temporarily unavailable. Pause requests and check the original match later. "
+                      "Do not start another match.",
                       error_code="WRITE_UNKNOWN" if mid is None else "HTTP_ERROR",
                       status="pending", retry_after=seconds, **context)
 
@@ -80,7 +81,7 @@ def check_access(status, body, seconds, mid=None):
 class Client:
     def __init__(self, account, secret):
         if not re.fullmatch(ID, account):
-            raise ValueError("账号 ID 格式无效")
+            raise ValueError("Invalid account ID format.")
         self._prefix = "/api/" + account + "/" + quote(secret, safe="") + "/"
         self._conn = None
 
@@ -106,7 +107,7 @@ class Client:
             try:
                 data = response.read(MAX_READ + 1)
                 if len(data) > MAX_READ or incomplete(response, data):
-                    raise ValueError("响应过大或不完整")
+                    raise ValueError("The response is too large or incomplete.")
                 body = data.decode("utf8").strip()
             except (OSError, HTTPException, ValueError):
                 self.close()
@@ -120,13 +121,13 @@ class Client:
         except (OSError, HTTPException, ValueError):
             self.close()
             if not started:
-                raise RequestNotSent("连接未建立，请求尚未发送") from None
-            raise TransportError("Botzone 连接异常") from None
+                raise RequestNotSent("Could not connect. The request was not sent.") from None
+            raise TransportError("Botzone connection error.") from None
 
     def create(self, game, players):
         if players.count("me") != 1 or len(players) < 2 or any(
                 p != "me" and not re.fullmatch(ID, p) for p in players):
-            raise ValueError("玩家列表无效")
+            raise ValueError("Invalid player list.")
         headers = {"X-Game": header(game)}
         headers.update({f"X-Player-{seat}": player for seat, player in enumerate(players)})
         self.close()
@@ -134,16 +135,16 @@ class Client:
         if status == 200 and re.fullmatch(ID, body):
             return body
         check_access(status, body, seconds)
-        raise TransportError("创建结果不确定")
+        raise TransportError("Match creation is unconfirmed.")
 
     def poll(self, mid, reply=None):
         if not re.fullmatch(ID, mid):
-            raise ValueError("对局 ID 无效")
+            raise ValueError("Invalid match ID.")
         status, body, retry = self._request("localai", {} if reply is None else {"X-Match-" + mid: header(reply)})
         check_access(status, body, retry, mid)
         if status >= 500 or status == 408:
-            raise TransportError("暂时无法拉取本地 AI 请求")
+            raise TransportError("Could not fetch the next LocalAI request.")
         if status != 200:
-            raise ValueError(f"本地 AI 接口拒绝请求，HTTP {status}")
+            raise ValueError(f"The LocalAI endpoint rejected the request (HTTP {status}).")
         moves, finals = parse_poll(body)
         return moves.get(mid), finals.get(mid)

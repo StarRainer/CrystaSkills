@@ -16,10 +16,10 @@ TRANSIENT = {408, 502, 503, 504}
 
 
 class RateLimited(Problem):
-    def __init__(self, message="平台已限流（HTTP 429），请暂停请求。", *, after=None, phase="read",
+    def __init__(self, message="Botzone rate limit reached (HTTP 429). Pause requests.", *, after=None, phase="read",
                  http_status=429, **details):
         if after is not None:
-            message += f"请至少等待 {after} 秒。"
+            message += f" Wait at least {after} seconds."
         super().__init__(message, error_code="RATE_LIMITED", phase=phase, retry_after=after,
                          http_status=http_status, **details)
 
@@ -62,8 +62,8 @@ def exchange(opener, request, *, timeout, limit, private=False, redirect=None):
                 raw = response.read(limit + 1)
                 if len(raw) > limit:
                     if write:
-                        raise Uncertain("响应过大，提交结果待核实。")
-                    raise Problem("响应超出读取上限", error_code="RESPONSE_TOO_LARGE", phase=phase)
+                        raise Uncertain("The response is too large. Verify the submission outcome.")
+                    raise Problem("Response exceeds the read limit", error_code="RESPONSE_TOO_LARGE", phase=phase)
                 if incomplete(response, raw):
                     raise IncompleteRead(b"")
                 return raw, response.headers
@@ -86,18 +86,18 @@ def exchange(opener, request, *, timeout, limit, private=False, redirect=None):
             raise
         except ValueError:
             # urllib may include a private redirect target in the exception message.
-            code, message, retry = "INVALID_RESPONSE", "平台响应格式异常", False
+            code, message, retry = "INVALID_RESPONSE", "Invalid response format from Botzone", False
         except IncompleteRead:
-            code, message, retry = "INCOMPLETE_RESPONSE", "平台响应不完整", True
+            code, message, retry = "INCOMPLETE_RESPONSE", "Incomplete response from Botzone", True
         except (OSError, HTTPException) as exc:
             reason = exc.reason if isinstance(exc, URLError) else exc
             if isinstance(reason, TimeoutError):
-                code, message = "READ_TIMEOUT", "等待 Botzone 响应超时"
+                code, message = "READ_TIMEOUT", "Timed out waiting for Botzone"
             else:
-                code, message = "CONNECTION_FAILED", "Botzone 连接失败或中断"
+                code, message = "CONNECTION_FAILED", "Connection to Botzone failed or was interrupted"
             retry = True
         if write:
-            raise Uncertain(message + "，写入结果待核对，勿重发。", cause_code=code, **info)
+            raise Uncertain(message + ". The write outcome is unknown. Do not resubmit.", cause_code=code, **info)
         if not retry or attempt == len(READ_DELAYS):
             raise Problem(message, error_code=code, phase=phase, attempts=attempt + 1, **info)
         time.sleep(READ_DELAYS[attempt])

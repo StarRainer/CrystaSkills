@@ -68,7 +68,7 @@ def info(account):
     avatar = f"/avatar/{account}.png"
     if (card.cards != 1 or card.depth or card.links != [path] or not card.names[0].strip()
             or card.images not in ([avatar], [avatar + "?large=true"])):
-        raise ValueError("无法唯一核对公开资料中的账号、昵称和头像，请检查账号 ID 或页面结构。")
+        raise ValueError("Could not verify a unique account, nickname and avatar. Check the account ID and page structure.")
     return dict(account_id=account, nickname=card.names[0].strip(), avatar=SITE + card.images[0],
                 level=card.level, created_at=card.created, source=SITE + path)
 
@@ -110,20 +110,20 @@ def image_size(data):
                     return frame
                 break
             pos += size + 2
-    raise ValueError("请提供正方形 PNG 或 JPEG 图片。")
+    raise ValueError("Provide a square PNG or JPEG image.")
 
 
 def picture(value):
     path = Path(value)
     if not path.is_file():
-        raise ValueError("请选择本地头像文件。")
+        raise ValueError("Choose a local avatar file.")
     with path.open("rb") as file:
         data = file.read(12 * 1024**2 + 1)
     if len(data) > 12 * 1024**2:
-        raise ValueError("头像超出脚本的 12 MiB 读取上限。")
+        raise ValueError("The avatar exceeds the 12 MiB read limit.")
     ext, width, height = image_size(data)
     if not width or width != height:
-        raise ValueError("请使用正方形头像。")
+        raise ValueError("Use a square avatar.")
     return dict(file=path.name, format=ext, width=width, height=height, bytes=len(data),
                 sha256=hashlib.sha256(data).hexdigest()), data
 
@@ -134,7 +134,7 @@ def avatar_hash(account):
     try:
         image_size(raw)
     except ValueError:
-        raise ValueError("无法核实平台头像，请手动查看。") from None
+        raise ValueError("Could not verify the remote avatar. Check it manually.") from None
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -171,7 +171,8 @@ def submit(client, plan, data):
                 return dict(receipt, verification="avatar_changed", remote_sha256=current)
     except (ValueError, OSError) as exc:
         failure.update(error_info(exc))
-    raise session.Uncertain(f"提交结果待核实，请用 profile.py info {account} 查看资料及头像，勿自动重试。",
+    raise session.Uncertain(f"The update is unconfirmed. Run profile.py info {account} to check the profile and "
+                            "avatar. Do not retry automatically.",
                             action="edit", account_id=account, phase="verify", acknowledged=acknowledged,
                             next_command=["profile.py", "info", account], **failure)
 
@@ -180,19 +181,20 @@ def edit(field, value, apply):
     data = None
     if field == "nickname":
         if not re.fullmatch(r"(?![0-9])[_A-Za-z0-9\u4e00-\u9fa5]{3,18}", value):
-            raise ValueError("昵称为 3 到 18 个汉字、字母、数字或下划线，不能以数字开头。")
+            raise ValueError("Use 3 to 18 Chinese characters, letters, digits or underscores. "
+                             "A nickname cannot start with a digit.")
         target = value
     elif field == "avatar":
         target, data = picture(value)
     else:
-        raise ValueError("不支持该资料字段")
+        raise ValueError("Unsupported profile field.")
     client = session.Session()
     account = apply or client.identity()["account_id"]
     folder = session.account_directory("profile", account)
     path = folder / "preview"
     with writes.exclusive(folder):
         if apply and client.identity()["account_id"] != account:
-            raise ValueError("登录账号与目标不符。")
+            raise ValueError("The signed-in account does not match the target.")
         slot = previews.Preview(path, account, "profile", field, previews.local_path(value) if field == "avatar" else value)
         if apply:
             saved = slot.take()
@@ -207,7 +209,7 @@ def edit(field, value, apply):
             slot.save(plan)
             return dict(plan, dry_run=True)
         if saved != plan:
-            raise ValueError("个人资料或提交内容发生变化，请重新预览。")
+            raise ValueError("The profile or input has changed. Preview again.")
         if not changed:
             return dict(plan, dry_run=False, changed=False)
         previews.invalidate(path)

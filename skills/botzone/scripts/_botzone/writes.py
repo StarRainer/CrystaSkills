@@ -15,19 +15,21 @@ JOURNAL_FORMAT = "botzone-v1"
 class Once(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest) is not None:
-            parser.error(f"{option_string} 只能指定一次")
+            parser.error(f"Specify {option_string} only once.")
         setattr(namespace, self.dest, values)
 
 
 def apply_option(mode):
-    mode.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="先在同一终端或任务中预览，核对账号后提交一次")
+    mode.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID",
+                      help="Preview in the same terminal or task first. Verify the account and submit once.")
 
 
 def write_options(command, *, reconcile_group=None):
     mode = command.add_mutually_exclusive_group()
     apply_option(mode)
     recovery = mode if reconcile_group is None else reconcile_group
-    recovery.add_argument("--reconcile", action="store_true", help="仅回查同一操作的待确认结果，不重发")
+    recovery.add_argument("--reconcile", action="store_true",
+                          help="Check the pending result of the same operation without resubmitting")
 
 
 @contextmanager
@@ -43,7 +45,7 @@ def exclusive(folder):
                 import fcntl
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise ValueError("已有其他进程正在操作此目录") from None
+            raise ValueError("Another process is using this directory.") from None
         yield
 
 
@@ -52,7 +54,8 @@ def bot_directory(account):
 
 
 def invalid_pending():
-    return session.Uncertain("无法识别待确认记录，已停止。请保留记录，人工核实原账号、目标和线上结果，勿重发。",
+    return session.Uncertain("Unrecognized pending record. Keep it and manually verify the original account, "
+                             "target and online result. Do not resubmit.",
                              error_code="INVALID_PENDING", phase="preflight")
 
 
@@ -139,7 +142,8 @@ def ensure_available(folder, account, bot_id, game_id, name, *, original=None):
                 or (game_id and plan.get("game_id") == game_id and name
                     and plan["name"].strip().casefold() == name.strip().casefold())):
             action = plan["action"]
-            raise session.Uncertain(f"此 Bot 的 {action} 尚未核实，请用 bot.py pending 查询并按原命令 --reconcile",
+            raise session.Uncertain(f"This Bot has a pending {action} operation. "
+                                    "Check bot.py pending and use the original command with --reconcile.",
                                     error_code="PENDING_OPERATION", phase="preflight",
                                     next_command=["bot.py", "pending"])
 
@@ -156,7 +160,7 @@ def save_pending(path, plan, **details):
 
 def load_state(path, account, *, pending=True):
     if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise ValueError("本地提交记录路径异常")
+        raise ValueError("Invalid path for the local submission record.")
     if not path.exists():
         return None
     try:
@@ -168,4 +172,4 @@ def load_state(path, account, *, pending=True):
         pass
     if pending:
         raise invalid_pending()
-    raise ValueError("本地预览记录异常，请核实账号与运行环境")
+    raise ValueError("Invalid local preview record. Verify the account and environment.")

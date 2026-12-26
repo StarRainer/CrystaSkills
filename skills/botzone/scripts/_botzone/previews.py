@@ -92,7 +92,8 @@ class Preview:
             else:
                 changed = not compatible(old, plan)
             if changed:
-                raise Problem("两次预览间内容或线上状态已变化，原预览已失效。请核对后重新预览。",
+                raise Problem("Content or remote state changed between previews. "
+                              "The previous preview is invalid. Review and preview again.",
                               error_code="PREVIEW_CONFLICT")
         # A fresh recovery check can revoke the target after begin(). Do not
         # restore peer approvals from the earlier in-memory snapshot.
@@ -108,20 +109,21 @@ class Preview:
             return
         saved = stable(self.take(confirmation))
         if saved != plan and not (compatible and compatible(saved, plan)):
-            raise Problem("文件、目录或目标已变化，请重新预览", error_code="PREVIEW_MISMATCH")
+            raise Problem("The file, directory or target has changed. Preview again.", error_code="PREVIEW_MISMATCH")
         invalidate(self.path)
 
     def take(self, confirmation=None):
         matches = [row for row in self.rows if self._mine(row)]
         if len(matches) != 1:
-            raise Problem("请先预览本次操作。在同一终端或任务中核实目标后重新预览。",
+            raise Problem("Preview this operation first. Verify the target in the same terminal or task.",
                           error_code="PREVIEW_REQUIRED")
         row, = matches
         plan = row["plan"]
         if time.time() >= row["expires"]:
-            raise Problem("预览已过期，请重新预览", error_code="PREVIEW_REQUIRED")
+            raise Problem("The preview has expired. Preview again.", error_code="PREVIEW_REQUIRED")
         if plan.get("confirmation") != confirmation:
-            raise Problem("请核对本次预览与单独授权的确认码", error_code="CONFIRMATION_REQUIRED")
+            raise Problem("Check the confirmation code against the separately approved preview.",
+                          error_code="CONFIRMATION_REQUIRED")
         self.rows.remove(row)
         self._save()
         return plan

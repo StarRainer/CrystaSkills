@@ -164,11 +164,11 @@ class FileOperations(unittest.TestCase):
         cli(command, "delete", "a/empty")
         self.client.html.side_effect = [self.html("/userfiles/a"), self.html("/userfiles/a/empty"),
                                         self.html("/userfiles/a"), f"<html>{late}</html>"]
-        with self.assertRaisesRegex(ValueError, "仍有内容"):
+        with self.assertRaisesRegex(ValueError, "still contains items"):
             cli(command, "delete", "a/empty", "--apply", MID)
         self.assertEqual(self.writes, [])
         self.client.html.side_effect = self.html
-        with patch.object(command.storage_ops, "post") as post, self.assertRaisesRegex(ValueError, "未能确认"):
+        with patch.object(command.storage_ops, "post") as post, self.assertRaisesRegex(ValueError, "Could not confirm deletion"):
             self.apply("delete", "b")
         post.assert_called_once()
 
@@ -177,13 +177,13 @@ class FileOperations(unittest.TestCase):
             self.items["b"] = b"other"
             cli(command, *args)
             self.items["b"] = b"OTHER"
-            with self.assertRaisesRegex(ValueError, "重新预览"):
+            with self.assertRaisesRegex(ValueError, "Preview again"):
                 cli(command, *args, "--apply", MID)
         self.assertEqual(self.writes, [])
 
     def test_truncated_listing_never_looks_like_an_empty_folder(self):
         self.client.html.side_effect = [self.html("/userfiles"), "<html>" + listing("a")]
-        with self.assertRaisesRegex(ValueError, "不完整"):
+        with self.assertRaisesRegex(ValueError, "incomplete"):
             self.apply("delete", "a")
         self.client.fetch.assert_not_called()
 

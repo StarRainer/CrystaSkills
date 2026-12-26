@@ -21,44 +21,54 @@ REQUIRED = {"id", "name", "game", "source", "code", "description", "extension", 
 
 
 def arguments(sub):
-    for action, label in (("create", "创建新 Bot"), ("publish", "给本人已有 Bot 发布新版本")):
-        command = sub.add_parser(action, help=label + "，默认预览", allow_abbrev=False,
-                                 description=label + "。核对预览后原命令加 --apply 账号ID。结果未知只用 --reconcile。")
+    for action, label in (("create", "Create a Bot"), ("publish", "Publish a new version of your Bot")):
+        command = sub.add_parser(action, help=label + " (preview by default)", allow_abbrev=False,
+                                 description=label + ". Review the preview, then add --apply ACCOUNT_ID to the "
+                                                     "same command. If the outcome is unknown, use only "
+                                                     "--reconcile.")
         if action == "create":
-            command.add_argument("game", help="平台表单中的游戏名")
-            command.add_argument("name", help="Bot 名称，3 至 18 个字符")
-            command.add_argument("language", help="平台编译器编号，例如 cpp17")
+            command.add_argument("game", help="Game name from the Botzone form")
+            command.add_argument("name", help="Bot name (3 to 18 characters)")
+            command.add_argument("language", help="Botzone compiler ID, such as cpp17")
             command.add_argument("protocol", choices=("simple", "json"))
-            command.add_argument("--persistent", action="store_true", help="启用长时运行，默认普通运行")
+            command.add_argument("--persistent", action="store_true",
+                                 help="Enable persistent execution (default is normal execution)")
         else:
             command.add_argument("bot_id", type=object_id)
-        command.add_argument("source", type=Path, help="已检查的单文件 UTF-8 源码，回查时填原路径，无需文件存在")
-        command.add_argument("--description", help="新建默认使用游戏名，更新默认保留原简介")
-        command.add_argument("--public", action="store_true", help="明确授权公开源码。更新不会更改可见性")
+        command.add_argument("source", type=Path,
+                             help="Reviewed UTF-8 source file. For reconciliation, use the original path even if "
+                                  "the file is gone.")
+        command.add_argument("--description",
+                             help="Defaults to the game name for a new Bot or the current description for an update")
+        command.add_argument("--public", action="store_true",
+                             help="Explicitly authorize public source. Publishing a version does not change visibility.")
         write_options(command)
-    check = sub.add_parser("check", help="只读检查创建条件，包括已占用的名称", allow_abbrev=False)
-    check.add_argument("game", help="平台创建表单中的游戏名")
-    check.add_argument("name", help="拟使用的 Bot 名称")
-    check.add_argument("language", nargs="?", help="可与交互方式和源码一起填入，检查完整计划")
+    check = sub.add_parser("check", help="Check creation requirements and name conflicts without submitting",
+                           allow_abbrev=False)
+    check.add_argument("game", help="Game name from the Bot creation form")
+    check.add_argument("name", help="Proposed Bot name")
+    check.add_argument("language", nargs="?", help="Provide this with the protocol and source to check the complete plan")
     check.add_argument("protocol", nargs="?", choices=("simple", "json"))
     check.add_argument("source", nargs="?", type=Path)
     check.add_argument("--description")
     check.add_argument("--persistent", action="store_true")
-    check.add_argument("--public", action="store_true", help="仅检查开源计划，不提交")
-    sub.add_parser("pending", help="查看当前账号待核实的 Bot 与天梯操作")
-    repair = sub.add_parser("repair", allow_abbrev=False, help="核实原提交或修复已确认的创建运行设置差异")
-    repair.add_argument("operation_id", help="bot.py pending 返回的 operation_id")
-    repair.add_argument("confirmation", nargs="?", help="仅在保留开源勾选时，填写单独获准的公开确认码")
+    check.add_argument("--public", action="store_true", help="Check plans for public source without submitting")
+    sub.add_parser("pending", help="List pending Bot and ladder operations for the current account")
+    repair = sub.add_parser("repair", allow_abbrev=False,
+                            help="Verify a submission or repair confirmed runtime differences after creation")
+    repair.add_argument("operation_id", help="operation_id from bot.py pending")
+    repair.add_argument("confirmation", nargs="?",
+                        help="Separately approved confirmation code, only when keeping the source public")
     write_options(repair)
 
 
 def read_source(path):
     if path.is_symlink() or not path.is_file():
-        raise ValueError("请提供一个已准备好的源码文件，不能使用目录或链接")
+        raise ValueError("Provide one prepared source file. Directories and links are not accepted.")
     with path.open("rb") as stream:
         data = stream.read(LIMIT + 1)
     if len(data) > LIMIT or b"\0" in data or not data.decode("utf-8-sig").strip():
-        raise ValueError("源码为空、包含二进制数据或超过 4 MiB")
+        raise ValueError("The source is empty, contains binary data or exceeds 4 MiB.")
     return data
 
 
@@ -132,15 +142,15 @@ def target(html, args, account, source):
     form.feed(html)
     form.close()
     if not REQUIRED <= form.fields:
-        raise ValueError("无法识别 Bot 提交表单")
+        raise ValueError("Could not recognize the Bot submission form.")
     if form.unavailable.intersection({"source", "id", "code", "description"}):
-        raise ValueError("源码、目标或简介字段已禁用，停止提交")
+        raise ValueError("The source, target or description field is disabled. Submission stopped.")
     bots = inventory(html)
     if args.action == "create":
         report = create_checks(form, bots, args)
         if not all(report["checks"].values()):
-            reasons = "、".join(key for key, ok in report["checks"].items() if not ok)
-            raise ValueError(f"创建条件未通过（{reasons}），请用 bot.py check 查看")
+            reasons = ", ".join(key for key, ok in report["checks"].items() if not ok)
+            raise ValueError(f"Creation checks failed ({reasons}). Run bot.py check for details.")
         game_id = report["game_id"]
         game, name = args.game.strip(), args.name.strip()
         plan = dict(bot_id=None, game=game, game_id=game_id, name=name, language=args.language,
@@ -148,25 +158,25 @@ def target(html, args, account, source):
                     base_version_id=None, expected_version=0, description=game)
     else:
         if args.bot_id not in {b["bot_id"] for b in bots}:
-            raise ValueError("目标不在本人 Bot 列表")
+            raise ValueError("The target is missing from your Bot list.")
         live = public_bot(args.bot_id)
         check_listing(bots, live)
         if (live["author_id"] != account or live["disabled"] is not False
                 or matching(bots, live["game_id"], live["name"]) != [args.bot_id]):
-            raise ValueError("线上作者、游戏、名称或版本状态不符")
+            raise ValueError("The remote owner, game, name or version status does not match.")
         if args.public and not live["open_source"]:
-            raise ValueError("不能通过发布新版本将闭源 Bot 改为开源")
+            raise ValueError("Publishing a new version cannot make private source code public.")
         plan = {k: live[k] for k in ("bot_id", "game", "game_id", "name", "simple_io",
                                     "persistent", "open_source", "description")}
         plan.update(language=live["latest_extension"], base_version_id=live["version_id"],
                     base_description=live["description"],
                     expected_version=live["version"] + 1)
     if plan["language"] not in form.compilers or not re.fullmatch(r"[a-zA-Z0-9_+-]{1,16}", plan["language"]):
-        raise ValueError("无法识别平台编译器编号")
+        raise ValueError("Could not identify the Botzone compiler ID.")
     if args.description is not None:
         plan["description"] = args.description.strip()
     if not plan["description"] or len(plan["description"]) > 100:
-        raise ValueError("请用 --description 提供 1 至 100 个字符的简介")
+        raise ValueError("Use --description with 1 to 100 characters.")
     suffix = args.source.suffix
     filename = "submission" + (suffix if re.fullmatch(r"\.[A-Za-z0-9_-]{1,16}", suffix) else "")
     return dict(plan, action=args.action, account_id=account, filename=filename, bytes=len(source),
@@ -185,21 +195,22 @@ def reconcile(args, client, path, state, html):
     plan = state["plan"]
     if args.action == "create" and (args.language != plan["language"] or (args.protocol == "simple") != plan["simple_io"]
                                     or args.persistent != plan["persistent"] or args.public != plan["open_source"]):
-        raise ValueError("请使用原创建参数，或通过 bot.py pending 按操作编号回查")
+        raise ValueError("Use the original creation arguments or look up the operation ID with bot.py pending.")
     if args.action != "repair":
         if args.description is not None and args.description.strip() != plan["description"]:
-            raise ValueError("请核对原提交参数")
+            raise ValueError("Check the original submission arguments.")
         if any(p != path and p.is_file() for p in path.parent.parent.glob("*/" + path.name)):
-            raise ValueError("多个账号存在相同目标，请用 bot.py pending 确认并按操作编号回查")
+            raise ValueError("Multiple accounts have the same target. Use bot.py pending to identify the "
+                             "operation and verify it by ID.")
     return dict(bot_recovery.confirm(client, path, state, html), reconciled=True)
 
 
 def validate(args):
     if args.action == "repair" and args.confirmation and not args.apply:
-        raise ValueError("公开确认码只能用于授权执行")
+        raise ValueError("A public-source confirmation code is valid only for an authorized submission.")
     if args.action == "check":
         if (args.language is not None or args.protocol is not None) and args.source is None:
-            raise ValueError("完整检查请同时提供语言、交互方式和源码文件")
+            raise ValueError("For a full check, provide the language, protocol and source file together.")
 
 
 def execute(args):
@@ -222,7 +233,8 @@ def execute(args):
         plan = target(html, args, account, source)
         check_target(path.parent, plan)
         if plan["open_source"] and not args.public:
-            warning = "此 Bot 已开源。请单独取得公开授权后加 --public 重新预览。"
+            warning = ("This Bot's source is public. Obtain separate approval for public release, then preview "
+                       "again with --public.")
             if args.apply:
                 raise ValueError(warning)
             return dict(plan, dry_run=True, status="preview", ready_to_submit=False, warning=warning)
@@ -230,7 +242,7 @@ def execute(args):
             preview.save(plan)
             return dict(plan, dry_run=True, status="preview", ready_to_submit=True)
         if preview.take() != plan:
-            raise ValueError("源码、目标、设置已变化，请重新预览")
+            raise ValueError("The source, target or settings have changed. Preview again.")
         body = submission(plan, source)
         previews.invalidate(path)
         state = save_pending(path, plan, operation_id="release-" + secrets.token_hex(12),

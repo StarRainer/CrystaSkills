@@ -10,13 +10,14 @@ from _botzone.writes import apply_option
 
 
 def arguments():
-    parser = argparse.ArgumentParser(description="查个人资料，修改本人全站昵称或头像。修改默认只预览。")
+    parser = argparse.ArgumentParser(description="View profiles and update your site-wide nickname or avatar. "
+                                                 "Changes default to a preview.")
     sub = parser.add_subparsers(dest="action", required=True)
-    info = sub.add_parser("info", help="查看本人或指定账号的公开资料")
-    info.add_argument("account", nargs="?", type=object_id, help="省略时核对脚本登录账号")
-    edit = sub.add_parser("edit", help="预览或提交一项个人资料修改", allow_abbrev=False)
+    info = sub.add_parser("info", help="View your profile or the public profile of another account")
+    info.add_argument("account", nargs="?", type=object_id, help="Omit to use the verified signed-in account")
+    edit = sub.add_parser("edit", help="Preview or submit a single profile change", allow_abbrev=False)
     edit.add_argument("field", choices=("nickname", "avatar"))
-    edit.add_argument("value", help="新昵称或本地正方形 PNG、JPEG 图片路径")
+    edit.add_argument("value", help="New nickname or path to a square PNG or JPEG image")
     apply_option(edit)
     return parser.parse_args()
 

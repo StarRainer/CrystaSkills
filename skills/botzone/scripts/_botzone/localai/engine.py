@@ -19,24 +19,24 @@ TURN_TIMEOUT = 10
 def executable(path):
     path = path.resolve(strict=True)
     if not path.is_file() or not os.access(path, os.X_OK):
-        raise ValueError("请指定受信任的本地可执行文件")
+        raise ValueError("Specify a trusted local executable.")
     with path.open("rb") as stream:
         header = stream.readline(512)
     if os.name == "nt":
         if path.suffix.lower() != ".exe" or not header.startswith(b"MZ"):
-            raise ValueError("请选择有效的 Windows 可执行文件")
+            raise ValueError("Select a valid Windows executable.")
     elif header.startswith(b"#!"):
         # The kernel executes the interpreter directly. A CRLF shebang fails on Linux.
         interpreter = header[2:].split()
         if not interpreter or b"\r" in header or not os.access(interpreter[0], os.X_OK):
-            raise ValueError("请核对脚本首行的解释器和 LF 换行")
+            raise ValueError("Check the script's interpreter line and use LF line endings.")
     elif sys.platform == "darwin":
         # Native Mach-O and universal binaries, including swapped byte order.
         magic = header[:4]
         if not {magic, magic[::-1]} & {bytes.fromhex(m) for m in ("feedface", "feedfacf", "cafebabe", "cafebabf")}:
-            raise ValueError("请选择 macOS 可执行文件或带解释器声明的脚本")
+            raise ValueError("Select a macOS executable or a script with a shebang.")
     elif sys.platform.startswith("linux") and not header.startswith(b"\x7fELF"):
-        raise ValueError("请选择 Linux 可执行文件或带解释器声明的脚本")
+        raise ValueError("Select a Linux executable or a script with a shebang.")
     return path
 
 
@@ -78,9 +78,10 @@ class Engine:
         try:
             return await asyncio.wait_for(self._exchange(request), timeout=TURN_TIMEOUT)
         except asyncio.TimeoutError:
-            raise ValueError("本地程序应答超时，请检查交互格式、换行和缓冲区刷新") from None
+            raise ValueError("The local engine timed out. Check the protocol, line endings and output flushing.") from None
         except (OSError, UnicodeError, subprocess.SubprocessError):
-            raise ValueError("本地程序启动或通信失败，请核对可执行文件和交互格式") from None
+            raise ValueError("Could not start or communicate with the local engine. "
+                             "Check the executable and protocol.") from None
 
     async def _exchange(self, request):
         data = self.conversation.receive(request, continuing=self.persistent)
@@ -98,7 +99,7 @@ class Engine:
                 self.process.stdin.write(b"+")
         proc = self.process
         if proc.returncode is not None:
-            raise ValueError("常驻程序提前退出")
+            raise ValueError("The persistent engine exited early.")
         proc.stdin.write(data.encode("utf8"))
         await proc.stdin.drain()
         lines = []
@@ -107,19 +108,19 @@ class Engine:
             try:
                 raw = await proc.stdout.readline()
             except ValueError:
-                raise ValueError("本地程序单行输出过长") from None
+                raise ValueError("The engine output line is too long.") from None
             if not raw:
                 if await proc.wait() or self.persistent:
-                    raise ValueError("本地程序异常退出或未按约定保持运行")
+                    raise ValueError("The engine exited abnormally or failed to stay running.")
                 await self.close()
                 break
             size += len(raw)
             if size > MAX_OUTPUT:
-                raise ValueError("本地程序单回合输出过长")
+                raise ValueError("The engine produced too much output for one turn.")
             line = raw.decode("utf8").rstrip("\r\n")
             if line == MARKER:
                 if not raw.endswith(b"\n"):
-                    raise ValueError("常驻标记必须独占一行并以换行结束")
+                    raise ValueError("The keep-running marker must be on its own line and end with a newline.")
                 self.persistent = True
                 break
             lines.append(line)

@@ -17,19 +17,23 @@ from .writes import save_pending, write_options
 
 
 def arguments(commands):
-    for action, label in (("join", "参加天梯"), ("leave", "退出天梯"), ("history", "本人 Bot 最近天梯对局")):
-        cmd = commands.add_parser(action, allow_abbrev=False, help=label,
-                                  description=label + ("，仅限当前账号" if action == "history" else "，默认预览，切换可能清零积分"))
+    for action, label in (("join", "Join the ladder"),
+                          ("leave", "Leave the ladder"),
+                          ("history", "Show recent ladder matches for your Bot")):
+        note = (". Only available for the current account." if action == "history"
+                else ". Preview by default. Changing ladder status may reset your score.")
+        cmd = commands.add_parser(action, allow_abbrev=False, help=label, description=label + note)
         cmd.add_argument("bot_id", type=object_id, metavar="BOT_ID")
         if action != "history":
             write_options(cmd)
-            cmd.add_argument("--accept-score-reset", action="store_true", help="执行切换时确认接受积分可能被清零")
+            cmd.add_argument("--accept-score-reset", action="store_true",
+                             help="Confirm that you accept a possible score reset when changing ladder status")
 
 
 def owned(listing, bot_id):
     bots = inventory(listing)
     if sum(b["bot_id"] == bot_id for b in bots) != 1:
-        raise ValueError("无法在本人列表中确认目标 Bot")
+        raise ValueError("Could not verify the target Bot in your account.")
     return bots
 
 
@@ -46,9 +50,9 @@ def history_table(client, args):
     bot = data.get("bot") or {}
     if (data.get("success") is not True or bot.get("_id") != args.bot_id
             or (bot.get("user") or {}).get("_id") != account or not isinstance(data.get("table"), str)):
-        raise ValueError("无法取得本人天梯对局表，请核实登录状态")
+        raise ValueError("Could not load your ladder history. Check your login.")
     if (bot.get("game") or {}).get("_id", game) != game:
-        raise ValueError("本人列表与对局表的游戏不符")
+        raise ValueError("Your Bot list and match history show different games.")
     return data["table"], game, account
 
 
@@ -58,13 +62,13 @@ def history_rows(client, args):
     parser.feed(table)
     parser.close()
     if (table.strip() and not parser.rows) or parser.row is not None:
-        raise ValueError("天梯对局表结构异常")
+        raise ValueError("Unexpected ladder history table format.")
     for row in parser.rows:
         if row.get("game_id", game) != game:
-            raise ValueError("天梯对局所属游戏不符")
+            raise ValueError("The ladder match is for a different game.")
         for player in row["players"]:
             if player["bot_id"] == args.bot_id and player.get("author_id", account) != account:
-                raise ValueError("天梯对局中的本人账号不符")
+                raise ValueError("The account in the ladder match does not match yours.")
     return parser.rows
 
 
@@ -74,13 +78,13 @@ def recent(client, args):
         players = row["players"]
         seats = [p["seat"] for p in players if p["bot_id"] == args.bot_id]
         if players and len(seats) != 1:
-            raise ValueError("天梯对局中的本人 Bot 身份不明确")
+            raise ValueError("Could not uniquely identify your Bot in the ladder match.")
         seat = seats[0] if seats else None
         finished = row["status"] == "回放"
         row.update(seat=seat, result=result_for(players, seat) if finished and seats else None)
         mid = row["match_id"]
         if mid in matches and matches[mid] != row:
-            raise ValueError("同一对局的天梯记录不一致")
+            raise ValueError("Conflicting ladder records for the same match.")
         matches[mid] = row
     return dict(bot_id=args.bot_id, source=SITE + "/mybots/detail/" + args.bot_id, fetched_at=timestamp(),
                 scope="recent", match_ids=list(matches), matches=list(matches.values()))
@@ -90,17 +94,18 @@ def inspect(listing, args):
     bots = owned(listing, args.bot_id)
     info = status(args.bot_id)
     if info["author_id"] != args.author_id or info["bot_id"] != args.bot_id:
-        raise ValueError("作者或 Bot 不符，停止切换")
+        raise ValueError("The owner or Bot does not match. Ladder status was not changed.")
     check_listing(bots, info)
     if info["ranked"] and not info["latest_on_ladder"]:
-        raise ValueError("在榜版本与最新版不同，请先用 status 核实")
+        raise ValueError("The ranked version differs from the latest version. Check with status first.")
     if args.action == "join" and not info["ranked"]:
         if info["disabled"] is not False:
-            raise ValueError("无法确认版本可用")
+            raise ValueError("Could not verify that this version is available.")
         for other in bots:
             if other["game_id"] == info["game_id"] and other["bot_id"] != args.bot_id:
                 if public_bot(other["bot_id"])["ranked"]:
-                    raise ValueError("同游戏已有本人其他 Bot 在榜，请先核实目标与退榜授权")
+                    raise ValueError("You already have another Bot on this game's ladder. "
+                                     "Verify the target and obtain permission before leaving.")
     fields = ("bot_id", "game_id", "game", "name", "version_id", "version", "ranked", "ranked_version_id",
               "simple_io", "persistent", "open_source")
     plan = dict(action=args.action, account_id=args.author_id, **{k: info[k] for k in fields})
@@ -109,11 +114,13 @@ def inspect(listing, args):
 
 def confirm(listing, args, plan, pending):
     if plan.get("conflict"):
-        raise Uncertain("切换回执与目标冲突，请人工核对，勿重发", error_code="TARGET_CONFLICT", status="conflict")
+        raise Uncertain("The ladder receipt conflicts with the target. Verify manually. Do not resubmit.",
+                        error_code="TARGET_CONFLICT", status="conflict")
     current, result = inspect(listing, args)
     fields = ("account_id", "bot_id", "game_id", "version_id", "version", "simple_io", "persistent", "open_source")
     if current["ranked"] != (args.action == "join") or any(current[k] != plan[k] for k in fields):
-        raise Uncertain("无法确认原版本的天梯状态，保留记录，勿重复切换。")
+        raise Uncertain("Could not verify ladder status for the original version. The record was kept. "
+                        "Do not toggle again.")
     pending.unlink()
     return dict(result, dry_run=False, changed=True, reconciled=args.reconcile)
 
@@ -122,7 +129,7 @@ def execute(args):
     if args.action == "history":
         return recent(Session(), args)
     if args.accept_score_reset and not args.apply:
-        raise ValueError("积分风险确认只能与 --apply 账号ID 同时使用")
+        raise ValueError("Use --accept-score-reset only with --apply ACCOUNT_ID.")
     client = Session()
     with locked(client, args) as (account, listing, path, original, slot):
         args.author_id = account
@@ -133,16 +140,17 @@ def execute(args):
         desired = args.action == "join"
         change = plan["ranked"] != desired
         if args.apply and original != plan:
-            raise ValueError("预览的目标、版本或状态已变化，停止切换，请重新预览")
+            raise ValueError("The target, version or status differs from the preview. Preview again.")
         if not args.apply:
             slot.save(plan, compatible=compatible)
         if not args.apply or not change:
             return dict(result, dry_run=not args.apply, change_required=change, changed=False, score_reset_risk=change)
         if not args.accept_score_reset:
-            raise ValueError("切换可能清零积分，需明确授权并指定 --accept-score-reset")
+            raise ValueError("This may reset your score. Obtain explicit approval. "
+                             "Preview again before applying with --accept-score-reset.")
         # Botzone offers only a toggle. Never retry an unresolved submission.
         if inspect(client.require(account), args)[0] != plan:
-            raise ValueError("上榜状态或目标已变化，停止切换，请重新核对")
+            raise ValueError("Ladder status or target changed before submission. Check again.")
         previews.invalidate(path)
         save_pending(pending, plan)
         phase = "submit"
@@ -150,7 +158,7 @@ def execute(args):
             reply = post(client, "/mybots/rankbot", {"botid": args.bot_id})
             if receipt(reply, plan).get("receipt_conflict"):
                 save_pending(pending, dict(plan, conflict=True))
-                raise Uncertain("回执与目标不符", status="conflict", error_code="TARGET_CONFLICT")
+                raise Uncertain("The receipt does not match the target.", status="conflict", error_code="TARGET_CONFLICT")
             if reply["bot"]["ranked"] is not desired:
                 raise ValueError
             phase = "verify"
@@ -160,7 +168,8 @@ def execute(args):
             raise
         except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
             status = "conflict" if error_info(exc)["error_code"] == "TARGET_CONFLICT" else "pending"
-            raise Uncertain(f"切换结果待核实，用 {args.action} {args.bot_id} --reconcile 回查，勿重发。",
+            raise Uncertain(f"Ladder status is unconfirmed. Run ladder.py {args.action} {args.bot_id} --reconcile. "
+                            "Do not resubmit.",
                             **error_info(exc), action=args.action, phase=phase, status=status,
                             account_id=account, bot_id=args.bot_id,
                             next_command=["ladder.py", args.action, args.bot_id, "--reconcile"]) from None

@@ -11,34 +11,34 @@ def json_field(html, field, *, optional=False):
     if not found:
         if optional:
             return None
-        raise ValueError(f"回放缺少 {field}，请检查是否公开或页面是否改变")
+        raise ValueError(f"The replay is missing {field}. Check visibility and page structure.")
     return json.JSONDecoder().raw_decode(html, found.end())[0]
 
 
 def validate_log(log, players):
     if not isinstance(log, list) or not log or not isinstance(players, list) or not players:
-        raise ValueError("无法读取回放")
+        raise ValueError("Could not read the replay.")
     if not all(isinstance(event, dict) for event in log) or not all(isinstance(p, dict) for p in players):
-        raise ValueError("回放行动或玩家格式错误")
+        raise ValueError("Invalid replay actions or players.")
     last = log[-1].get("output", {})
     if not isinstance(last, dict) or last.get("command") != "finish":
-        raise ValueError("回放尚未结束或裁判未正常结束")
+        raise ValueError("The replay is unfinished or the judge did not finish normally.")
     has_actions = False
     for event in log:
         for slot, action in event.items():
             if slot.isdecimal():
                 if not isinstance(action, dict) or int(slot) >= len(players):
-                    raise ValueError("回放的行动或玩家序号无效")
+                    raise ValueError("Invalid action or player index in the replay.")
                 has_actions = True
     if not has_actions:
-        raise ValueError("回放没有可识别的选手行动")
+        raise ValueError("No recognizable player actions in the replay.")
     return last
 
 
 def parse_replay(html, mid):
     identity = re.search(r"""(?m)^[ \t]*(?:(?:var|let|const)\s+)?matchID\s*=\s*['"]([^'"]*)['"]""", html)
     if identity and identity[1] != mid:
-        raise ValueError("回放与指定对局 ID 不一致")
+        raise ValueError("The replay does not match the requested match ID.")
     players = json_field(html, "playerNames")
     log = json_field(html, "_rawLogJSON")
     if isinstance(log, str):
@@ -49,7 +49,7 @@ def parse_replay(html, mid):
     for i, person in enumerate(players):
         name = person.get("name")
         if not isinstance(name, str) or not name.strip():
-            raise ValueError("回放缺少玩家名称")
+            raise ValueError("Missing player name in the replay.")
         avatar = re.fullmatch(rf"/avatar/({ID})\.png", person.get("imgid") or "")
         pid = person.get("id")
         seats.append(dict(seat=i, name=name, account_id=avatar[1] if avatar else None,

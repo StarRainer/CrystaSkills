@@ -176,6 +176,34 @@ class MatchTests(unittest.TestCase):
                 self.page.return_value = html
                 cli(matches, "detail", MID)
 
+    def test_localized_system_errors_do_not_become_cli_diagnostics(self):
+        self.page.side_effect = [row(THIRD) + more(THIRD), OSError("连接中断")]
+        result = cli(matches, "list")
+        self.assertEqual(result["warning"], "Could not read the next page of matches.")
+        with TemporaryDirectory() as tmp:
+            blocked = Path(tmp) / "已有文件"
+            blocked.touch()
+            failure, = cli(matches, "download", blocked, MID)["failures"]
+            self.assertIn("download directory", failure["reason"])
+            self.assertTrue(failure["reason"].isascii())
+            self.page.side_effect = [replay(), row(MID)]
+            with patch.object(matchdata, "save_new", side_effect=PermissionError("拒绝访问")):
+                failure, = cli(matches, "download", tmp, MID)["failures"]
+            self.assertEqual(failure["stage"], "save")
+            self.assertEqual(failure["reason"], "Could not read or save the replay (PermissionError).")
+
+    def test_cached_warning_stays_in_the_original_file(self):
+        with TemporaryDirectory() as tmp:
+            self.page.side_effect = [replay(), row(MID)]
+            data = cli(matches, "detail", MID)
+            data["warning"] = "旧版警告"
+            path = Path(tmp) / (MID + ".json")
+            original = json.dumps(data, ensure_ascii=False).encode("utf8")
+            path.write_bytes(original)
+            warning, = cli(matches, "download", tmp, MID)["warnings"]
+            self.assertIn("existing replay contains a warning", warning["reason"])
+            self.assertEqual(path.read_bytes(), original)
+
     def test_download_matches_detail_and_skips_existing_files(self):
         with TemporaryDirectory() as tmp:
             dest = Path(tmp) / "new folder"

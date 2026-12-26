@@ -9,13 +9,13 @@ from _botzone import SITE, catalog, game_info, run
 
 
 def arguments():
-    parser = argparse.ArgumentParser(description="查询 Botzone 游戏资料。仅查看裁判代码需要登录。")
+    parser = argparse.ArgumentParser(description="Look up Botzone game information. Only judge source requires login.")
     sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("list", help="列出所有游戏的中英文名、ID 和玩家人数")
-    for name, help_text in (("info", "查询人数、详情和规则链接"),
-                            ("rules", "读取官方规则、交互说明和页面内的示例"),
-                            ("judge", "登录后查看平台允许访问的裁判源码")):
-        sub.add_parser(name, help=help_text).add_argument("game", help="中文名、英文名或游戏 ID")
+    sub.add_parser("list", help="List game names in Chinese and English, IDs and player counts")
+    for name, help_text in (("info", "Show player counts, game details and rule links"),
+                            ("rules", "Read official rules, protocol instructions and examples"),
+                            ("judge", "View accessible judge source after signing in")):
+        sub.add_parser(name, help=help_text).add_argument("game", help="Chinese or English game name or game ID")
     return parser.parse_args()
 
 

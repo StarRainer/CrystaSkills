@@ -113,7 +113,7 @@ class Article(HTMLParser):
         self.feed(html)
         self.close()
         if self.depth or self.skip or self.pre:
-            raise ValueError("游戏资料不完整，请核对平台原文。")
+            raise ValueError("Game information is incomplete. Check the original page.")
         self.flush()
         return "\n".join(self.lines)
 
@@ -146,7 +146,7 @@ def details(game, rules=False):
     article = Article()
     inline = article.read(page(path))
     if article.games != {game["game_id"]}:
-        raise ValueError("详情与游戏目录不符，请核对游戏。")
+        raise ValueError("The game details do not match the catalog. Check the game.")
     result = dict(game, source=SITE + path, wiki=None)
     names = wiki_names(game)
     links = {t.casefold(): t for t in article.titles}
@@ -156,15 +156,15 @@ def details(game, rules=False):
             doc = json.loads(wiki_page(title, metadata_only=not rules))["parse"]
             final = doc["title"]
             if not isinstance(final, str) or final.casefold() not in names:
-                raise ValueError("Wiki 词条与游戏不符")
+                raise ValueError("The wiki entry does not match the game.")
             if rules:
                 body = Article(wiki=True).read(doc["text"]["*"])
                 if not body.strip():
-                    raise ValueError("Wiki 正文为空")
+                    raise ValueError("The wiki article is empty.")
         except RateLimited:
             raise
         except (ValueError, KeyError, TypeError):
-            result["warning"] = "未能核实该游戏的 Wiki 资料，请以游戏详情页为准。"
+            result["warning"] = "Could not verify the wiki entry. Refer to the game details page."
         else:
             result["wiki"] = WIKI + "/index.php?" + urlencode({"title": final})
             if rules:
@@ -172,8 +172,8 @@ def details(game, rules=False):
     if not rules:
         return result
     if "ENOENT" in inline or not has_inline_rules(article, game):
-        reason = "无法核实 Wiki 词条或规则正文" if title else "平台暂未提供可核实的游戏规则"
-        raise ValueError(f"{reason}，请查看 {SITE + path}")
+        reason = "Could not verify the wiki entry or rules" if title else "No verifiable rules are available for this game"
+        raise ValueError(f"{reason}. See {SITE + path}")
     return dict(result, text=inline)
 
 
@@ -185,10 +185,10 @@ def judge(game):
     try:
         doc = json.loads(raw)
     except ValueError:
-        raise ValueError("无法读取裁判源码响应") from None
+        raise ValueError("Could not read the judge source response.") from None
     if not isinstance(doc, dict) or doc.get("success") is not True:
-        raise ValueError("平台未提供裁判代码，请核对登录、游戏和访问权限。")
+        raise ValueError("Judge source unavailable. Check your login, game and access permissions.")
     code = doc.get("message")
     if doc.get("binary") or not isinstance(code, str) or not code.strip():
-        raise ValueError("没有可显示的文本裁判源码。")
+        raise ValueError("No text version of the judge source is available.")
     return dict(game, source=SITE + path, code=code)

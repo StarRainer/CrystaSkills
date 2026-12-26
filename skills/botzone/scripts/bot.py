@@ -15,27 +15,33 @@ from _botzone.versions import find_version
 
 def text_source(raw):
     if b"\0" in raw:
-        raise ValueError("二进制或压缩源码请指定输出路径保存，不自动解包")
+        raise ValueError("Specify an output path for binary or compressed source. Files are not unpacked automatically.")
     return raw.decode("utf-8-sig")
 
 
 def arguments():
-    parser = argparse.ArgumentParser(description="管理 Bot 和版本。创建、发版、修改及删除默认预览。", allow_abbrev=False)
+    parser = argparse.ArgumentParser(description="Manage Bots and versions. Creation, publishing, edits and "
+                                                 "deletion default to a preview.",
+                                     allow_abbrev=False)
     sub = parser.add_subparsers(dest="action", required=True)
-    listing = sub.add_parser("list", help="我的 Bot，或指定账号的公开列表", allow_abbrev=False)
-    listing.add_argument("account", type=object_id, nargs="?", help="省略时查询本人列表")
-    listing.add_argument("--game", help="按游戏筛选")
-    listing.add_argument("--name", help="按 Bot 名称筛选")
+    listing = sub.add_parser("list", help="List your Bots or another account's public Bots", allow_abbrev=False)
+    listing.add_argument("account", type=object_id, nargs="?", help="Omit to list your own Bots")
+    listing.add_argument("--game", help="Filter by game")
+    listing.add_argument("--name", help="Filter by Bot name")
     publish.arguments(sub)
     bot_changes.arguments(sub)
-    actions = {"info": "查看 Bot 设置和最新版", "versions": "查看版本列表或指定版本",
-               "source": "显示或保存一版源码", "diff": "比较两版源码", "export": "批量导出源码"}
+    actions = {"info": "Show the Bot settings and latest version", "versions": "List versions or inspect one version",
+               "source": "Print or save the source for one version",
+               "diff": "Compare source across two versions",
+               "export": "Export source files for multiple versions"}
     for name, label in actions.items():
         p = sub.add_parser(name, help=label, allow_abbrev=False,
-                           description=label + ("。" if name == "info" else "。版本可填数字版本号、复制 ID 或 latest。"))
+                           description=label + ("." if name == "info"
+                                                else ". Specify a version number, version ID or latest."))
         p.add_argument("bot_id", type=object_id)
         if name in ("source", "diff", "export"):
-            p.add_argument("--private", action="store_true", help="仅查看本人闭源 Bot，需登录")
+            p.add_argument("--private", action="store_true",
+                           help="Access private source only for your own Bot. Requires login.")
         if name == "versions":
             p.add_argument("version", nargs="?")
         if name == "source":
@@ -44,10 +50,10 @@ def arguments():
             p.add_argument("old")
             p.add_argument("new")
         if name in ("diff", "source"):
-            p.add_argument("out", nargs="?", type=Path, help="保存到新文件，--private 时必填")
+            p.add_argument("out", nargs="?", type=Path, help="Save to a new file (required with --private)")
         if name == "export":
-            p.add_argument("directory", type=Path, help="将在此处新建以 Bot ID 命名的目录")
-            p.add_argument("versions", nargs="+", help="指定一版或多版，全部导出填 all")
+            p.add_argument("directory", type=Path, help="Create a subdirectory here named after the Bot ID")
+            p.add_argument("versions", nargs="+", help="One or more versions, or all for every version")
 
     args = parser.parse_args()
     if args.action in ("edit", "delete"):
@@ -55,7 +61,7 @@ def arguments():
     if args.action in ("check", "repair"):
         publish.validate(args)
     if args.action in ("source", "diff") and args.private and not args.out:
-        raise ValueError("--private 需要指定新的本地输出文件，以免私有内容进入日志")
+        raise ValueError("With --private, specify a new local output file to keep private content out of logs.")
     return args
 
 
@@ -113,7 +119,7 @@ def export_sources(info, args):
     items = info["versions"] if args.versions == ["all"] else [find_version(info, v) for v in args.versions]
     base = args.directory / args.bot_id
     if not info["open_source"] and not args.private:
-        raise ValueError("此 Bot 未公开源码。自己的 Bot 可使用 --private")
+        raise ValueError("This Bot's source is private. Use --private for a Bot you own.")
     base.mkdir(mode=0o700, parents=True)
     files = []
     for number, item in {item["version"]: item for item in items}.items():

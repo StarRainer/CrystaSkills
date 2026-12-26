@@ -16,39 +16,40 @@ from _botzone.writes import apply_option
 
 
 def arguments():
-    parser = argparse.ArgumentParser(description="管理 Botzone 账号存储。所有远端写入默认只预览。")
+    parser = argparse.ArgumentParser(description="Manage Botzone account storage. All remote changes default to a preview.")
     commands = parser.add_subparsers(dest="action", required=True)
     for action, help_text in (
-        ("usage", "查看容量和剩余空间"),
-        ("list", "列出目录内容"),
-        ("mkdir", "按需创建目录及其父目录"),
-        ("upload", "上传本地文件到远端路径，回读校验"),
-        ("download", "下载远端文件到新的本地文件"),
-        ("verify", "比对本地与远端文件的大小和 SHA-256"),
-        ("copy", "复制远端文件或目录到新路径"),
-        ("move", "移动远端文件或目录到新路径"),
-        ("rename", "在原目录内更名"),
-        ("delete", "删除远端文件或目录，非空目录须先预览再确认"),
+        ("usage", "Show storage capacity and available space"),
+        ("list", "List directory contents"),
+        ("mkdir", "Create a directory and any missing parents"),
+        ("upload", "Upload a local file and verify the remote contents"),
+        ("download", "Download a remote file to a new local file"),
+        ("verify", "Compare the size and SHA-256 of local and remote files"),
+        ("copy", "Copy a remote file or directory to a new path"),
+        ("move", "Move a remote file or directory to a new path"),
+        ("rename", "Rename an item in its current directory"),
+        ("delete", "Delete a remote file or directory. Preview and confirm nonempty directories separately."),
     ):
         cmd = commands.add_parser(action, help=help_text, description=help_text, allow_abbrev=False)
         if action == "list":
-            cmd.add_argument("remote", nargs="?", default="", help="省略时列出根目录")
+            cmd.add_argument("remote", nargs="?", default="", help="Omit to list the storage root")
         if action in ("upload", "verify"):
-            cmd.add_argument("local", type=Path, help="本地文件")
+            cmd.add_argument("local", type=Path, help="Local file")
         if action not in ("usage", "list"):
-            cmd.add_argument("remote", type=storage.remote_path, help="相对存储根目录的路径")
+            cmd.add_argument("remote", type=storage.remote_path, help="Path relative to the storage root")
         if action == "download":
-            cmd.add_argument("out", type=Path, help="保存到此文件，不覆盖")
+            cmd.add_argument("out", type=Path, help="New output file. Existing files are never overwritten.")
         elif action in ("move", "copy", "rename"):
             cmd.add_argument("target", type=storage.remote_path,
-                             help="同级新名称" if action == "rename" else "完整目标路径，含新名称")
+                             help="New name in the same directory" if action == "rename"
+                             else "Full destination path including the new name")
         elif action == "delete":
-            cmd.add_argument("confirmation", nargs="?", help="非空目录预览返回的确认码")
+            cmd.add_argument("confirmation", nargs="?", help="Confirmation code from the nonempty directory preview")
         if action in ("mkdir", "upload", "move", "copy", "rename", "delete"):
             apply_option(cmd)
     args = parser.parse_args()
     if args.action == "delete" and args.confirmation and not args.apply:
-        parser.error("确认码仅用于授权删除，请同时指定 --apply ACCOUNT_ID")
+        parser.error("Use a confirmation code only for an authorized deletion with --apply ACCOUNT_ID.")
     return args
 
 
@@ -83,11 +84,11 @@ def upload(client, local, remote, apply, account, record, slot):
     directory, _, name = remote.rpartition("/")
     root, entries, missing = storage.directory_plan(client, directory)
     if entries.get(name) == "folder":
-        raise ValueError("上传目标是目录，请指定完整文件路径")
+        raise ValueError("The upload destination is a directory. Specify the full file path.")
     if name in entries:
         info = metadata(storage.file_bytes(client, remote, root["capacity"]))
         if not matches(local, info):
-            raise ValueError("远端同名文件内容不同，禁止覆盖")
+            raise ValueError("A remote file with the same name has different contents. Overwriting is not allowed.")
         plan = dict(remote=remote, reused=True, new_directories=[], **info)
         slot.check(plan, apply)
         return dict(plan, bytes_required=0, uploaded=False, dry_run=not apply,
@@ -95,11 +96,11 @@ def upload(client, local, remote, apply, account, record, slot):
 
     size = local.stat().st_size
     if size > root["available_bytes"]:
-        raise ValueError("存储空间不足，不会自动删除文件")
+        raise ValueError("Insufficient storage space. No files will be deleted automatically.")
     with local.open("rb") as stream:
         data = stream.read(size + 1)
     if len(data) != size:
-        raise ValueError("读取期间本地文件大小发生变化，请重新预览")
+        raise ValueError("The local file size changed during reading. Preview again.")
     info = metadata(data)
     plan = dict(remote=remote, reused=False, new_directories=missing, **info)
     slot.check(plan, apply, compatible=shared_parents)
@@ -117,7 +118,7 @@ def upload(client, local, remote, apply, account, record, slot):
             del data
             stage = "verify"
             if metadata(storage.file_bytes(client, remote, size)) != info:
-                raise Problem("回读摘要不一致", error_code="UPLOAD_MISMATCH")
+                raise Problem("The digest of the downloaded file does not match.", error_code="UPLOAD_MISMATCH")
             record.unlink()
         except Rejected as exc:
             if stage == "upload":
@@ -127,14 +128,16 @@ def upload(client, local, remote, apply, account, record, slot):
             raise
         except (OSError, ValueError) as exc:
             if stage == "record":
-                raise Problem("无法安全保存本机待核实记录，未发送文件，请检查用户环境和目录权限",
+                raise Problem("Could not safely save the pending record. No file was sent. "
+                              "Check the user environment and directory permissions.",
                               phase=stage, error_code="LOCAL_IO", dry_run=False, uploaded=False, reused=False,
                               verified=False, verification="unverified", **journal) from None
             if stage == "preflight":
                 details = error_info(exc) if isinstance(exc, Problem) else {"error_code": "DESTINATION_CHANGED"}
-                raise Problem("未发送文件，请检查目录和目标文件状态", phase=stage, dry_run=False, uploaded=False,
+                raise Problem("No file was sent. Check the directory and destination file.",
+                              phase=stage, dry_run=False, uploaded=False,
                               reused=False, verified=False, verification="unverified", **journal, **details) from None
-            raise Uncertain("上传或回读未核实，请先核对目录和文件摘要，勿重发",
+            raise Uncertain("Upload or verification is unconfirmed. Check the directory and file digest. Do not resubmit.",
                             phase=stage, **journal, **error_info(exc), dry_run=False,
                             uploaded=False if stage == "mkdir" else None, reused=None, verified=False,
                             verification="unverified", next_command=["storage.py", "verify", str(local), remote]) from None
@@ -146,12 +149,12 @@ def read_file(client, args):
     directory, _, name = args.remote.rpartition("/")
     listing = storage.listing(client, directory)
     if listing["entries"].get(name) != "file":
-        raise ValueError("远端文件不存在或目标是目录")
+        raise ValueError("Remote file not found or the target is a directory.")
     data = storage.file_bytes(client, args.remote, listing["capacity"], download=args.action == "download")
     info = metadata(data)
     if args.action == "verify":
         if not matches(args.local, info):
-            raise ValueError("本地和远端文件的大小或 SHA-256 不一致")
+            raise ValueError("Local and remote file size or SHA-256 mismatch.")
         return dict(remote=args.remote, **info, verified=True, verification="remote_sha256")
     save_new(args.out, data)
     return dict(remote=args.remote, **info, out=str(args.out), verified=False, verification="download_digest")
@@ -160,9 +163,9 @@ def read_file(client, args):
 def main():
     args = arguments()
     if args.action in ("upload", "verify") and (args.local.is_symlink() or not args.local.is_file()):
-        raise ValueError("请指定普通本地文件，不能使用链接")
+        raise ValueError("Specify a regular local file. Links are not allowed.")
     if args.action == "download" and (args.out.exists() or args.out.is_symlink()):
-        raise ValueError("下载目标已存在，请指定新文件")
+        raise ValueError("The download destination already exists. Specify a new file.")
     client = Session()
     account = getattr(args, "apply", None)
     apply = account is not None

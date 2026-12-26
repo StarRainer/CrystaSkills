@@ -20,7 +20,7 @@ from .errors import Problem
 
 class AuthRequired(Problem):
     def __init__(self, *, phase="authenticate"):
-        super().__init__("AUTH_REQUIRED: 请在可信终端运行 auth.py login，或配置本机会话。",
+        super().__init__("AUTH_REQUIRED: Run auth.py login in a trusted terminal or configure a local session.",
                          error_code="AUTH_REQUIRED", phase=phase, next_command=["auth.py", "login"])
 
 
@@ -67,7 +67,7 @@ def protect(data, decrypt=False):
     api = ctypes.windll.crypt32
     fn = api.CryptUnprotectData if decrypt else api.CryptProtectData
     if not fn(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):
-        raise ValueError("本机无法处理会话，请重新登录。")
+        raise ValueError("Cannot access the saved session. Sign in again.")
     try:
         return ctypes.string_at(result.data, result.size)
     finally:
@@ -88,7 +88,7 @@ def check_secret_directory(folder):
     if os.name == "posix":
         info = folder.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
-            raise ValueError("本机凭据目录必须归本人所有，且只允许本人写入")
+            raise ValueError("The credentials directory must belong to you and must not be writable by other users.")
 
 
 def account_directory(scope, account):
@@ -103,7 +103,7 @@ def account_directory(scope, account):
 def check_private(stream):
     info = os.fstat(stream.fileno())
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise ValueError("请使用仅本用户可访问的普通文件")
+        raise ValueError("Use a regular file that only you can access.")
 
 
 def save_protected(path, data):
@@ -133,11 +133,11 @@ def read_secret(path):
             data = stream.read(65537)
     else:
         if path.is_symlink() or not path.is_file():
-            raise ValueError("本机凭据文件异常")
+            raise ValueError("Invalid local credentials file.")
         with path.open("rb") as stream:
             data = stream.read(65537)
     if len(data) > 65536:
-        raise ValueError("本机凭据文件过大")
+        raise ValueError("The local credentials file is too large.")
     return protect(data, decrypt=True)
 
 
@@ -154,7 +154,7 @@ def request(path, *, cookie=None, data=None, content_type=None, jar=None, limit=
     """Never redirect private traffic or include response bodies in errors."""
     if (not path.startswith("/") or path.startswith("//") or "\\" in path
             or "#" in path or any(ord(c) < 32 for c in path)):
-        raise ValueError("无效的 Botzone 请求路径")
+        raise ValueError("Invalid Botzone request path.")
     headers = {"Accept-Language": "zh-CN"}
     if cookie:
         headers["Cookie"] = check_cookie(cookie)
@@ -202,7 +202,7 @@ class Session:
         try:
             text = raw.decode("utf-8-sig")
         except UnicodeError:
-            raise ValueError("无法解析 Botzone 页面。") from None
+            raise ValueError("Could not parse the Botzone page.") from None
         if re.search(r"""id=["']frmLogin["']""", text) and "botlistitem" not in text:
             raise AuthRequired()
         return text
@@ -214,11 +214,11 @@ class Session:
             raise AuthRequired()
         ids = set(re.findall(r"""href=["']/user/([a-f0-9]{24})["']""", html))
         if len(ids) != 1:
-            raise ValueError("无法确定账号 ID，请核对个人 Bot 列表。")
+            raise ValueError("Could not determine the account ID. Check your Bot list.")
         return {"authenticated": True, "account_id": ids.pop()}
 
     def require(self, expected):
         html = self.html("/mybots")
         if self.identity(html)["account_id"] != expected:
-            raise ValueError("登录账号与目标不符。")
+            raise ValueError("The signed-in account does not match the target.")
         return html
