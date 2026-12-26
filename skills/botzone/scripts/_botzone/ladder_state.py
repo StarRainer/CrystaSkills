@@ -3,18 +3,20 @@
 import json
 import os
 import re
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 
 from . import ID, timestamp
 from .manual import temporary_profile
-from .session import Uncertain, location
-from .writes import bot_directory, exclusive, load_state, save_state
+from . import session
+from .session import Uncertain
+from .bots import inventory
+from .writes import bot_directory, ensure_available, exclusive, load_state, save_state
 
 
 def directory(account):
     if temporary_profile():
         raise ValueError("Windows 用户目录已重定向，请使用能持久保存会话和挑战记录的原环境。")
-    return location().parent.resolve() / "ladder" / account
+    return session.location().parent.resolve() / "ladder" / account
 
 
 def append(folder, event, **fields):
@@ -97,13 +99,14 @@ def save_preview(path, plan, previous):
 
 
 @contextmanager
-def stable_bot(account, bot_id):
-    # Share the Bot management lock, including any in-flight publication.
+def stable_bot(account, bot_id, listing, reconcile):
+    # Also serialize recovery, which may complete a switch or a challenge.
     folder = bot_directory(account)
     with exclusive(folder):
-        state = load_state(folder / (bot_id + ".json"), account)
-        if state and state["pending"]:
-            raise Uncertain("此 Bot 有待核实的管理操作，请先用原 bot.py 命令加 --reconcile 回查。")
+        if not reconcile:
+            rows = [row for row in inventory(listing) if row["bot_id"] == bot_id]
+            row = rows[0] if len(rows) == 1 else {}
+            ensure_available(folder, account, bot_id, row.get("game_id"), row.get("name"))
         yield
 
 
@@ -118,7 +121,7 @@ def locked(client, args):
         account = client.identity(listing)["account_id"]
     folder = directory(account)
     folder.mkdir(exist_ok=True, mode=0o700, parents=True)
-    with exclusive(folder), (nullcontext() if args.reconcile else stable_bot(account, args.bot_id)):
+    with exclusive(folder), stable_bot(account, args.bot_id, listing, args.reconcile):
         pending = unresolved(folder, account)
         path = folder / (args.bot_id + ".json")
         if pending:

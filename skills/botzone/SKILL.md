@@ -21,7 +21,7 @@ description: "Botzone 登录、查个人资料、修改昵称和头像、查询�
 - 查规则和样例用 `game.py rules`。用户要比较多个版本或先看差异再选时，查全候选，分别按完整游戏名查询并标明来源。只做一款游戏但目标不清楚时先询问。仅用户明确要查游戏裁判源码时才用 `game.py judge`。其他模块自行识别游戏。
 - `profile.py edit` 仅改本人全站昵称或头像。先预览，核对账号和公开内容，用户明确授权后才加 `--apply ACCOUNT_ID`。结果不明时用 `profile.py info ACCOUNT_ID` 核对原账号，不自动重试。
 - `bot.py edit` 只改一项设置，`bot.py delete` 删除整个 Bot。先预览。删除或提交开源勾选（含保留开源）须先展示目标和影响，暂停并单独取得用户确认，拿到确认码不等于授权。禁止把删除或禁用单个版本当作删除 Bot。
-- `bot.py create` 新建，`bot.py publish` 给指定 Bot 增加版本。默认只预览。核实账号、目标、源码和设置，获准后加 `--apply ACCOUNT_ID`。公开源码须单独获准。提交超时只用 `--reconcile` 回查，禁止重提。
+- `bot.py create` 新建，`bot.py publish` 给指定 Bot 增加版本。默认只预览。核实账号、目标、源码和设置，获准后加 `--apply ACCOUNT_ID PREVIEW_ID`。遗留操作看 `bot.py pending`，创建运行设置不符按指南用 `repair` 核实。公开源码须单独获准。提交超时只用 `--reconcile` 回查，禁止重提。
 - `ladder.py status` 查单个 Bot，`board` 查公开总榜。查榜无需登录。
 - “打天梯”先用 `ladder.py opponents` 读取本人当前可挑战名单。仅询问或未明确要开局时列出候选和额度即止。不能从总榜推断资格。
 - 明确要打一次计分赛时，`challenge BOT_ID TARGET` 必须指定策略或对手。未指定且未授权代选时，先查可选名单和额度，有可选对手且有余量就主动询问用户如何选人，等回复后再预览。不得默认选最高排名。

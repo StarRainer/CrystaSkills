@@ -39,7 +39,8 @@ def select(client, args, listing):
 def binding(args, result):
     me = result["bot"]
     return dict(action=args.action, account_id=me["author_id"], bot_id=me["bot_id"], game_id=me["game_id"],
-                version_id=me["version_id"], version=me["version"], choice=args.choice)
+                version_id=me["version_id"], version=me["version"], choice=args.choice,
+                **{k: me[k] for k in ("simple_io", "persistent", "open_source") if k in me})
 
 
 def verify(client, args, record):

@@ -36,6 +36,9 @@ class BotChanges(unittest.TestCase):
         self.client = session.Session("offline=fixture")
         self.stub(session, "Session", return_value=self.client)
         self.stub(session, "location", return_value=self.root / "session")
+        self.stub(bot_changes.session, "credentials", side_effect=AssertionError("unexpected real login"))
+        from _botzone import ladder_state
+        self.stub(ladder_state, "temporary_profile", return_value=False)
         self.stub(self.client, "fetch", side_effect=self.request)
         self.stub(versions, "page", side_effect=self.detail)
         self.account = self.author = MID

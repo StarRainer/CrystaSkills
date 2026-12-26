@@ -14,7 +14,7 @@ BOT_SWITCHES = {"simpleio": "simple_io", "enable_keep_running": "persistent", "o
 
 def verify_switch(name, attrs):
     # bots.js enables simpleio dynamically for the selected game.
-    if (attrs.get("type", "").lower() != "checkbox"
+    if ((attrs.get("type") or "").lower() != "checkbox"
             or ("disabled" in attrs and name != "simpleio")):
         raise ValueError("平台开关缺失、类型不符或已禁用，请核对表单")
 

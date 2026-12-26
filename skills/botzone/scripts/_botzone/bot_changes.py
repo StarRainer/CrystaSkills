@@ -4,23 +4,16 @@ import hashlib
 import json
 import secrets
 import time
-from html.parser import HTMLParser
 
 from . import object_id, session, versions
 from .bots import check_listing, inventory
-from .bot_write import check_pending_create, locked_target
+from .bot_write import check_target, locked_target
 from .writes import save_state, write_options
-from .forms import BOT_SWITCHES, Rejected, bot_switches, post, verify_switch
-from .publish import CreateForm, matching
+from .forms import Rejected, bot_switches, post
+from .bot_forms import FIELDS, Controls, matching
 from .session import Uncertain
 from .versions import public_bot
 
-FIELDS = {
-    "description": ("description", None),
-    "persistent": ("persistent", ("on", "off")),
-    "protocol": ("simple_io", ("simple", "json")),
-    "visibility": ("open_source", ("public", "private")),
-}
 CONFIRM_SECONDS = 600
 
 
@@ -34,71 +27,6 @@ def arguments(sub):
             cmd.add_argument("value", help="简介、on/off、simple/json 或 public/private。运行和交互设置影响所有版本")
         cmd.add_argument("confirmation", nargs="?", help="删除或提交开源勾选时，填获准的本次确认码，10 分钟内有效")
         write_options(cmd)
-
-
-class Controls(HTMLParser):
-    """Check the same controls the management page would submit."""
-
-    def __init__(self, html):
-        super().__init__()
-        self.edit = self.games = False
-        self.items = []
-        self.removable = set()
-        self.listed = []
-        self.fields = {}
-        self.feed(html)
-        self.close()
-
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == "form":
-            self.edit = a.get("id") == "frmModifyBot"
-        name = a.get("name")
-        if a.get("id") == "games":
-            self.games = True
-        if tag == "li":
-            self.items.append(([], []))
-        if tag == "a" and a.get("data-botid"):
-            self.listed.append(a["data-botid"])
-            if self.items:
-                self.items[-1][0].append(a["data-botid"])
-        if self.items and tag == "a" and name == "btnRemoveBot":
-            disabled = ("disabled" in a or a.get("aria-disabled") == "true"
-                        or "disabled" in (a.get("class") or "").split())
-            self.items[-1][1].append(not disabled)
-        if self.edit and tag in ("input", "textarea") and name:
-            if name in self.fields:
-                raise ValueError("修改表单字段重复")
-            self.fields[name] = (tag, a)
-
-    def handle_endtag(self, tag):
-        if tag == "li" and self.items:
-            ids, buttons = self.items.pop()
-            if len(ids) == 1 and buttons == [True]:
-                self.removable.add(ids[0])
-        if tag == "form":
-            self.edit = False
-
-    def verify_list(self, bots):
-        if (not self.games or "botid" not in self.fields or self.items
-                or sorted(self.listed) != sorted(b["bot_id"] for b in bots)):
-            raise ValueError("无法确认本人 Bot 列表完整，禁止推断目标或删除结果")
-
-    def verify_edit(self, html, game_id, simple):
-        for name in ("botid", "description", *BOT_SWITCHES):
-            tag, attrs = self.fields.get(name, (None, {}))
-            if not tag or (name != "simpleio" and "disabled" in attrs):
-                raise ValueError("修改表单不完整或已禁用")
-            if name in BOT_SWITCHES:
-                verify_switch(name, attrs if tag == "input" else {})
-        if simple:
-            # The modify checkbox starts disabled. The selected game's option enables it.
-            form = CreateForm()
-            form.feed(html)
-            form.close()
-            support = [enabled for rows in form.games.values() for game, enabled in rows if game == game_id]
-            if support != [True]:
-                raise ValueError("无法确认该游戏支持简单交互")
 
 
 def snapshot(html, bot_id, account):
@@ -177,8 +105,9 @@ def edit_form(plan):
     return fields
 
 
-def verify(client, plan):
-    html = client.require(plan["account_id"])
+def verify(client, plan, html=None):
+    if html is None:
+        html = client.require(plan["account_id"])
     if plan["action"] == "delete":
         bots = inventory(html)
         Controls(html).verify_list(bots)
@@ -195,7 +124,12 @@ def verify(client, plan):
     expected = {k: plan[k] for k in actual}
     expected["settings"] = plan["after"]
     if actual != expected:
-        raise Uncertain("线上设置或版本与预期不符，请核对 Bot 详情")
+        differences = {k: dict(expected=v, actual=actual["settings"][k]) for k, v in plan["after"].items()
+                       if actual["settings"][k] != v}
+        code = "SETTINGS_MISMATCH" if dict(actual, settings=plan["after"]) == expected else "TARGET_CONFLICT"
+        raise Uncertain("线上设置或版本与预期不符，请核对 Bot 详情", phase="verify", error_code=code,
+                        status="partial" if code == "SETTINGS_MISMATCH" else "conflict",
+                        differences=differences, repairable=False, settings_verified=False)
     return dict(settings=actual["settings"])
 
 
@@ -230,19 +164,19 @@ def execute(args):
                 raise ValueError("请使用原修改命令和 --reconcile 核对")
             if state["response_id"] not in (None, args.bot_id):
                 raise Uncertain("回执与目标不符，请人工核对，勿重复执行")
-            evidence = verify(client, plan)
+            evidence = verify(client, plan, html)
             path.unlink()
             return dict(action=args.action, bot_id=args.bot_id, account_id=account, reconciled=True, **evidence)
 
         if not args.apply:
             plan = prepare(args, html, account, value)
-            check_pending_create(path.parent, plan)
+            check_target(path.parent, plan)
             return preview(path, plan)
         if not state or state["plan"]["action"] != args.action:
             raise ValueError("请先预览本次操作")
         try:
-            plan = prepare(args, client.require(account), account, value)
-            check_pending_create(path.parent, plan)
+            plan = prepare(args, html, account, value)
+            check_target(path.parent, plan)
             saved = {k: v for k, v in state["plan"].items() if k not in ("confirmation", "expires_at")}
             if saved != plan:
                 raise ValueError("预览目标、版本或设置已变化，请重新预览")
@@ -279,6 +213,11 @@ def execute(args):
         except Rejected:
             path.unlink()
             raise
+        except Uncertain as exc:
+            if exc.details["phase"] == "verify":
+                exc.details.update(action=args.action, bot_id=args.bot_id, account_id=account)
+                raise
+            raise Uncertain("结果待确认，请用原命令去掉确认码和 --apply 账号ID 并加 --reconcile，勿重试") from None
         except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
             raise Uncertain("结果待确认，请用原命令去掉确认码和 --apply 账号ID 并加 --reconcile，勿重试") from None
         path.unlink()

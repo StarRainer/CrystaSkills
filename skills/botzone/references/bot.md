@@ -57,13 +57,13 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py publish BOT_ID player.cpp
 
 1. 预览需要登录。新建按游戏名、Bot 名、平台语言编号、交互方式（`simple` 或 `json`）、源码路径填写。默认闭源、普通运行，简介默认使用游戏名。长时运行加 `--persistent`。核实游戏和语言编号，不能根据文件扩展名猜测协议。
 2. 给已有 Bot 新增一版只填 Bot ID 和文件。沿用线上语言、交互方式、长时运行和可见性。简介默认保留，可加 `--description` 指定新简介。发布不会修改天梯状态。
-3. 核对预览的 `account_id`、Bot、游戏、`base_version_id`、`expected_version`、`sha256`、简介和设置。公开源码须单独获准，新建开源 Bot 或更新已有开源 Bot 时用 `--public`。更新闭源 Bot 不能用此选项更改可见性。
-4. 只有获得该次提交授权，才在已核对的命令末尾加 `--apply ACCOUNT_ID`。这一步才发送源码。若账号、源码、版本或设置变化，停止并重新预览。不要并行修改同一 Bot。
+3. 核对本次预览的 `preview_id`，以及 `account_id`、Bot、游戏、`base_version_id`、`expected_version`、`sha256`、简介和设置。公开源码须单独获准，新建开源 Bot 或更新已有开源 Bot 时用 `--public`。更新闭源 Bot 不能用此选项更改可见性。
+4. 只有获得该次提交授权，才在已核对的命令末尾加 `--apply ACCOUNT_ID PREVIEW_ID`。使用本次预览返回的编号，不能借用另一个终端的预览。这一步才发送源码。若账号、源码、版本或设置变化，停止并重新预览。不要并行修改同一 Bot。
 5. 提交后自动核对线上作者、版本、设置和源码。报告返回的 `bot_id`、`version`、`version_id` 及警告。编译和运行状态初始为 `unknown`。已有对局可用[对局记录](matches.md)核对。自测、[参加天梯](ladder.md)均需另行授权。
 
 ## 提交中断
 
-仅在原账号、原电脑和同一用户环境里回查。保留原来的创建或更新参数，去掉 `--apply ACCOUNT_ID`，加 `--reconcile`。只查目标，不会重传。回查只使用原提交的指纹，不读取源文件。即使文件已移动或删除，照填原路径即可。
+仅在原账号、原电脑和同一用户环境里回查。保留原来的创建或更新参数，去掉 `--apply ACCOUNT_ID PREVIEW_ID`，加 `--reconcile`。只查目标，不会重传。回查只使用原提交的指纹，不读取源文件。即使文件已移动或删除，照填原路径即可。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/bot.py create Ataxx Demo cpp17 simple player.cpp --reconcile
@@ -71,6 +71,16 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py publish BOT_ID player.cpp -
 ```
 
 预览和待确认信息保存在本机账号状态目录，不含源码。核实提交成功后自动清除。无法确认时保留待确认信息，核对 `list`、`versions` 和[我的 Bot](https://www.botzone.org.cn/mybots)，不要换账号、清空记录或重复提交。旧版发布目录中的待确认记录需要按原 Bot 和版本人工核实。
+
+## 待确认操作和定向修复
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/bot.py pending
+python -X utf8 .agents/skills/botzone/scripts/bot.py repair OPERATION_ID --reconcile
+python -X utf8 .agents/skills/botzone/scripts/bot.py repair OPERATION_ID
+```
+
+`pending` 仅列当前账号的本机记录。`repair 操作编号 --reconcile` 按原计划只读回查创建或发布。只有创建已经确认账号、Bot、版本、源码且仅运行设置不一致时，才用 `repair 操作编号` 预览。核对两项差异及全部版本的影响。提交会保留开源勾选时须单独取得公开授权。获准后追加 `--apply ACCOUNT_ID PREVIEW_ID`。只提交设置并复核原创建，不再提交源码。中断时只回查，绝不重新创建或清空记录。
 
 ## 查看、比较和导出源码
 

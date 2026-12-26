@@ -58,7 +58,7 @@ def main():
     args = parser.parse_args()
     if args.action in ("edit", "delete"):
         return bot_changes.execute(args)
-    if args.action in ("create", "publish"):
+    if args.action in ("create", "publish", "repair", "pending"):
         return publish.execute(args)
     if args.action == "list":
         url, entries = bots.profile(args.account)

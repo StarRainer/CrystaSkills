@@ -1,0 +1,199 @@
+"""Exercise the public CLI against simulated HTTP, including the 66b96eb partial create."""
+
+import json
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from test_botzone import bot_cli, cli, ladder_cli
+from bot_site import BOT, GAME, OTHER, OWNER, VERSION, Site
+from _botzone import ladder_state, session, writes
+from _botzone.session import Uncertain
+
+CREATE = "/mybots/create"
+EDIT = "/mybots/modify"
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.file = self.base / "player.rs"
+        self.site = Site()
+        self.file.write_bytes(self.site.source)
+        for mock in (patch.object(session, "location", return_value=self.base / "state" / "session"),
+                     patch.object(ladder_state, "temporary_profile", return_value=False),
+                     patch.dict(os.environ, {"BOTZONE_COOKIE": "offline=demo"}),
+                     patch("urllib.request.OpenerDirector.open", side_effect=self.site.open),
+                     patch("socket.socket.connect", side_effect=AssertionError("offline only")),
+                     patch("time.sleep")):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.create = ("create", "Ataxx", "Demo", "rs", "simple", self.file, "--persistent")
+
+    def bot(self, *args):
+        return cli(bot_cli, *args)
+
+    def pending(self):
+        return self.bot("pending")["operations"]
+
+    def partial(self, public=False):
+        self.site.ignore_create = {"simpleio", "enable_keep_running"}
+        args = self.create + (("--public",) if public else ())
+        token = self.bot(*args)["preview_id"]
+        with self.assertRaises(Uncertain) as failure:
+            self.bot(*args, "--apply", OWNER, token)
+        details = failure.exception.details
+        self.assertTrue(details["created"] and details["source_verified"] and details["repairable"])
+        self.assertEqual(details["status"], "partial")
+        self.assertEqual(details["differences"], {k: {"expected": True, "actual": False}
+                                                 for k in ("simple_io", "persistent")})
+        self.assertEqual(self.pending()[0]["operation_id"], token)
+        return token
+
+    def test_create_repair_and_finish_without_resending_source(self):
+        token = self.partial()
+        self.file.unlink()
+        with self.assertRaises(Uncertain):
+            self.bot(*self.create, "--reconcile")
+        preview = self.bot("repair", token)
+        self.assertFalse(preview["confirmation_required"])
+        result = self.bot("repair", token, "--apply", OWNER, preview["preview_id"])
+        self.assertTrue(result["repaired"] and result["source_verified"] and result["settings_verified"])
+        self.assertEqual(result["version_id"], VERSION)
+        self.assertEqual(self.pending(), [])
+        self.assertEqual([p for p, _ in self.site.posts], [CREATE, EDIT])
+        self.assertEqual(self.site.posts[1][1], {"botid": BOT, "description": "Ataxx",
+                                                "simpleio": "true", "enable_keep_running": "true"})
+        self.assertFalse(self.site.public)
+
+    def test_creation_reserves_name_and_id_for_ladder_and_management(self):
+        token = self.partial()
+        before = self.pending()
+        for args in (self.create, ("edit", BOT, "persistent", "on"), ("delete", BOT), ("publish", BOT, self.file)):
+            with self.assertRaises(Uncertain):
+                self.bot(*args)
+        for command in (("join", BOT), ("leave", BOT), ("challenge", BOT, "highest")):
+            with self.assertRaises(Uncertain) as failure:
+                cli(ladder_cli, *command)
+            self.assertEqual(failure.exception.details["error_code"], "PENDING_OPERATION")
+        self.assertEqual(self.pending(), before)
+        self.assertEqual(len(self.site.posts), 1)
+        self.assertEqual(token, before[0]["operation_id"])
+
+    def test_repair_lost_reply_and_second_repair_rejected(self):
+        token = self.partial()
+        self.site.timeout.add(EDIT)
+        args = ("repair", token, "--apply", OWNER, self.bot("repair", token)["preview_id"])
+        with self.assertRaises(Uncertain):
+            self.bot(*args)
+        self.assertEqual(self.pending()[0]["repair_status"], "sending")
+        self.assertTrue(self.bot("repair", token, "--reconcile")["reconciled"])
+        with self.assertRaises(ValueError):
+            self.bot(*args)
+        self.assertEqual(len(self.site.posts), 2)
+
+    def test_partial_repair_does_not_authorize_another_post(self):
+        token = self.partial()
+        self.site.ignore_modify = {"simpleio"}
+        args = ("repair", token, "--apply", OWNER, self.bot("repair", token)["preview_id"])
+        for request in (args, args, ("repair", token), ("repair", token, "--reconcile")):
+            with self.assertRaises(Uncertain) as failure:
+                self.bot(*request)
+            self.assertFalse(failure.exception.details["repairable"])
+        self.assertEqual(len(self.site.posts), 2)
+        self.assertTrue(self.pending())
+
+    def test_drift_before_repair_blocks_submission(self):
+        token = self.partial()
+        for attr, val in (("source", b"changed"), ("public", True), ("author", OTHER), ("bot", OTHER),
+                          ("simple", True), ("description", "other"), ("versions", [VERSION, OTHER]),
+                          ("versions", [OTHER]), ("game", OTHER), ("ranked", True)):
+            with self.subTest(attr=attr):
+                preview = self.bot("repair", token)
+                with patch.object(self.site, attr, val), self.assertRaises(ValueError):
+                    self.bot("repair", token, "--apply", OWNER, preview["preview_id"])
+                self.assertEqual(len(self.site.posts), 1)
+                self.assertTrue(self.pending())
+
+    def test_repair_public_requires_own_preview_and_fresh_confirmation(self):
+        token = self.partial(True)
+        first = self.bot("repair", token)
+        self.assertTrue(first["confirmation_required"])
+        self.assertTrue(first["preview_id"].startswith("public-"))
+        self.bot("repair", token)
+        with self.assertRaises(ValueError):
+            self.bot("repair", token, "--apply", OWNER, first["preview_id"])
+        self.assertEqual(len(self.site.posts), 1)
+        latest = self.bot("repair", token)
+        self.bot("repair", token, "--apply", OWNER, latest["preview_id"])
+        self.assertEqual(self.site.posts[-1][1]["opensource"], "true")
+
+    def test_source_drift_and_version_id_conflict_stop(self):
+        self.site.timeout.add(CREATE)
+        token = self.bot(*self.create)["preview_id"]
+        with self.assertRaises(Uncertain):
+            self.bot(*self.create, "--apply", OWNER, token)
+        with patch.object(self.site, "source", b"other"), self.assertRaises(Uncertain) as failure:
+            self.bot("repair", token, "--reconcile")
+        self.assertEqual(failure.exception.details["error_code"], "SOURCE_MISMATCH")
+        self.site.versions = [OTHER]
+        with self.assertRaises(Uncertain) as failure:
+            self.bot("repair", token)
+        self.assertEqual(failure.exception.details["error_code"], "TARGET_CONFLICT")
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_lost_create_response_and_old_format_reconcile(self):
+        self.partial()
+        path, record = next(writes.pending_bots(writes.bot_directory(OWNER), OWNER))
+        writes.save_state(path, record["plan"], True, BOT)
+        token = self.pending()[0]["operation_id"]
+        self.assertTrue(token.startswith("legacy-"))
+        preview = self.bot("repair", token)
+        self.bot("repair", token, "--apply", OWNER, preview["preview_id"])
+        self.assertFalse(self.pending())
+
+    def test_another_window_cannot_replace_the_reviewed_source(self):
+        first = self.bot(*self.create)
+        self.file.write_bytes(b"other version")
+        second = self.bot(*self.create)
+        self.assertNotEqual(first["preview_id"], second["preview_id"])
+        with self.assertRaises(ValueError):
+            self.bot(*self.create, "--apply", OWNER, first["preview_id"])
+        self.assertFalse(self.site.posts)
+
+    def test_uncertain_delete_reserves_name_after_disappearance(self):
+        self.site.versions = [VERSION]
+        self.site.timeout.add("/mybots/delete")
+        code = self.bot("delete", BOT)["confirmation"]
+        with self.assertRaises(Uncertain):
+            self.bot("delete", BOT, code, "--apply", OWNER)
+        with self.assertRaises(Uncertain):
+            self.bot(*self.create)
+        self.assertTrue(self.bot("delete", BOT, "--reconcile")["deleted"])
+        self.assertTrue(self.bot(*self.create)["ready_to_submit"])
+
+    def test_unresolved_switch_blocks_management_and_retains_conflicting_id(self):
+        self.site.versions = [VERSION]
+        self.site.replies["/mybots/rankbot"] = dict(success=True, bot=dict(_id=OTHER, ranked=True))
+        cli(ladder_cli, "join", BOT)
+        with self.assertRaises(Uncertain):
+            cli(ladder_cli, "join", BOT, "--apply", OWNER, "--accept-score-reset")
+        for args in (("delete", BOT), ("edit", BOT, "persistent", "on"), ("publish", BOT, self.file)):
+            with self.assertRaises(Uncertain):
+                self.bot(*args)
+        with self.assertRaises(Uncertain):
+            cli(ladder_cli, "join", BOT, "--reconcile")
+        self.assertEqual(self.pending()[0]["status"], "conflict")
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_other_game_and_account_are_isolated(self):
+        self.partial()
+        self.assertTrue(self.bot("create", "Other", "Demo", "rs", "json", self.file)["ready_to_submit"])
+        with patch.object(self.site, "account", OTHER):
+            self.assertFalse(self.pending())
+        self.assertEqual(self.pending()[0]["game_id"], GAME)
+        self.assertNotIn("offline=demo", json.dumps(self.pending()))

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from test_botzone import BOT, GAME, MID, VER, bot_cli, cli, headers
-from _botzone import forms, publish, session
+from _botzone import bot_recovery, forms, ladder_state, publish, session
 from _botzone.session import Uncertain
 
 FORM = f"""<div id="games"></div><form id="frmCreateBot">
@@ -26,6 +26,17 @@ LIVE = dict(bot_id=BOT, game_id=GAME, game="Amazons", author_id=MID, name="Demo"
 SUCCESS = json.dumps(dict(success=True, bot={"_id": BOT})).encode()
 
 
+def listing(live):
+    def flag(key):
+        return str(live[key]).lower()
+
+    return FORM + f'''<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}" data-ext="rs"
+            data-opensrc="{flag("open_source")}" data-simpleio="{flag("simple_io")}"
+            data-enablekeeprunning="{flag("persistent")}"><h4>Demo</h4>
+            <p class="botdesc">{live["description"]}</p>
+            <p class="botversion"><span>{live["version"]}</span></p></a>'''
+
+
 class PublishTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -35,14 +46,16 @@ class PublishTests(unittest.TestCase):
         self.source.write_bytes(CODE)
         self.create = ("create", "Amazons", "Demo", "rs", "simple", self.source)
         self.update = ("publish", BOT, self.source)
-        self.apply = ("--apply", MID)
+        self.apply = ("--apply", MID, "no-preview")
         self.client = Mock(spec=session.Session)
         self.client.html.return_value = FORM
         self.client.identity.return_value = {"account_id": MID}
         self.client.require.return_value = FORM
         self.stub(session, "location", return_value=self.root / "state" / "session")
         self.stub(session, "Session", return_value=self.client)
+        self.stub(ladder_state, "temporary_profile", return_value=False)
         self.live = self.stub(publish, "public_bot", return_value=LIVE)
+        self.stub(bot_recovery, "public_bot", side_effect=self.live)
 
     def stub(self, module, name, **kwargs):
         stub = patch.object(module, name, **kwargs)
@@ -50,7 +63,10 @@ class PublishTests(unittest.TestCase):
         return stub.start()
 
     def invoke(self, *args):
-        return cli(bot_cli, *args)
+        result = cli(bot_cli, *args)
+        if result.get("preview_id"):
+            self.apply = ("--apply", MID, result["preview_id"])
+        return result
 
     def test_preview_and_single_file_only(self):
         (self.root / "build.json").write_bytes(b"invalid build manifest")
@@ -100,7 +116,7 @@ class PublishTests(unittest.TestCase):
         self.invoke(*self.create)
         self.client.require.side_effect = ValueError("wrong account")
         with self.assertRaisesRegex(ValueError, "wrong account"):
-            self.invoke(*self.create, "--apply", GAME)
+            self.invoke(*self.create, "--apply", GAME, self.apply[-1])
         self.client.require.assert_called_with(GAME)
         self.client.require.side_effect = None
         for extras in [("--public",), ("--persistent",), ("--description", "different")]:
@@ -143,7 +159,7 @@ class PublishTests(unittest.TestCase):
 
     def test_create_readback_and_duplicate(self):
         self.invoke(*self.create)
-        self.client.require.side_effect = [FORM, FORM + ITEM]
+        self.client.require.side_effect = [FORM, listing(LIVE)]
         self.client.fetch.side_effect = [(b"<pre>" + SUCCESS + b"</pre>", {}), (CODE, headers("rs"))]
         receipt = self.invoke(*self.create, *self.apply)
         self.assertEqual(receipt["version_id"], VER)
@@ -164,9 +180,9 @@ class PublishTests(unittest.TestCase):
     def test_json_public_persistent_create(self):
         args = (*self.create[:-2], "json", self.source, "--public", "--persistent", "--description", "New")
         self.invoke(*args)
-        self.client.require.side_effect = [FORM, FORM + ITEM]
         self.client.fetch.side_effect = [(SUCCESS, {}), (CODE, headers("rs"))]
         self.live.return_value = dict(LIVE, simple_io=False, open_source=True, persistent=True, description="New")
+        self.client.require.side_effect = [FORM, listing(self.live.return_value)]
         self.invoke(*args, *self.apply)
         body = self.client.fetch.call_args_list[0].kwargs["data"]
         self.assertNotIn(b'name="simpleio"', body)
@@ -186,7 +202,9 @@ class PublishTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.invoke(*self.update, *self.apply)
         self.client.fetch.assert_not_called()
-        self.live.side_effect = [before, dict(before, version_id=VER, version=1)]
+        after = dict(before, version_id=VER, version=1, history=[(MID, False), (VER, False)])
+        self.live.side_effect = [before, after]
+        self.client.require.side_effect = [FORM + ITEM, listing(after)]
         self.client.fetch.side_effect = [(SUCCESS, {}), (CODE, headers("rs"))]
         self.assertEqual(self.invoke(*self.update, *self.apply)["version"], 1)
         body = self.client.fetch.call_args_list[0].kwargs["data"]
@@ -230,7 +248,7 @@ class PublishTests(unittest.TestCase):
                 self.invoke(*self.create, *extra)
         self.assertEqual(self.client.fetch.call_count, 1)
         self.client.require.return_value = FORM + ITEM
-        self.client.html.return_value = FORM + ITEM
+        self.client.html.return_value = listing(LIVE)
         self.client.fetch.side_effect = [(b"other", headers("rs")), (CODE, headers("rs"))]
         self.source.unlink()
         with self.assertRaises(Uncertain):

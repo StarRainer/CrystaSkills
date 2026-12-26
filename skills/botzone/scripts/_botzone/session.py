@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from . import SITE, NoRedirect, RateLimited
+from .errors import Problem
 
 
 class AuthRequired(ValueError):
@@ -22,8 +23,12 @@ class AuthRequired(ValueError):
         super().__init__("AUTH_REQUIRED: 请在可信终端运行 auth.py login，或配置本机会话。")
 
 
-class Uncertain(ValueError):
+class Uncertain(Problem):
     """A write may have reached the service. Read back before any retry."""
+
+    def __init__(self, message="", *, error_code="WRITE_UNKNOWN", phase="submit", **details):
+        details.setdefault("status", "pending")
+        super().__init__(message, error_code=error_code, phase=phase, **details)
 
 
 def interactive():
@@ -85,6 +90,8 @@ def save_protected(path, data):
     try:
         with tmp:
             tmp.write(payload)
+            tmp.flush()
+            os.fsync(tmp.fileno())
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)

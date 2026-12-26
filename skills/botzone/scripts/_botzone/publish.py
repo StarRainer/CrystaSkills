@@ -2,15 +2,16 @@
 
 import hashlib
 import re
-from html.parser import HTMLParser
+import secrets
 from pathlib import Path
 
-from . import ID, object_id, session, timestamp
-from .bots import check_listing, download, inventory
+from . import ID, object_id, session
+from .bots import check_listing, inventory
 from .forms import BOT_SWITCHES, Rejected, bot_switches, multipart, result, verify_switch
-from .bot_write import check_pending_create, locked_target
-from .writes import save_state, write_options
-from .session import Uncertain
+from .bot_forms import CreateForm, matching
+from .bot_write import check_target, locked_target, pending
+from .writes import persist, save_state, write_options
+from . import bot_recovery
 from .versions import public_bot
 
 LIMIT = 4 * 1024 * 1024
@@ -19,7 +20,7 @@ LIMIT = 4 * 1024 * 1024
 def arguments(sub):
     for action, label in (("create", "创建新 Bot"), ("publish", "给本人已有 Bot 发布新版本")):
         command = sub.add_parser(action, help=label + "，默认预览", allow_abbrev=False,
-                                 description=label + "。先预览，核对后原命令加 --apply 账号ID。")
+                                 description=label + "。核对预览后原命令加 --apply 账号ID 预览编号。结果未知只用 --reconcile。")
         if action == "create":
             command.add_argument("game", help="平台表单中的游戏名")
             command.add_argument("name", help="Bot 名称，3 至 18 个字符")
@@ -31,7 +32,11 @@ def arguments(sub):
         command.add_argument("source", type=Path, help="已检查的单文件 UTF-8 源码，回查时填原路径，无需文件存在")
         command.add_argument("--description", help="新建默认使用游戏名，更新默认保留原简介")
         command.add_argument("--public", action="store_true", help="明确授权公开源码。更新不会更改可见性")
-        write_options(command)
+        write_options(command, bind=True)
+    sub.add_parser("pending", help="查看当前账号待核实的 Bot 与天梯操作")
+    repair = sub.add_parser("repair", allow_abbrev=False, help="核实原提交或修复已确认的创建运行设置差异")
+    repair.add_argument("operation_id", help="bot.py pending 返回的 operation_id")
+    write_options(repair, bind=True)
 
 
 def read_source(path):
@@ -42,56 +47,6 @@ def read_source(path):
     if len(data) > LIMIT or b"\0" in data or not data.decode("utf-8-sig").strip():
         raise ValueError("源码为空、包含二进制数据或超过 4 MiB")
     return data
-
-
-class CreateForm(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.active = False
-        self.fields = set()
-        self.switches = {}
-        self.games = {}
-        self.compilers = set()
-        self.select = self.option = None
-
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == "form":
-            self.active = a.get("id") == "frmCreateBot"
-        if not self.active:
-            return
-        if tag in ("input", "select", "textarea"):
-            name = a.get("name")
-            self.fields.add(name)
-            if name in BOT_SWITCHES:
-                if name in self.switches or tag != "input":
-                    raise ValueError("创建表单开关异常")
-                self.switches[name] = a
-        if tag == "select":
-            self.select = a.get("name")
-        if tag == "option" and "disabled" not in a:
-            value = a.get("value", "")
-            if self.select == "game" and re.fullmatch(ID, value):
-                self.option = (value, a.get("data-enable-simpleio") == "true")
-            if self.select == "extension":
-                self.compilers.add(value)
-
-    def handle_data(self, text):
-        if self.option and text.strip():
-            self.games.setdefault(text.strip().casefold(), []).append(self.option)
-
-    def handle_endtag(self, tag):
-        if tag == "option":
-            self.option = None
-        if tag == "select":
-            self.select = None
-        if tag == "form":
-            self.active = False
-
-
-def matching(bots, game_id, name):
-    return [b["bot_id"] for b in bots if b["game_id"] == game_id
-            and b["name"].casefold() == name.casefold()]
 
 
 def target(html, args, account, source):
@@ -152,58 +107,75 @@ def submission(plan, source):
     return multipart(fields, "source", plan["filename"], source)
 
 
-def confirm(client, plan, response_id=None):
-    account = plan["account_id"]
-    bots = inventory(client.require(account))
-    matches = matching(bots, plan["game_id"], plan["name"])
-    if len(matches) != 1 or any(value and matches[0] != value for value in (plan["bot_id"], response_id)):
-        raise Uncertain("无法唯一确认提交目标，请核对本人 Bot 列表")
-    bot = matches[0]
-    live = public_bot(bot)
-    check_listing(bots, live)
-    expected = {k: plan[k] for k in ("game_id", "name", "description", "simple_io", "persistent", "open_source")}
-    expected.update(author_id=account, version=plan["expected_version"], latest_extension=plan["language"])
-    if any(live[k] != v for k, v in expected.items()) or live["version_id"] == plan["base_version_id"]:
-        raise Uncertain("无法确认新版本或线上设置，请核对版本列表")
-    _, evidence = download(live, live, True, client=client)
-    if evidence["sha256"] != plan["sha256"]:
-        raise Uncertain("线上源码与提交内容不符，请核对版本")
-    return dict(created=True, action=plan["action"], compilation="unknown", runtime="unknown",
-                bot_id=bot, version=live["version"], version_id=live["version_id"], sha256=plan["sha256"],
-                verified_at=timestamp(), account_id=account)
+def record_receipt(state, data):
+    bot = data["bot"]
+    bot_id = bot["_id"]
+    if not isinstance(bot_id, str) or not re.fullmatch(ID, bot_id):
+        raise ValueError
+    state.update(response_id=bot_id, acknowledged=True)
+    plan = state["plan"]
+    if plan["bot_id"] and plan["bot_id"] != bot_id:
+        state["receipt_conflict"] = True
+    versions = bot.get("versions")
+    ids = [data.get("version_id"), bot.get("version_id")]
+    if versions:
+        last = versions[-1]
+        ids.append(last.get("_id") if isinstance(last, dict) else last)
+        if len(versions) != plan["expected_version"] + 1:
+            state["receipt_conflict"] = True
+    for value in ids:
+        if value is None:
+            continue
+        if not isinstance(value, str) or not re.fullmatch(ID, value) or value != state.get("version_id", value):
+            state["receipt_conflict"] = True
+        else:
+            state["version_id"] = value
+
+
+def reconcile(args, client, path, state, html):
+    plan = state["plan"]
+    if args.action == "create" and (args.language != plan["language"] or (args.protocol == "simple") != plan["simple_io"]
+                                    or args.persistent != plan["persistent"] or args.public != plan["open_source"]):
+        raise ValueError("请使用原创建参数，或通过 bot.py pending 按操作编号回查")
+    if args.action != "repair":
+        if args.description is not None and args.description.strip() != plan["description"]:
+            raise ValueError("请核对原提交参数")
+        if any(p != path and p.is_file() for p in path.parent.parent.glob("*/" + path.name)):
+            raise ValueError("多个账号存在相同目标，请用 bot.py pending 确认并按操作编号回查")
+    return dict(bot_recovery.confirm(client, path, state, html), reconciled=True)
 
 
 def execute(args):
-    source = None if args.reconcile else read_source(args.source)
+    if args.action == "pending":
+        return pending(session.Session())
+    source = None if args.reconcile or args.action == "repair" else read_source(args.source)
     client = session.Session()
     with locked_target(client, args) as (account, path, state, html):
         if args.reconcile:
-            receipt = confirm(client, state["plan"], state["response_id"])
-            path.unlink()
-            return dict(receipt, reconciled=True)
-        plan = target(client.require(account) if args.apply else html, args, account, source)
-        if args.action == "publish":
-            check_pending_create(path.parent, plan)
+            return reconcile(args, client, path, state, html)
+        if args.action == "repair":
+            return bot_recovery.repair(client, args, path, state, html)
+        plan = target(html, args, account, source)
+        check_target(path.parent, plan)
         if not args.apply:
-            save_state(path, plan, False)
-            return dict(plan, dry_run=True, ready_to_submit=True)
-        if not state or state["plan"] != plan:
-            raise ValueError("没有匹配的预览或源码、目标、设置已变化，请去掉 --apply 账号ID 重新预览")
+            token = "release-" + secrets.token_hex(12)
+            save_state(path, plan, False, operation_id=token)
+            return dict(plan, preview_id=token, dry_run=True, status="preview", ready_to_submit=True)
+        if (not state or state["plan"] != plan or state.get("operation_id") != args.preview_id):
+            raise ValueError("没有匹配的预览或源码、目标、设置已变化，请重新预览")
         if plan["open_source"] and not args.public:
             raise ValueError("公开源码需明确授权并指定 --public")
         body = submission(plan, source)
-        save_state(path, plan, True)
+        state.update(pending=True, status="pending", phase="submit")
+        persist(path, state)
         try:
             data = result(client.fetch("/mybots/create", **body)[0])
-            response_id = data["bot"]["_id"]
-            if not re.fullmatch(ID, response_id):
-                raise ValueError
-            save_state(path, plan, True, response_id)
-            receipt = confirm(client, plan, response_id)
+            record_receipt(state, data)
+            persist(path, state)
         except Rejected:
             path.unlink()
             raise
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
-            raise Uncertain("提交尚未核实，请用原命令去掉 --apply 账号ID 并加 --reconcile，勿重复提交") from None
-        path.unlink()
+        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError) as exc:
+            bot_recovery.uncertain(path, state, exc, "submit")
+        receipt = bot_recovery.confirm(client, path, state)
         return dict(receipt, has_warnings=bool(data.get("warnings")))

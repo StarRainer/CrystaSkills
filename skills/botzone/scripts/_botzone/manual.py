@@ -76,8 +76,8 @@ def target(client, args, listing=None, account=None):
         raise ValueError("本人 Bot 的账号或游戏不符。")
     check_listing(bots, me)
     require_active(me, None)
-    return {k: me[k] for k in ("author_id", "bot_id", "game_id", "game", "version_id",
-                               "name", "author", "version", "score", "rank")}
+    return {k: me[k] for k in ("author_id", "bot_id", "game_id", "game", "version_id", "name", "author",
+                               "version", "score", "rank", "simple_io", "persistent", "open_source") if k in me}
 
 
 def form_path(me):

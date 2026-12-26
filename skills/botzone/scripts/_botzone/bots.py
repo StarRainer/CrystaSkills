@@ -79,7 +79,8 @@ def check_listing(bots, live):
         raise ValueError("无法唯一确定本人 Bot")
     row = rows[0]
     for field, detail in (("game_id", "game_id"), ("version", "version"),
-                          ("open_source", "open_source"), ("extension", "latest_extension")):
+                          ("open_source", "open_source"), ("extension", "latest_extension"),
+                          ("simple_io", "simple_io"), ("persistent", "persistent")):
         if row[field] is not None and row[field] != live[detail]:
             raise ValueError("本人列表和版本详情不一致，请稍后重新核实")
 

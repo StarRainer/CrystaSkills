@@ -1,0 +1,175 @@
+"""Use fresh, independent evidence for a release. Recovery never uploads source."""
+
+import secrets
+import time
+
+from . import timestamp
+from .bot_changes import CONFIRM_SECONDS, edit_form
+from .bot_forms import Controls, matching
+from .bot_write import check_target, operation_id, recovery_command
+from .bots import check_listing, download, inventory
+from .errors import Problem
+from .forms import Rejected, post
+from .session import Uncertain
+from .versions import public_bot
+from .writes import persist
+
+SWITCHES = ("simple_io", "persistent", "open_source")
+RUNTIME = {"simple_io", "persistent"}
+
+
+def facts(state):
+    plan = state["plan"]
+    fields = ("version_id", "created", "source_verified", "settings_verified", "differences",
+              "repairable", "repair_status", "acknowledged")
+    return dict(action=plan["action"], operation_id=operation_id(state), account_id=plan["account_id"],
+                bot_id=state.get("observed_id") or plan["bot_id"] or state.get("response_id"),
+                **{k: state[k] for k in fields if k in state})
+
+
+def uncertain(path, state, cause, phase):
+    """Keep transport failures distinct from an explicit rejection of a write."""
+    code = cause.details["error_code"] if isinstance(cause, Problem) else "WRITE_UNKNOWN"
+    state.update(status="pending", error_code=code, phase=phase, repairable=False)
+    persist(path, state)
+    message = "提交尚未核实，请用 --reconcile 回查，勿重复提交"
+    if code == "RATE_LIMITED":
+        message = "平台限流，请暂停请求。稍后用 --reconcile 回查，勿重发"
+    raise Uncertain(message, error_code=code, phase=phase, next_command=recovery_command(state),
+                    **facts(state)) from None
+
+
+def stop(path, state, code, message, *, status="conflict", repairable=False):
+    state.update(status=status, error_code=code, phase="verify", repairable=repairable)
+    persist(path, state)
+    command = ["bot.py", "repair", operation_id(state)] if repairable else recovery_command(state)
+    raise Uncertain(message + "，请核对原提交记录，勿重发", error_code=code, phase="verify",
+                    status=status, next_command=command, **facts(state))
+
+
+def observe(client, html, path, state):
+    plan = state["plan"]
+    if state.get("receipt_conflict"):
+        stop(path, state, "TARGET_CONFLICT", "平台回执与目标冲突，请人工核实")
+    bots = inventory(html)
+    matches = matching(bots, plan["game_id"], plan["name"])
+    if not matches:
+        stop(path, state, "WRITE_UNKNOWN", "本人列表暂未找到目标", status="pending")
+    ids = (plan["bot_id"], state.get("response_id"), state.get("observed_id"))
+    if len(matches) != 1 or any(value and matches[0] != value for value in ids):
+        stop(path, state, "TARGET_CONFLICT", "无法唯一确认提交目标")
+    bot = matches[0]
+    live = public_bot(bot, include_history=True)
+    expected = dict(bot_id=bot, author_id=plan["account_id"], name=plan["name"], game_id=plan["game_id"],
+                    version=plan["expected_version"], latest_extension=plan["language"])
+    if any(live[k] != value for k, value in expected.items()):
+        stop(path, state, "TARGET_CONFLICT", "账号、游戏、名称、语言或版本不符")
+    version = live["version_id"]
+    base = plan["base_version_id"]
+    if ((base and (len(live["history"]) < 2 or live["history"][-2][0] != base))
+            or version == base or state.get("version_id", version) != version):
+        stop(path, state, "TARGET_CONFLICT", "原版本或新版本 ID 已变化")
+    state.update(observed_id=bot, version_id=version, created=True)
+    persist(path, state)
+    row, = [item for item in bots if item["bot_id"] == bot]
+    expected_settings = {k: plan[k] for k in (*SWITCHES, "description")}
+    differences = {k: dict(expected=v, actual=live[k]) for k, v in expected_settings.items() if v != live[k]}
+    state.update(differences=differences, settings_verified=not differences)
+    if not plan["open_source"] and live["open_source"]:
+        stop(path, state, "VISIBILITY_CONFLICT", "警告：原计划闭源，当前详情显示公开，请立即人工核实")
+    check_listing(bots, live)
+    if any(row[k] != live[k] for k in ("version", "name", "description", *SWITCHES)):
+        state.update(settings_verified=False)
+        stop(path, state, "LISTING_MISMATCH", "本人列表和详情不一致，无法确认设置", status="pending")
+    _, evidence = download(live, live, True, client=client)
+    state["source_verified"] = evidence["sha256"] == plan["sha256"]
+    if not state["source_verified"]:
+        stop(path, state, "SOURCE_MISMATCH", "线上源码与原提交摘要不同")
+    return live
+
+
+def confirm(client, path, state, html=None, *, repair=False):
+    for key in ("created", "source_verified", "settings_verified", "differences", "repairable"):
+        state.pop(key, None)
+    try:
+        if html is None:
+            html = client.require(state["plan"]["account_id"])
+        live = observe(client, html, path, state)
+    except Uncertain as exc:
+        if "operation_id" in exc.details:
+            raise
+        uncertain(path, state, exc, "verify")
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+        uncertain(path, state, exc, "verify")
+    plan = state["plan"]
+    if state["differences"]:
+        safe = (plan["action"] == "create" and set(state["differences"]) <= RUNTIME
+                and state.get("repair_status") not in ("sending", "submitted")
+                and live["disabled"] is False and not live["ranked"])
+        if not repair or not safe:
+            stop(path, state, "SETTINGS_MISMATCH", "Bot 和源码已核实，线上设置与计划不符",
+                 status="partial", repairable=safe)
+        return live
+    receipt = dict(facts(state), status="verified", compilation="unknown", runtime="unknown",
+                   version=live["version"], sha256=plan["sha256"], bytes=plan["bytes"], dry_run=False,
+                   settings={k: live[k] for k in SWITCHES}, verified_at=timestamp())
+    path.unlink()
+    return receipt
+
+
+def repair_plan(html, path, state, live):
+    plan = state["plan"]
+    check_target(path.parent, plan, original=path, bot_id=live["bot_id"])
+    Controls(html).verify_edit(html, plan["game_id"], plan["simple_io"])
+    before = {k: live[k] for k in (*SWITCHES, "description")}
+    after = dict(before, simple_io=plan["simple_io"], persistent=plan["persistent"])
+    return dict(bot_id=live["bot_id"], version_id=live["version_id"], settings=before, after=after,
+                confirmation_required=after["open_source"])
+
+
+def repair(client, args, path, state, html):
+    # A preview is single-use, even if revalidation fails. Preserve the original pending plan.
+    previous = state.pop("repair_preview", None)
+    state["repairable"] = False
+    persist(path, state)
+    live = confirm(client, path, state, html, repair=True)
+    if live.get("status") == "verified":
+        return dict(live, reconciled=True, changed=False)
+    current = repair_plan(html, path, state, live)
+    if not args.apply:
+        public = current["confirmation_required"]
+        token = ("public-" if public else "repair-") + secrets.token_hex(12)
+        state.update(repair_preview=dict(plan=current, token=token, expires=time.time() + CONFIRM_SECONDS),
+                     repairable=True, status="partial", error_code="SETTINGS_MISMATCH")
+        persist(path, state)
+        warning = "修正原创建计划中的运行设置，影响全部版本。"
+        if public:
+            warning += "提交会保留开源勾选，可能重新公开源码。必须单独获得公开授权。"
+        return {**facts(state), **current, "action": "repair", "dry_run": True, "status": "preview",
+                "preview_id": token, "expires_at": state["repair_preview"]["expires"], "warning": warning}
+    if (not previous or previous["plan"] != current or previous["token"] != args.preview_id
+            or time.time() >= previous["expires"]):
+        raise ValueError("修复预览不匹配、已过期或远端差异变化，请重新核对后预览")
+    if current["confirmation_required"]:
+        latest = client.require(args.apply)
+        checked = confirm(client, path, state, latest, repair=True)
+        if checked.get("status") == "verified":
+            return dict(checked, reconciled=True, changed=False)
+        if repair_plan(latest, path, state, checked) != current or time.time() >= previous["expires"]:
+            raise ValueError("公开确认已失效，请重新预览和确认")
+    state.update(repair_status="sending", repairable=False, status="pending", phase="repair")
+    persist(path, state)
+    try:
+        reply = post(client, "/mybots/modify", edit_form(current))
+        if (reply.get("botid", current["bot_id"]) != current["bot_id"]
+                or reply.get("bot", {}).get("_id", current["bot_id"]) != current["bot_id"]):
+            state["receipt_conflict"] = True
+        state["repair_status"] = "submitted"
+        persist(path, state)
+    except Rejected:
+        state["repair_status"] = "rejected"
+        persist(path, state)
+        raise
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        uncertain(path, state, exc, "repair")
+    return dict(confirm(client, path, state), repaired=True, changed=True)

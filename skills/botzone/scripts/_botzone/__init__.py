@@ -3,7 +3,6 @@
 import argparse
 import json
 import re
-import sys
 import time
 from datetime import datetime, timezone
 from http.client import HTTPException
@@ -108,6 +107,7 @@ def run(entry, *, failed=None):
         result = entry()
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
-        print(f"Botzone 操作失败：{exc}", file=sys.stderr)
+        from .errors import report
+        report(exc)
         return 1
     return int(bool(failed and failed(result)))
