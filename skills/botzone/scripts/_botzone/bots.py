@@ -56,7 +56,8 @@ class Profiles(HTMLParser):
             self.field = None
         if tag == "a" and self.current:
             bot = self.current
-            if not re.fullmatch(ID, bot["bot_id"]) or not bot["name"].strip():
+            if (not re.fullmatch(ID, bot["bot_id"]) or not re.fullmatch(ID, bot["game_id"] or "")
+                    or not bot["name"].strip()):
                 raise ValueError("无法识别 Bot 列表")
             bot["name"] = bot["name"].strip()
             bot["version"] = int(bot["version"]) if bot["version"].strip() else None
@@ -78,7 +79,7 @@ def check_listing(bots, live):
     if len(rows) != 1:
         raise ValueError("无法唯一确定本人 Bot")
     row = rows[0]
-    for field, detail in (("game_id", "game_id"), ("version", "version"),
+    for field, detail in (("name", "name"), ("game_id", "game_id"), ("version", "version"),
                           ("open_source", "open_source"), ("extension", "latest_extension"),
                           ("simple_io", "simple_io"), ("persistent", "persistent")):
         if row[field] is not None and row[field] != live[detail]:
@@ -91,11 +92,22 @@ def profile(account=None):
 
 
 def details(bot_id, private):
-    if private and bot_id not in {b["bot_id"] for b in profile()[1]}:
-        raise ValueError("目标不在当前账号的个人 Bot 列表中")
     path = "/mybots/detail/" + bot_id
-    result = json.loads(page(path, private))
-    return parse_versions(bot_id, result)
+    if not private:
+        return parse_versions(bot_id, json.loads(page(path, False)))
+    from .session import Session
+    client = Session()
+    listing = client.html("/mybots")
+    account = client.identity(listing)["account_id"]
+    rows = [b for b in inventory(listing) if b["bot_id"] == bot_id]
+    if len(rows) != 1:
+        raise ValueError("目标不在当前账号的个人 Bot 列表中")
+    info = parse_versions(bot_id, json.loads(client.fetch(path)[0]))
+    if (info["author_id"] != account or info["deleted"] is not False or not info["versions"]
+            or any(info[k] != rows[0][k] for k in ("name", "game_id", "open_source"))
+            or len(info["versions"]) - 1 != rows[0]["version"]):
+        raise ValueError("本人列表、作者或版本不符，停止导出")
+    return info
 
 
 def download(info, item, private, *, client=None):

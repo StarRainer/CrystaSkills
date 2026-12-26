@@ -1,8 +1,10 @@
 """Bounded retries for known read operations. No redirects or retries for writes."""
 
+import math
 import re
 import time
-from http.client import HTTPException
+from email.utils import parsedate_to_datetime
+from http.client import HTTPException, IncompleteRead
 from urllib.error import HTTPError, URLError
 
 from .errors import Problem
@@ -20,6 +22,32 @@ class RateLimited(Problem):
         super().__init__(message, error_code="RATE_LIMITED", phase=phase, retry_after=after, http_status=429)
 
 
+def retry_after(headers):
+    value = (headers.get("Retry-After") or "").strip() if headers else ""
+    if re.fullmatch("[0-9]{1,10}", value):
+        return int(value)
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo:
+            return max(0, math.ceil(date.timestamp() - time.time()))
+    except (ValueError, OverflowError, OSError, TypeError):
+        pass
+    return None
+
+
+def incomplete(response, raw):
+    # read(n) may return short data on EOF without raising IncompleteRead.
+    headers = response.headers
+    if getattr(response, "status", None) == 206 or headers.get("Content-Range") is not None:
+        return True
+    value = headers.get("Content-Length")
+    if value is None:
+        return False
+    if hasattr(headers, "get_all") and len(headers.get_all("Content-Length")) != 1:
+        return True
+    return not re.fullmatch(r"[0-9]{1,20}", value.strip()) or int(value) != len(raw)
+
+
 def exchange(opener, request, *, timeout, limit, private=False, redirect=None):
     """Only called by the public query and account form clients, never Local AI."""
     from .session import AuthRequired, Uncertain
@@ -34,21 +62,31 @@ def exchange(opener, request, *, timeout, limit, private=False, redirect=None):
                     if write:
                         raise Uncertain("响应过大，提交结果待核实。")
                     raise Problem("响应超出读取上限", error_code="RESPONSE_TOO_LARGE", phase=phase)
+                if incomplete(response, raw):
+                    raise IncompleteRead(b"")
                 return raw, response.headers
         except HTTPError as exc:
             exc.close()
             status = exc.code
             info["http_status"] = status
+            after = retry_after(exc.headers)
+            if after is not None:
+                info["retry_after"] = after
             if status == 429:
-                value = exc.headers.get("Retry-After", "") if exc.headers else ""
-                after = int(value) if re.fullmatch("[0-9]{1,8}", value) else None
                 raise RateLimited(after=after, phase=phase) from None
             if private and (status in (401, 403) or (not write and 300 <= status < 400)):
                 raise AuthRequired(phase=phase) from None
             if redirect and status == 302:
                 redirect(exc.headers.get("Location", "") if exc.headers else "")
             code, message = "HTTP_ERROR", f"Botzone HTTP {status}"
-            retry = status in TRANSIENT
+            retry = status in TRANSIENT and after is None
+        except Problem:
+            raise
+        except ValueError:
+            # urllib may include a private redirect target in the exception message.
+            code, message, retry = "INVALID_RESPONSE", "平台响应格式异常", False
+        except IncompleteRead:
+            code, message, retry = "INCOMPLETE_RESPONSE", "平台响应不完整", True
         except (OSError, HTTPException) as exc:
             reason = exc.reason if isinstance(exc, URLError) else exc
             if isinstance(reason, TimeoutError):

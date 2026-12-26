@@ -12,6 +12,8 @@ def parse_versions(bot_id, result):
     bot = result.get("bot") or {}
     if result.get("success") is not True or bot.get("_id") != bot_id:
         raise ValueError("Bot 不存在、不可见或登录已失效")
+    if not isinstance(bot.get("desc", ""), str) or not isinstance(bot["name"], str):
+        raise ValueError("Bot 名称或简介格式异常")
     latest = bot.get("last_version_update_at")
     items = bot["versions"]
     versions = []

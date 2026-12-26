@@ -14,7 +14,7 @@ from bot_site import Response
 
 
 def error(status):
-    return HTTPError("https://example.invalid", status, "private", {"Retry-After": "12"}, io.BytesIO(b"secret"))
+    return HTTPError("https://example.invalid", status, "private", {"Retry-After": "12"} if status == 429 else {}, io.BytesIO(b"secret"))
 
 
 class Transport(unittest.TestCase):
@@ -69,6 +69,43 @@ class Transport(unittest.TestCase):
                 self.assertEqual(result["error_code"], "WRITE_UNKNOWN")
             self.assertNotIn("private", stderr.getvalue())
             self.assertNotIn("secret", stderr.getvalue())
+
+    def test_short_or_partial_data_cannot_prove_rejection_or_complete_a_backup(self):
+        for header, value in (("Content-Length", "70"), ("Content-Length", "x"),
+                              ("Content-Range", "bytes 0-5/19"), ("status", 206)):
+            def response(*args, **kwargs):
+                data = Response(b'{"success":false}')
+                if header == "status":
+                    data.status = value
+                else:
+                    data.headers[header] = value
+                return data
+
+            self.open.side_effect = response
+            self.open.reset_mock()
+            with self.assertRaises(session.Uncertain) as caught:
+                session.request("/mybots/create", data=b"private")
+            self.assertEqual(caught.exception.details["cause_code"], "INCOMPLETE_RESPONSE")
+            self.open.assert_called_once()
+            self.open.reset_mock()
+            with self.assertRaises(Problem) as caught:
+                get("/mybots/detail/" + BOT)
+            self.assertEqual(caught.exception.details["attempts"], 3)
+
+    def test_server_delay_takes_priority_and_malformed_redirect_is_private(self):
+        for status in (429, 503):
+            self.open.reset_mock()
+            self.open.side_effect = err = error(status)
+            err.headers["Retry-After"] = "Thu, 01 Jan 1970 00:01:30 GMT"
+            with patch("time.time", return_value=0), self.assertRaises(Problem) as failed:
+                session.request("/mybots")
+            self.assertEqual(failed.exception.details["retry_after"], 90)
+            self.open.assert_called_once()
+        self.open.side_effect = ValueError("invalid URL SECRET")
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(run(lambda: session.request("/mybots")), 1)
+        self.assertNotIn("SECRET", stderr.getvalue())
 
     def test_explicit_rejection_is_distinct_and_redacted(self):
         stderr = io.StringIO()

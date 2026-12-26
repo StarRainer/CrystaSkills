@@ -3,6 +3,7 @@
 import argparse
 import difflib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -22,6 +23,8 @@ def save(path, raw):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb") as stream:
         stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
     return str(path.resolve())
 
 
@@ -50,7 +53,7 @@ def main():
             p.add_argument("old")
             p.add_argument("new")
         if name in ("diff", "source"):
-            p.add_argument("out", nargs="?", type=Path, help="保存到新文件，省略时显示内容")
+            p.add_argument("out", nargs="?", type=Path, help="保存到新文件，--private 时必填")
         if name == "export":
             p.add_argument("directory", type=Path, help="将在此处新建以 Bot ID 命名的目录")
             p.add_argument("versions", nargs="+", help="指定一版或多版，全部导出填 all")
@@ -69,6 +72,8 @@ def main():
             entries = [b for b in entries if key(b["name"]) == key(args.name)]
         return {"source": url, "fetched_at": timestamp(), "bots": entries}
 
+    if args.action in ("source", "diff") and args.private and not args.out:
+        raise ValueError("--private 需要指定新的本地输出文件，以免私有内容进入日志")
     info = bots.details(args.bot_id, getattr(args, "private", False))
     if args.action == "info":
         latest = find_version(info, "latest")

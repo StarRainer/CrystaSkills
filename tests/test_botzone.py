@@ -152,9 +152,11 @@ class BotQueries(unittest.TestCase):
         with patch.object(bots, "page", return_value=html) as read:
             profile = cli(bot_cli, "list")
             self.assertEqual(profile["bots"][0]["version"], 0)
-            with self.assertRaises(ValueError):
+            read.assert_called_once()
+            with patch("_botzone.session.Session") as factory, self.assertRaises(ValueError):
+                factory.return_value.html.return_value = html
                 bots.details(VER, True)
-            self.assertEqual(read.call_count, 2)
+            factory.return_value.fetch.assert_not_called()
 
     def test_lookup_diff_and_export(self):
         detail = dict(bot_id=BOT, open_source=True, versions=[
