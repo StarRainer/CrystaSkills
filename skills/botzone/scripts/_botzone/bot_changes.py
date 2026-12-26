@@ -7,7 +7,8 @@ import time
 
 from . import object_id, session, versions
 from .bots import check_listing, inventory
-from .bot_write import check_target, locked_target
+from .bot_write import check_target, locked_target, recovery_command
+from .errors import error_info
 from .writes import save_state, write_options
 from .forms import Rejected, bot_switches, post
 from .bot_forms import FIELDS, Controls, matching
@@ -202,23 +203,27 @@ def execute(args):
             except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
                 path.unlink()
                 raise
-        save_state(path, plan, True)
+        submitted = save_state(path, plan, True)
+        phase = "submit"
         try:
             reply = post(client, endpoint, fields)
             if (reply.get("botid", args.bot_id) != args.bot_id
                     or reply.get("bot", {}).get("_id", args.bot_id) != args.bot_id):
                 save_state(path, plan, True, "conflict")
-                raise Uncertain("回执与目标不符")
+                raise Uncertain("回执与目标不符", status="conflict", error_code="TARGET_CONFLICT")
+            phase = "verify"
             evidence = verify(client, plan)
         except Rejected:
             path.unlink()
             raise
-        except Uncertain as exc:
-            if exc.details["phase"] == "verify":
-                exc.details.update(action=args.action, bot_id=args.bot_id, account_id=account)
+        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError) as exc:
+            command = recovery_command(submitted)
+            if isinstance(exc, Uncertain):
+                exc.details.update(action=args.action, bot_id=args.bot_id, account_id=account, phase=phase,
+                                   next_command=command)
                 raise
-            raise Uncertain("结果待确认，请用原命令去掉确认码和 --apply 账号ID 并加 --reconcile，勿重试") from None
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
-            raise Uncertain("结果待确认，请用原命令去掉确认码和 --apply 账号ID 并加 --reconcile，勿重试") from None
+            raise Uncertain("结果待确认，请用原命令去掉确认码和 --apply 账号ID 并加 --reconcile，勿重试",
+                            action=args.action, bot_id=args.bot_id, phase=phase, next_command=command,
+                            **error_info(exc)) from None
         path.unlink()
         return dict(action=args.action, bot_id=args.bot_id, account_id=account, dry_run=False, changed=True, **evidence)

@@ -8,7 +8,7 @@ from .bot_changes import CONFIRM_SECONDS, edit_form
 from .bot_forms import Controls, matching
 from .bot_write import check_target, operation_id, recovery_command
 from .bots import check_listing, download, inventory
-from .errors import Problem
+from .errors import error_info
 from .forms import Rejected, post
 from .session import Uncertain
 from .versions import public_bot
@@ -29,13 +29,14 @@ def facts(state):
 
 def uncertain(path, state, cause, phase):
     """Keep transport failures distinct from an explicit rejection of a write."""
-    code = cause.details["error_code"] if isinstance(cause, Problem) else "WRITE_UNKNOWN"
+    details = error_info(cause)
+    code = details["error_code"]
     state.update(status="pending", error_code=code, phase=phase, repairable=False)
     persist(path, state)
     message = "提交尚未核实，请用 --reconcile 回查，勿重复提交"
     if code == "RATE_LIMITED":
         message = "平台限流，请暂停请求。稍后用 --reconcile 回查，勿重发"
-    raise Uncertain(message, error_code=code, phase=phase, next_command=recovery_command(state),
+    raise Uncertain(message, **details, phase=phase, next_command=recovery_command(state),
                     **facts(state)) from None
 
 
@@ -77,10 +78,10 @@ def observe(client, html, path, state):
     state.update(differences=differences, settings_verified=not differences)
     if not plan["open_source"] and live["open_source"]:
         stop(path, state, "VISIBILITY_CONFLICT", "警告：原计划闭源，当前详情显示公开，请立即人工核实")
-    check_listing(bots, live)
     if any(row[k] != live[k] for k in ("version", "name", "description", *SWITCHES)):
         state.update(settings_verified=False)
         stop(path, state, "LISTING_MISMATCH", "本人列表和详情不一致，无法确认设置", status="pending")
+    check_listing(bots, live)
     _, evidence = download(live, live, True, client=client)
     state["source_verified"] = evidence["sha256"] == plan["sha256"]
     if not state["source_verified"]:

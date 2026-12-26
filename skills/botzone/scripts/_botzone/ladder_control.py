@@ -5,6 +5,7 @@ import json
 from . import SITE, object_id, timestamp
 from .bots import check_listing, inventory
 from .forms import Rejected, post
+from .errors import error_info
 from .ladder_state import locked, save_preview
 from .leaderboard import status
 from .matchlist import MatchTable, result_for
@@ -142,16 +143,22 @@ def execute(args):
         if inspect(client.require(account), args)[0] != plan:
             raise ValueError("上榜状态或目标已变化，停止切换，请重新核对")
         save_state(pending, plan, True)
+        phase = "submit"
         try:
             reply = post(client, "/mybots/rankbot", {"botid": args.bot_id})
             if reply["bot"].get("_id", args.bot_id) != args.bot_id:
                 save_state(pending, dict(plan, conflict=True), True)
-                raise ValueError
+                raise Uncertain("回执与目标不符", status="conflict", error_code="TARGET_CONFLICT")
             if reply["bot"]["ranked"] is not desired:
                 raise ValueError
+            phase = "verify"
             return dict(confirm(client, args, plan, pending), previous_score=result["score"])
         except Rejected:
             pending.unlink()
             raise
-        except (ValueError, KeyError, TypeError, OSError, AttributeError):
-            raise Uncertain(f"切换结果待核实，用 {args.action} {args.bot_id} --reconcile 回查，勿重发。") from None
+        except (ValueError, KeyError, TypeError, OSError, AttributeError) as exc:
+            status = "conflict" if error_info(exc)["error_code"] == "TARGET_CONFLICT" else "pending"
+            raise Uncertain(f"切换结果待核实，用 {args.action} {args.bot_id} --reconcile 回查，勿重发。",
+                            **error_info(exc), action=args.action, phase=phase, status=status,
+                            account_id=account, bot_id=args.bot_id,
+                            next_command=["ladder.py", args.action, args.bot_id, "--reconcile"]) from None

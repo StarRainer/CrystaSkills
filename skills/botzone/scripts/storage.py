@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _botzone import object_id, run, storage, storage_ops
 from _botzone.storage import metadata
-from _botzone.errors import Problem
+from _botzone.errors import Problem, error_info
 from _botzone.forms import Rejected
 from _botzone.session import Session, Uncertain
 from _botzone.writes import Once
@@ -102,10 +102,9 @@ def upload(client, local, remote, apply, account):
         except Rejected:
             raise
         except (OSError, ValueError) as exc:
-            code = exc.details["error_code"] if isinstance(exc, Problem) else "WRITE_UNKNOWN"
             raise Uncertain("上传或回读未核实，请先核对目录和文件摘要，勿重发",
                             action="upload", account_id=account, author_id=account, phase=stage,
-                            remote=remote, **info, error_code=code, dry_run=False,
+                            remote=remote, **info, **error_info(exc), dry_run=False,
                             uploaded=False if stage == "mkdir" else None, reused=None, verified=False,
                             verification="unverified", next_command=["storage.py", "verify", str(local), remote]) from None
     return dict(remote=remote, **info, new_directories=missing, bytes_required=size,

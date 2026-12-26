@@ -7,9 +7,10 @@ import time
 from . import ID, RateLimited, SITE, object_id, positive
 from . import ladder_control, manual
 from .forms import Rejected, post
+from .errors import error_info
 from .ladder_state import append, locked, records, save_preview
 from .matchlist import for_version, match_status, result_for, verify_replay
-from .session import Session, Uncertain
+from .session import AuthRequired, Session, Uncertain
 from .writes import Once, write_options
 
 
@@ -87,8 +88,8 @@ def follow(client, args, folder, record):
         # No receipt. Even one new ranked game might be automatic.
         try:
             ids = ladder_control.recent(client, args)["match_ids"]
-        except (OSError, ValueError, KeyError, TypeError):
-            return dict(record, event="uncertain", submitted=None,
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return dict(record, event="uncertain", submitted=None, phase="verify", **error_info(exc),
                         warning="回执和天梯记录均无法确认，稍后用 --reconcile 核对，勿重发。")
         return dict(record, event="uncertain", submitted=None,
                     unconfirmed_ids=[mid for mid in ids if mid not in record["before"]],
@@ -98,8 +99,8 @@ def follow(client, args, folder, record):
     while True:
         try:
             confirmed = verify(client, args, record)
-        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
-            return dict(result, warning="回执已保存，核验失败或受限，稍后用 --reconcile 复核，勿重发。")
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+            return dict(result, phase="verify", **error_info(exc), warning="回执已保存，核验失败或受限，稍后用 --reconcile 复核，勿重发。")
         if confirmed:
             result = dict(record, **confirmed)
             if confirmed["ranked_confirmed"]:
@@ -144,8 +145,9 @@ def submit(client, args, path, original, listing):
         reply = post(client, manual.form_path(me), {me["bot_id"]: "true", opponent["bot_id"]: "true"})
     except Rejected:
         return transition(folder, record, "rejected", submitted=False)
-    except RateLimited:
-        raise Uncertain("平台限流，暂停请求，稍后用 --reconcile 核对，勿重发。") from None
+    except (RateLimited, AuthRequired) as exc:
+        raise Uncertain("请暂停请求，恢复后用 --reconcile 核对，勿重发。", **error_info(exc),
+                        next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"]) from None
     except (OSError, ValueError, KeyError, TypeError):
         return follow(client, args, folder, record)
     mid = reply.get("matchid")
@@ -182,4 +184,10 @@ def execute(args):
                 save_preview(path, plan, original)
             return dict(result, account_id=account, kind="manual_challenge", dry_run=True,
                         submitted=False, ready=bool(chosen))
+        if result.get("event") in ("uncertain", "submitted"):
+            result.setdefault("error_code", "WRITE_UNKNOWN")
+            result.setdefault("phase", "verify")
+            result.update(status="pending", next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"])
+        elif result.get("event") == "rejected":
+            result.update(status="rejected", error_code="REJECTED", phase="submit")
         return {k: v for k, v in result.items() if k not in ("before", "request_id")}

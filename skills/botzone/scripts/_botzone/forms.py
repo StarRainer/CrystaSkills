@@ -7,6 +7,7 @@ from html import unescape
 from urllib.parse import urlencode
 
 from .session import Uncertain
+from .errors import Problem
 
 
 BOT_SWITCHES = {"simpleio": "simple_io", "enable_keep_running": "persistent", "opensource": "open_source"}
@@ -26,8 +27,11 @@ def bot_switches(settings):
     return {name: "true" for name, key in BOT_SWITCHES.items() if settings[key]}
 
 
-class Rejected(ValueError):
+class Rejected(Problem):
     """The platform returned an explicit negative acknowledgement."""
+
+    def __init__(self, message="平台明确拒绝了本次操作"):
+        super().__init__(message, error_code="REJECTED", status="rejected", phase="submit")
 
 
 def multipart(fields, field, name, contents, *, content_type="application/octet-stream"):

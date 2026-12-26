@@ -28,6 +28,8 @@
 
 ## 读取命令结果
 
+普通公开读取的单次网络超时为 20 秒，账号读取和表单请求为 30 秒。只有安全读取遇到临时网络故障或 HTTP 408、502、503、504 时才会退避 0.5 秒、1 秒，最多共三次尝试。写入、限流和鉴权失败不自动重试。本机对战使用独立通信规则，见[本机对战](localai.md)。
+
 成功结果写入标准输出。业务错误以非零退出码和标准错误中的 JSON 返回，参数解析错误可由命令行解析器直接提示。不要记录凭据、私有源码、完整请求体或原始错误页面。
 
 | 字段或错误码 | 含义 |
@@ -36,7 +38,7 @@
 | `phase`、`error_code` | 当前阶段和稳定的错误类别。字段缺失或值为 null 表示没有证据，不能推断成功或失败 |
 | `CONNECTION_FAILED`、`READ_TIMEOUT`、`HTTP_ERROR` | 查看请求阶段和是否已有写入。只读查询允许有限退避。写入结果不明时只回查 |
 | `AUTH_REQUIRED`、`RATE_LIMITED` | 恢复原账号或等待限流结束 |
-| `WRITE_UNKNOWN`、`PENDING_OPERATION` | 写入可能已发生，先核实原操作 |
+| `WRITE_UNKNOWN`、`PENDING_OPERATION` | 写入可能已发生，先核实原操作。`cause_code` 表示底层网络原因，`retry_after` 为平台给出的等待秒数 |
 | `REJECTED` | 仅明确拒绝的那次请求未被接受。先核实已完成的步骤，解决原因后重新预览 |
 | `SETTINGS_MISMATCH`、`LISTING_MISMATCH` | 核对差异和修复资格。列表与详情冲突时先等待数据一致 |
 | `SOURCE_MISMATCH`、`TARGET_CONFLICT`、`VISIBILITY_CONFLICT` | 不允许自动修复，必须核对原提交和账号 |

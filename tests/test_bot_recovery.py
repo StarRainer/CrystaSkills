@@ -190,6 +190,30 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.pending()[0]["status"], "conflict")
         self.assertEqual(len(self.site.posts), 1)
 
+    def test_successful_reconcile_reuses_the_authenticated_listing(self):
+        self.site.timeout.add(CREATE)
+        token = self.bot(*self.create)["preview_id"]
+        with self.assertRaises(Uncertain) as failed:
+            self.bot(*self.create, "--apply", OWNER, token)
+        self.assertEqual(failed.exception.details["cause_code"], "READ_TIMEOUT")
+        self.assertEqual(failed.exception.details["next_command"], ["bot.py", "repair", token, "--reconcile"])
+        self.site.calls.clear()
+        self.assertTrue(self.bot("repair", token, "--reconcile")["reconciled"])
+        self.assertEqual(self.site.calls, [("GET", "/mybots"), ("GET", "/mybots/detail/" + BOT),
+                                           ("GET", "/mybots/viewsrc/" + BOT + "/0")])
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_edit_readback_shows_exact_differences_and_never_changes_visibility(self):
+        self.site.versions = [VERSION]
+        self.site.ignore_modify = {"enable_keep_running"}
+        args = ("edit", BOT, "persistent", "on")
+        self.bot(*args)
+        with self.assertRaises(Uncertain) as failed:
+            self.bot(*args, "--apply", OWNER)
+        self.assertEqual(failed.exception.details["differences"], {"persistent": {"expected": True, "actual": False}})
+        self.assertNotIn("opensource", self.site.posts[0][1])
+        self.assertEqual(failed.exception.details["next_command"], ["bot.py", *args, "--reconcile"])
+
     def test_check_reports_all_conditions_before_deleting(self):
         self.site.versions = [VERSION]
         code = self.bot("delete", BOT)["confirmation"]
