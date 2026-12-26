@@ -127,3 +127,79 @@ class Site:
             version = self.versions[int(path.split("/")[-1])]
             return Response(self.source, filename=version + ".rs")
         raise AssertionError(path)
+
+
+OLD = "6" * 24
+
+
+class ReplacementSite(Site):
+    """An old ranked bot, eleven private sources, empty storage and three injected failures."""
+
+    def __init__(self):
+        super().__init__()
+        self.bot = OLD
+        self.ranked = True
+        self.versions = [f"{n:024x}" for n in range(11)]
+        self.files = {}
+        self.directories = [""]
+        self.ignore_create = ["simpleio", "enable_keep_running"]
+        self.ignore_modify = []
+        self.timeout = ["/mybots/modify", "/mybots/rankbot"]
+
+    def rank_page(self):
+        if not self.ranked or self.deleted:
+            return "<table></table>"
+        return f"""<tr data-botid="{self.bot}"><td>1</td><td itemprop="name">Demo</td>
+          <td itemprop="author"><a href="/account/{OWNER}">owner</a></td>
+          <td>1000</td><td>Ataxx</td><td itemprop="version">{len(self.versions) - 1}</td>
+          <td><button class="btnCopyID" onclick="Botzone.copy('{self.versions[-1]}')"></button></td></tr>"""
+
+    def userfiles(self, target):
+        if target in self.files:
+            return Response(bytes.fromhex(self.files[target]))
+        assert target in self.directories
+        html = f'<input name="path" value="{target}"><span id="lblFolderSize">0</span><span id="lblMaxSize">99999</span>'
+        for icon, paths in (("folder-open", self.directories), ("file", self.files)):
+            for path in paths:
+                if path and path.rpartition("/")[0] == target:
+                    html += f'<a href="/userfiles{path}"><span class="glyphicon-{icon}"></span></a>'
+        return Response(html)
+
+    def post(self, path, req):
+        if path == "/userfile/newfolder":
+            params = parse_qs(req.data.decode(), keep_blank_values=True)
+            directory = params["path"][0] + "/" + params["name"][0]
+            assert directory not in self.directories
+            self.directories.append(directory)
+            self.posts.append((path, {"remote": directory}))
+        elif path == "/userfile/uploadfile":
+            head = ("Content-Type: " + req.get_header("Content-type") + "\r\n\r\n").encode()
+            msg = BytesParser(policy=policy.default).parsebytes(head + req.data)
+            fields = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True)
+                      for p in msg.iter_parts()}
+            target = (fields["path"] + b"/" + fields["filename"]).decode()
+            assert fields["resumableTotalChunks"] == b"1" and target not in self.files
+            self.files[target] = fields["file"].hex()
+            self.posts.append((path, {"remote": target}))
+        else:
+            return super().post(path, req)
+        return Response(dict(success=True))
+
+    def open(self, req, **kwargs):
+        url = urlsplit(req.full_url)
+        assert url.scheme == "https" and url.hostname == "www.botzone.org.cn"
+        path = url.path
+        if path == "/games" or path.startswith("/game/ranklist/"):
+            assert req.get_header("Cookie") is None and req.data is None
+            self.calls.append(("GET", path))
+            if path == "/games":
+                return Response(f'<tr><td itemprop="name">Ataxx (同化棋)</td><td itemprop="numberOfPlayers">2</td>'
+                                f'<td><a href="/game/ranklist/{GAME}">rank</a></td></tr>')
+            return Response(self.rank_page())
+        if path.startswith("/userfiles"):
+            assert req.get_header("Cookie") == "offline=demo" and req.data is None
+            self.calls.append(("GET", path))
+            return self.userfiles(path[len("/userfiles"):])
+        if path.startswith("/mybots/viewsrc/" + OLD + "/"):
+            self.source = ("fn main() {} // fixture " + path.rsplit("/", 1)[1]).encode()
+        return super().open(req, **kwargs)

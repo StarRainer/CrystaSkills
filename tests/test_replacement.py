@@ -1,0 +1,90 @@
+"""End-to-end black-box checks using fresh installs and a new process for every CLI call."""
+
+import hashlib
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from bot_site import BOT, OLD, OWNER, SOURCE, VERSION
+
+
+class Replacement(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.runner = Path(__file__).with_name("offline_botzone.py").resolve()
+        (self.root / ".offline").mkdir()
+        self.python = [sys.executable, "-B", "-X", "utf8"]
+        subprocess.run([*self.python, self.runner.parents[1] / "install.py", "--project", self.root],
+                       cwd=self.root, check=True, capture_output=True, timeout=20)
+        (self.root / "player.rs").write_bytes(SOURCE)
+
+    def invoke(self, script, *args, failure=False):
+        command = [*self.python, self.runner, f".agents/skills/botzone/scripts/{script}.py", *args]
+        proc = subprocess.run(command, cwd=self.root, capture_output=True, encoding="utf8", timeout=20)
+        self.assertEqual(proc.returncode, int(failure), (script, args, proc.stderr))
+        self.assertNotIn("offline=demo", proc.stdout + proc.stderr)
+        self.assertNotIn("fn main", proc.stdout + proc.stderr)
+        return json.loads(proc.stderr if failure else proc.stdout)
+
+    def test_replace_private_bot_using_only_installed_commands(self):
+        call = self.invoke
+        self.assertEqual(call("auth", "whoami")["account_id"], OWNER)
+        self.assertFalse(call("bot", "pending")["operations"])
+        self.assertEqual(call("bot", "list", "--game", "Ataxx", "--name", "Demo")["bots"][0]["bot_id"], OLD)
+        versions = call("bot", "versions", OLD)["versions"]
+        self.assertEqual(len(versions), 11)
+        self.assertTrue(call("ladder", "status", OLD)["latest_on_ladder"])
+        files = call("bot", "export", OLD, "backups", "all", "--private")["files"]
+        self.assertEqual([v["version_id"] for v in files], [v["version_id"] for v in versions])
+        for file in files:
+            data = Path(file["path"]).read_bytes()
+            self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (file["bytes"], file["sha256"]))
+        spec = ("Ataxx", "Demo", "rs", "simple", "player.rs", "--persistent")
+        check = call("bot", "check", *spec)
+        self.assertTrue(check["only_name_conflict"])
+        self.assertEqual(check["conflicts"], [OLD])
+        for name in ("model.bin", "config.json"):
+            data = b"fixture " + name.encode()
+            (self.root / name).write_bytes(data)
+            cmd = ("storage", "upload", name, "models/v2/" + name)
+            before = call(*cmd)
+            self.assertTrue(before["dry_run"])
+            result = call(*cmd, "--apply", OWNER)
+            self.assertTrue(result["uploaded"] and result["verified"])
+            self.assertEqual(result["sha256"], hashlib.sha256(data).hexdigest())
+        delete = call("bot", "delete", OLD)
+        self.assertEqual(delete["version_count"], 11)
+        self.assertTrue(call("bot", "delete", OLD, delete["confirmation"], "--apply", OWNER)["deleted"])
+        self.assertTrue(call("bot", "check", *spec)["ready_to_create"])
+        preview = call("bot", "create", *spec)
+        partial = call("bot", "create", *spec, "--apply", OWNER, preview["preview_id"], failure=True)
+        self.assertEqual((partial["status"], partial["repairable"]), ("partial", True))
+        self.assertEqual(call("ladder", "join", BOT, failure=True)["error_code"], "PENDING_OPERATION")
+        op = call("bot", "pending")["operations"][0]["operation_id"]
+        repair = call("bot", "repair", op)
+        self.assertFalse(repair["after"]["open_source"])
+        lost = call("bot", "repair", op, "--apply", OWNER, repair["preview_id"], failure=True)
+        self.assertEqual(lost["error_code"], "WRITE_UNKNOWN")
+        receipt = call("bot", "repair", op, "--reconcile")
+        self.assertTrue(receipt["source_verified"] and receipt["settings_verified"])
+        info = call("bot", "info", receipt["bot_id"])
+        self.assertTrue(info["persistent"] and info["simple_io"])
+        self.assertFalse(info["open_source"])
+        self.assertEqual(receipt["version_id"], VERSION)
+        self.assertEqual(call("ladder", "join", BOT)["version_id"], VERSION)
+        lost = call("ladder", "join", BOT, "--apply", OWNER, "--accept-score-reset", failure=True)
+        self.assertEqual(lost["next_command"], ["ladder.py", "join", BOT, "--reconcile"])
+        self.assertTrue(call("ladder", "join", BOT, "--reconcile")["latest_on_ladder"])
+        result = call("ladder", "status", BOT)
+        self.assertEqual(result["ranked_version_id"], receipt["version_id"])
+        self.assertFalse(call("bot", "pending")["operations"])
+        fixture = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))
+        self.assertEqual([p for p, _ in fixture["posts"]], ["/userfile/newfolder"] * 2 +
+                         ["/userfile/uploadfile"] * 2 + ["/mybots/delete", "/mybots/create",
+                                                         "/mybots/modify", "/mybots/rankbot"])
+        self.assertFalse(any("opensource" in fields for _, fields in fixture["posts"]))
