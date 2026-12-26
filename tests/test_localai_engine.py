@@ -8,6 +8,7 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/botzone/scripts"))
@@ -166,6 +167,53 @@ input()
         self.assertEqual(await player.decide("-1 -1 -1 -1"), "0 0 1 0")
         self.assertEqual(await player.decide("6 0 5 0"), "0 0 1 0")
         self.assertEqual(len(procs), 1)
+
+    async def test_cancelled_creation_never_polls(self):
+        def create(*args):
+            asyncio.current_task().cancel()
+            return "e" * 24
+
+        api = Mock(create=create)
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(asyncio.CancelledError):
+            await asyncio.create_task(play.run_match(api, "Amazons", sys.executable, "simple", [{}, {}], 0))
+        self.assertIn("e" * 24, err.getvalue())
+        api.poll.assert_not_called()
+
+    async def test_cancelled_poll_does_not_ask_for_or_send_another_move(self):
+        def poll(*args):
+            asyncio.current_task().cancel()
+            return FIRST, None
+
+        api, player = Mock(), Mock()
+        api.poll.side_effect = poll
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.create_task(play.relay(api, "e" * 24, player, 0, 2))
+        player.decide.assert_not_called()
+        api.poll.assert_called_once()
+
+    async def test_native_engine_path_and_process_cleanup(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "棋局 test"
+            path.write_bytes(b"not an executable")
+            path.chmod(0o700)
+            with self.assertRaises(ValueError):
+                engine.executable(path)
+            if os.name == "nt":
+                self.assertEqual(engine.executable(Path(sys.executable)), Path(sys.executable).resolve())
+                return
+            path.write_bytes(b"#!/bin/sh\r\necho test\r\n")
+            with self.assertRaises(ValueError):
+                engine.executable(path)
+            # The worker inherits stdout even after the shell has exited.
+            path.write_text("#!/bin/sh\nread count\nsleep 8 &\necho '" + MOVE + "'\necho '" + engine.MARKER + "'\n",
+                            encoding="utf8")
+            player = engine.Engine(engine.executable(path), "Amazons", "simple")
+            self.addAsyncCleanup(player.close)
+            self.assertEqual(await player.decide(FIRST), MOVE)
+            proc = player.process
+            await asyncio.wait_for(player.close(), 4)
+            self.assertTrue(proc.stdout.at_eof())
+            self.assertIsNotNone(proc.returncode)
 
     async def test_timeout_cleanup(self):
         player, procs = self.bot("import time; time.sleep(30)")
