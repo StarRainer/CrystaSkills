@@ -112,6 +112,31 @@ class AccountStorage(unittest.TestCase):
             cli(command, "delete", self.remote, "--apply", MID, "--apply", "f" * 24)
         command.Session.assert_not_called()
 
+    def test_upload_cannot_recreate_a_disappeared_parent(self):
+        self.client.html.side_effect = [listing(folders=["demo"]), listing("demo"), listing(), listing(), listing("demo")]
+        self.assertEqual(self.upload()["new_directories"], [])
+        self.client.fetch.side_effect = [SUCCESS, SUCCESS, (self.data, {})]
+        with self.assertRaises(ValueError) as stopped:
+            self.upload("--apply", MID)
+        self.assertEqual(stopped.exception.details["error_code"], "PREVIEW_MISMATCH")
+        self.client.fetch.assert_not_called()
+
+    def test_two_previews_may_share_a_parent_created_by_the_first_upload(self):
+        second = ("upload", self.local, "demo/config.txt")
+        self.client.html.return_value = listing()
+        self.assertEqual(self.upload()["new_directories"], ["demo"])
+        self.assertEqual(self.invoke(*second)["new_directories"], ["demo"])
+        folder = listing("demo", files=["test.txt"])
+        self.client.html.side_effect = [listing(), listing(), listing("demo"),
+                                       listing(folders=["demo"]), folder, folder]
+        self.client.fetch.side_effect = [SUCCESS, SUCCESS, (self.data, {}), SUCCESS, (self.data, {})]
+        self.assertTrue(self.upload("--apply", MID)["verified"])
+        saved = self.invoke(*second, "--apply", MID)
+        self.assertTrue(saved["verified"])
+        self.assertEqual(saved["new_directories"], [])
+        writes = [c.args[0] for c in self.client.fetch.call_args_list if "data" in c.kwargs]
+        self.assertEqual(writes, ["/userfile/newfolder", "/userfile/uploadfile", "/userfile/uploadfile"])
+
     def test_standalone_round_trip(self):
         self.client.html.return_value = listing()
         plan = self.upload()

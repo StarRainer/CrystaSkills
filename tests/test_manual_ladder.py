@@ -136,6 +136,16 @@ class ManualCommands(unittest.TestCase):
         self.assertTrue(cli(ladder, "challenge", *SELECT)["ready"])
         return cli(ladder, "challenge", *APPLY)
 
+    def test_disabled_ancestor_excludes_a_player_from_strategy_and_exact_choice(self):
+        inactive = row(HIGH).replace("<input ", "<fieldset disabled><fieldset><input ")
+        inactive = inactive.replace("/>", "/></fieldset></fieldset>", 1)
+        self.roster = form(inactive, row(LOW))
+        self.assertEqual(cli(ladder, "challenge", *SELECT)["selected"]["bot_id"], LOW)
+        self.assertFalse(cli(ladder, "challenge", BOT, HIGH)["ready"])
+        with self.assertRaises(ValueError):
+            cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER)
+        self.post.assert_not_called()
+
     def test_lookup_and_selection_never_add_outside_players(self):
         self.stub(manual, "select_game", return_value={"game_id": GAME})
         info = cli(ladder, "opponents", "--game", "亚马逊棋")

@@ -1,10 +1,9 @@
 """Read Botzone's Bot management forms without executing page scripts."""
 
 import re
-from html.parser import HTMLParser
 
 from . import ID
-from .forms import BOT_SWITCHES, verify_switch
+from .forms import BOT_SWITCHES, FormParser, verify_switch
 
 
 FIELDS = {
@@ -40,26 +39,6 @@ def setting_argument(field, settings):
         if value is enabled:
             return text
     raise ValueError("原记录的设置值无效，请人工核对")
-
-
-class FormParser(HTMLParser):
-    """A disabled fieldset or option group also disables its descendants."""
-
-    def __init__(self):
-        super().__init__()
-        self.groups = []
-
-    def attributes(self, tag, attrs):
-        fields = dict(attrs)
-        if tag in ("fieldset", "optgroup"):
-            self.groups.append("disabled" in fields)
-        if any(self.groups):
-            fields["disabled"] = fields["inherited_disabled"] = True
-        return fields
-
-    def handle_endtag(self, tag):
-        if tag in ("fieldset", "optgroup") and self.groups:
-            self.groups.pop()
 
 
 class CreateForm(FormParser):

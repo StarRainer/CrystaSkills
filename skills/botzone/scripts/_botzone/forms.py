@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 from html import unescape
+from html.parser import HTMLParser
 from urllib.parse import urlencode
 
 from .session import Uncertain
@@ -11,6 +12,26 @@ from .errors import Problem
 
 
 BOT_SWITCHES = {"simpleio": "simple_io", "enable_keep_running": "persistent", "opensource": "open_source"}
+
+
+class FormParser(HTMLParser):
+    """A disabled fieldset or option group also disables its descendants."""
+
+    def __init__(self):
+        super().__init__()
+        self.groups = []
+
+    def attributes(self, tag, attrs):
+        fields = dict(attrs)
+        if tag in ("fieldset", "optgroup"):
+            self.groups.append("disabled" in fields)
+        if any(self.groups):
+            fields["disabled"] = fields["inherited_disabled"] = True
+        return fields
+
+    def handle_endtag(self, tag):
+        if tag in ("fieldset", "optgroup") and self.groups:
+            self.groups.pop()
 
 
 def verify_switch(name, attrs):

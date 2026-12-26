@@ -70,6 +70,14 @@ def mkdir(client, remote, apply, slot):
     return dict(remote=remote, new_directories=missing, dry_run=not apply)
 
 
+def shared_parents(previous, current):
+    """A sibling upload may have created a prefix of the approved parent directories."""
+    missing = current["new_directories"]
+    approved = previous["new_directories"]
+    return (dict(previous, new_directories=missing) == current
+            and (not missing or missing == approved[-len(missing):]))
+
+
 def upload(client, local, remote, apply, account, record, slot):
     directory, _, name = remote.rpartition("/")
     root, entries, missing = storage.directory_plan(client, directory)
@@ -79,9 +87,10 @@ def upload(client, local, remote, apply, account, record, slot):
         info = metadata(storage.file_bytes(client, remote, root["capacity"]))
         if not matches(local, info):
             raise ValueError("远端同名文件内容不同，禁止覆盖")
-        slot.check(dict(remote=remote, reused=True, **info), apply)
-        return dict(remote=remote, **info, new_directories=[], bytes_required=0,
-                    reused=True, uploaded=False, dry_run=not apply, verified=True, verification="remote_sha256")
+        plan = dict(remote=remote, reused=True, new_directories=[], **info)
+        slot.check(plan, apply)
+        return dict(plan, bytes_required=0, uploaded=False, dry_run=not apply,
+                    verified=True, verification="remote_sha256")
 
     size = local.stat().st_size
     if size > root["available_bytes"]:
@@ -91,16 +100,17 @@ def upload(client, local, remote, apply, account, record, slot):
     if len(data) != size:
         raise ValueError("读取期间本地文件大小发生变化，请重新预览")
     info = metadata(data)
-    slot.check(dict(remote=remote, reused=False, **info), apply)
+    plan = dict(remote=remote, reused=False, new_directories=missing, **info)
+    slot.check(plan, apply, compatible=shared_parents)
     if apply:
         stage = "mkdir"
         try:
             storage.create_directories(client, missing)
             stage = "preflight"
             storage.check_destination(client, directory, name, size)
-            plan = dict(action="upload", account_id=account, author_id=account, remote=remote, **info)
+            journal = dict(action="upload", account_id=account, author_id=account, remote=remote, **info)
             stage = "record"
-            writes.save_state(record, plan, True)
+            writes.save_state(record, journal, True)
             stage = "upload"
             storage.send_file(client, directory, name, data)
             del data
@@ -119,7 +129,7 @@ def upload(client, local, remote, apply, account, record, slot):
             if stage == "record":
                 raise Problem("无法安全保存本机待核实记录，未发送文件，请检查用户环境和目录权限",
                               phase=stage, error_code="LOCAL_IO", dry_run=False, uploaded=False, reused=False,
-                              verified=False, verification="unverified", **plan) from None
+                              verified=False, verification="unverified", **journal) from None
             if stage == "preflight":
                 details = error_info(exc) if isinstance(exc, Problem) else {"error_code": "DESTINATION_CHANGED"}
                 raise Problem("未发送文件，请检查目录和目标文件状态", phase=stage, action="upload", remote=remote,
@@ -130,8 +140,7 @@ def upload(client, local, remote, apply, account, record, slot):
                             remote=remote, **info, **error_info(exc), dry_run=False,
                             uploaded=False if stage == "mkdir" else None, reused=None, verified=False,
                             verification="unverified", next_command=["storage.py", "verify", str(local), remote]) from None
-    return dict(remote=remote, **info, new_directories=missing, bytes_required=size,
-                reused=False, uploaded=apply, dry_run=not apply, verified=apply,
+    return dict(plan, bytes_required=size, uploaded=apply, dry_run=not apply, verified=apply,
                 verification="remote_sha256" if apply else "local_only")
 
 

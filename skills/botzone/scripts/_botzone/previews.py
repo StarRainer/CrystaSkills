@@ -94,12 +94,13 @@ class Preview:
         self.rows.append(dict(owner=self.owner, request=self.request, plan=plan, expires=time.time() + LIFETIME))
         self._save()
 
-    def check(self, plan, apply, confirmation=None):
+    def check(self, plan, apply, confirmation=None, *, compatible=None):
         """Validate the remote file or tree under the same lock as the write."""
         if not apply:
             self.save(plan)
             return
-        if stable(self.take(confirmation)) != plan:
+        saved = stable(self.take(confirmation))
+        if saved != plan and not (compatible and compatible(saved, plan)):
             raise Problem("文件、目录或目标已变化，请重新预览", error_code="PREVIEW_MISMATCH")
         invalidate(self.path)
 

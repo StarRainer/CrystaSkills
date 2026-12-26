@@ -1,9 +1,9 @@
 """Read Botzone's manual ladder form without evaluating page scripts."""
 
 import re
-from html.parser import HTMLParser
 
 from . import ID
+from .forms import FormParser
 
 
 def require(condition):
@@ -17,7 +17,7 @@ def counts(value):
     return int(match[1]), int(match[2])
 
 
-class RankMatch(HTMLParser):
+class RankMatch(FormParser):
     """Accept only the site's selected player and explicit selectable rows."""
 
     def __init__(self, me):
@@ -31,7 +31,7 @@ class RankMatch(HTMLParser):
         self.rows = {}
 
     def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
+        a = self.attributes(tag, attrs)
         css = (a.get("class") or "").split()
         if tag == "form":
             require(not self.active)
@@ -99,6 +99,7 @@ class RankMatch(HTMLParser):
                 self.info[key] += data
 
     def handle_endtag(self, tag):
+        super().handle_endtag(tag)
         if not self.active:
             return
         if self.field and self.field[0] == tag:
