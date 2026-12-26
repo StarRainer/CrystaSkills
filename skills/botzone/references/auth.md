@@ -7,7 +7,11 @@ python -X utf8 .agents/skills/botzone/scripts/auth.py status
 python -X utf8 .agents/skills/botzone/scripts/auth.py whoami
 ```
 
-`status` 只检查本机是否有配置。`whoami` 访问官方管理页，返回已登录的 `account_id`，可用于核对目标账号。登录过期会返回 `AUTH_REQUIRED`，不代表账号名下没有 Bot。
+`status` 只检查本机，不解密凭据、不联网。`saved` 表示当前目录能否看到会话文件，`external` 表示是否设置了 `BOTZONE_COOKIE`，`authenticated` 始终为 `null`。这些字段都不能证明登录有效。
+
+`profile_redirected` 表示是否识别出 Windows 临时目录标记（`#!sandbox.`）。为 `true` 时按 [Windows 与 Codex](usage.md#windows-与-codex) 恢复原环境，不要因 `saved=false` 要求重新登录。为 `false` 仅表示未识别到该标记，仍需核对系统用户和账号。
+
+`whoami` 访问官方管理页，返回已登录的 `account_id`，可用于核对目标账号。登录过期会返回 `AUTH_REQUIRED`，不代表账号名下没有 Bot。
 
 ## 需要登录时
 

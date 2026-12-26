@@ -65,7 +65,7 @@ python -X utf8 .agents/skills/botzone/scripts/localai.py key status
 python -X utf8 .agents/skills/botzone/scripts/localai.py key check
 ```
 
-`key status` 的 `saved_accounts` 列出有密钥文件的账号。`external` 只表示是否设置了 `BOTZONE_LOCALAI_KEY`。`external_account` 独立显示 `BOTZONE_USER_ID`，即使 `external=false` 也要核对。只查配置不会验证登录身份。
+`key status` 的 `saved_accounts` 只列出当前环境能看到密钥文件的账号。Windows 上若已有配置却查不到，先用 `auth.py status` [检查用户环境](usage.md#windows-与-codex)，不要重新保存或清除密钥。`external` 只表示是否设置了 `BOTZONE_LOCALAI_KEY`。`external_account` 独立显示 `BOTZONE_USER_ID`，即使 `external=false` 也要核对。只查配置不会验证登录身份。
 
 | `key check` 返回字段 | 怎么理解 |
 | --- | --- |

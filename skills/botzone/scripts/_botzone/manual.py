@@ -2,7 +2,6 @@
 
 import argparse
 import math
-import os
 
 from .bots import check_listing, inventory
 from . import SITE, object_id, timestamp
@@ -12,10 +11,6 @@ from .rankmatch import RankMatch
 from .writes import Once
 
 STRATEGIES = ("highest", "lowest", "above", "below")
-
-
-def temporary_profile():
-    return os.name == "nt" and "#!sandbox." in os.environ.get("LOCALAPPDATA", "").lower()
 
 
 def add_choice(group):

@@ -7,13 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from cli_helpers import BOT, GAME, MID, VER, cli, skill
+from cli_helpers import BOT, GAME, MID, VER, cli, isolated_profile, skill
 from _botzone import RateLimited, challenge, ladder_state, manual, session
 from _botzone.matchlist import MatchTable
 from _botzone.forms import Rejected
 from _botzone.errors import Problem
 from _botzone.rankmatch import RankMatch
-from _botzone.session import AuthRequired, Uncertain
+from _botzone.session import Uncertain
 
 ladder = skill("ladder")
 OWNER, HIGH, LOW, RIVAL, COPY = (c * 24 for c in "12345")
@@ -117,7 +117,7 @@ class ManualCommands(unittest.TestCase):
         self.stub(ladder, "Session", return_value=self.client)
         self.stub(challenge, "Session", return_value=self.client)
         self.stub(ladder_state, "directory", return_value=self.base)
-        self.stub(session, "location", return_value=self.base / "session")
+        self.enterContext(isolated_profile(self.base))
         self.ranking = self.stub(manual, "status", side_effect=lambda bid: PLAYERS[bid].copy())
         self.real_recent = challenge.ladder_control.recent
         self.stub(challenge.ladder_control, "recent", return_value={"match_ids": []})
@@ -494,12 +494,23 @@ class ManualCommands(unittest.TestCase):
             cli(ladder, "challenge", *APPLY)
         self.post.assert_called_once()
 
-    def test_missing_session_and_redirected_profile(self):
-        ladder.Session.side_effect = AuthRequired()
-        self.stub(manual, "temporary_profile", return_value=True)
-        with self.assertRaisesRegex(ValueError, "redirected"):
-            cli(ladder, "opponents", BOT)
-        self.post.assert_not_called()
+    def test_redirected_profile_preserves_receipt_until_original_profile_reconciles(self):
+        self.table.side_effect = RateLimited(after=27)
+        self.assertEqual(self.failure(self.submit)["event"], "submitted")
+        journal = self.base / "events.jsonl"
+        before = journal.read_bytes()
+        self.table.side_effect = None
+        with patch.object(session, "profile_redirected", return_value=True):
+            for args in (SELECT, APPLY, CHECK):
+                error = self.failure(cli, ladder, "challenge", *args)
+                self.assertEqual(error["error_code"], "WINDOWS_PROFILE_REDIRECTED")
+                self.assertEqual(journal.read_bytes(), before)
+        with self.assertRaises(Uncertain):
+            cli(ladder, "challenge", *SELECT)
+        result = cli(ladder, "challenge", *CHECK)
+        self.assertEqual((result["event"], result["match_id"]), ("verified", MID))
+        self.assertTrue(result["ranked_confirmed"])
+        self.post.assert_called_once()
 
     def test_interleaved_match_and_conflicting_version(self):
         self.table.return_value = history(GAME)

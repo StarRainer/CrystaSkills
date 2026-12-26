@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, quote
 
-from cli_helpers import MID, cli, skill
+from cli_helpers import MID, cli, isolated_profile, skill
 from storage_site import SUCCESS, listing
 from _botzone import forms, storage
 from _botzone.session import Session, Uncertain
@@ -25,9 +25,7 @@ class AccountStorage(unittest.TestCase):
         self.local = self.root / "test.txt"
         state = TemporaryDirectory()
         self.addCleanup(state.cleanup)
-        location = patch("_botzone.session.location", return_value=Path(state.name) / "session")
-        location.start()
-        self.addCleanup(location.stop)
+        self.enterContext(isolated_profile(Path(state.name)))
         self.data = b"hello"
         self.local.write_bytes(self.data)
         self.remote = "demo/test.txt"

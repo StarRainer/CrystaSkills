@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from cli_helpers import cli, skill
+from cli_helpers import cli, isolated_profile, skill
 from _botzone import session
 from _botzone.localai import auth as keys, client, play
 
@@ -26,7 +26,7 @@ class LocalAIKeys(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.folder = Path(stack.enter_context(TemporaryDirectory())).resolve()
-        stack.enter_context(patch.object(session, "location", return_value=self.folder / "session"))
+        stack.enter_context(isolated_profile(self.folder))
         stack.enter_context(patch.object(session, "request", side_effect=AssertionError("No network")))
         stack.enter_context(patch.dict(os.environ))
         for name in (keys.ENV_KEY, "BOTZONE_USER_ID", "BOTZONE_COOKIE"):
@@ -107,6 +107,22 @@ class LocalAIKeys(unittest.TestCase):
                     action()
                 self.assertNotIn(MARKER, str(error.exception))
         self.prompt.assert_not_called()
+
+    def test_redirected_profile_does_not_prompt_or_change_local_keys(self):
+        with patch.object(session, "profile_redirected", return_value=True):
+            self.assertEqual(cli(localai, "key", "status")["saved_accounts"], [])
+            for args in [("check",), (A,), ("clear", A)]:
+                with self.assertRaises(session.Problem) as error:
+                    cli(localai, "key", *args)
+                self.assertEqual(error.exception.details["error_code"], "WINDOWS_PROFILE_REDIRECTED")
+            with patch.dict(os.environ, BOTZONE_USER_ID=A):
+                with self.assertRaises(session.Problem) as error:
+                    cli(localai, "key", "check")
+                self.assertEqual(error.exception.details["error_code"], "WINDOWS_PROFILE_REDIRECTED")
+                with patch.dict(os.environ, BOTZONE_LOCALAI_KEY=MARKER):
+                    self.assertEqual(cli(localai, "key", "check")["key_source"], "environment")
+        self.prompt.assert_not_called()
+        self.assertFalse(list(self.folder.iterdir()))
 
     def test_offline_status_exposes_account_without_external_key(self):
         cli(localai, "key", A)
@@ -234,7 +250,8 @@ class LocalAIKeys(unittest.TestCase):
             self.assertEqual(cli(auth, "login")["account_id"], A)
             login.assert_called_once_with("test@example.invalid", MARKER)
             self.prompt.assert_called_once_with("Botzone password: ")
-            self.assertEqual(cli(auth, "status"), {"saved": False, "external": False, "authenticated": None})
+            self.assertEqual(cli(auth, "status"), dict(saved=False, external=False, authenticated=None,
+                                                       profile_redirected=False))
             self.assertEqual(os.environ[keys.ENV_KEY], MARKER)
         self.assertFalse(list(self.folder.iterdir()))
 

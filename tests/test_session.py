@@ -3,32 +3,81 @@
 import json
 import os
 import unittest
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from cli_helpers import BOT, GAME, cli, skill
+from cli_helpers import BOT, GAME, cli, isolated_profile, skill
 from _botzone import RateLimited
 from _botzone import session as s
 
 
 auth = skill("auth")
+ladder = skill("ladder")
+
+
+class WindowsProfile(unittest.TestCase):
+    def test_windows_marker_is_case_insensitive_and_windows_only(self):
+        for system, value, expected in (("nt", "User/AppData/Local", False),
+                                        ("nt", "User/#!SaNdBoX.123/Local", True),
+                                        ("posix", "User/#!sandbox.123/Local", False)):
+            with patch.object(s.os, "name", system), patch.dict(os.environ, LOCALAPPDATA=value):
+                self.assertIs(s.profile_redirected(), expected)
 
 
 class Sessions(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        for ctx in (patch.object(s, "location", return_value=Path(tmp.name).resolve() / "session"),
-                    patch.dict(os.environ, {}, clear=False)):
-            ctx.start()
-            self.addCleanup(ctx.stop)
+        tmp = self.enterContext(TemporaryDirectory())
+        self.enterContext(isolated_profile(Path(tmp).resolve()))
+        self.enterContext(patch.dict(os.environ))
         os.environ.pop("BOTZONE_COOKIE", None)
 
+    def test_redirected_profile_diagnoses_without_prompt_or_request(self):
+        with patch.object(s, "profile_redirected", return_value=True), \
+                patch.object(s, "request", side_effect=AssertionError("offline only")), \
+                patch.object(s, "read_secret", side_effect=AssertionError("unexpected secret read")), \
+                patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+            self.assertEqual(cli(auth, "status"), dict(saved=False, external=False, authenticated=None,
+                                                       profile_redirected=True))
+            s.location().write_bytes(b"synthetic")
+            self.assertTrue(cli(auth, "status")["saved"])
+            for cmd, args in [(auth, ("login",)), (auth, ("logout",)), (auth, ("whoami",)),
+                              (ladder, ("opponents", "--game", "Amazons")), (ladder, ("challenge", BOT, "--reconcile"))]:
+                with self.subTest(args=args), patch("sys.stderr", StringIO()) as err, patch("sys.stdout", StringIO()) as out:
+                    self.assertEqual(cmd.run(lambda: cli(cmd, *args)), 1)
+                    self.assertEqual(out.getvalue(), "")
+                    data = json.loads(err.getvalue())
+                    self.assertEqual(data["error_code"], "WINDOWS_PROFILE_REDIRECTED")
+                    self.assertEqual(data["phase"], "environment")
+                    self.assertIs(data["profile_redirected"], True)
+                    self.assertIs(data["persistent_profile_required"], True)
+                    self.assertNotIn("next_command", data)
+                    self.assertNotIn(s.location().parent.name, err.getvalue())
+            self.assertEqual(s.location().read_bytes(), b"synthetic")
+
+    def test_external_session_cannot_replace_persistent_records(self):
+        with patch.object(s, "profile_redirected", return_value=True), patch.dict(os.environ, BOTZONE_COOKIE="sid=demo"), \
+                patch.object(s, "request", side_effect=AssertionError("offline only")):
+            self.assertEqual(s.credentials(), "sid=demo")
+            self.assertEqual(cli(auth, "status"), dict(saved=False, external=True, authenticated=None,
+                                                       profile_redirected=True))
+            for scope in ("bot", "ladder", "profile", "storage"):
+                with self.assertRaises(s.Problem) as error:
+                    s.account_directory(scope, BOT)
+                self.assertEqual(error.exception.details["error_code"], "WINDOWS_PROFILE_REDIRECTED")
+            for args in [("challenge", BOT, "highest"), ("join", BOT), ("leave", BOT, "--reconcile")]:
+                with self.assertRaises(s.Problem) as error:
+                    cli(ladder, *args)
+                self.assertEqual(error.exception.details["error_code"], "WINDOWS_PROFILE_REDIRECTED")
+            self.assertEqual(list(s.location().parent.iterdir()), [])
+            with patch.object(ladder.leaderboard, "board", return_value={"game": "Amazons"}):
+                self.assertEqual(cli(ladder, "board", "Amazons"), {"game": "Amazons"})
+
     def test_store_priority_and_local_logout(self):
-        self.assertFalse(cli(auth, "status")["saved"])
+        self.assertEqual(cli(auth, "status"), dict(saved=False, external=False, authenticated=None,
+                                                   profile_redirected=False))
         with self.assertRaises(s.AuthRequired):
             s.credentials()
         s.save("sid=demo")

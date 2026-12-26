@@ -6,7 +6,6 @@ import re
 from contextlib import contextmanager
 
 from . import ID, timestamp
-from .manual import temporary_profile
 from . import previews, session
 from .session import Uncertain
 from .bots import inventory
@@ -14,9 +13,6 @@ from .writes import JOURNAL_FORMAT, bot_directory, ensure_available, exclusive, 
 
 
 def directory(account):
-    if temporary_profile():
-        raise ValueError("Windows redirected the user profile. Use the original environment that retains sessions "
-                         "and challenge records.")
     return session.account_directory("ladder", account)
 
 
@@ -126,6 +122,8 @@ def stable_bot(client, account, args, listing):
 @contextmanager
 def locked(client, args):
     """Keep the lock through the last read, submission and receipt handling."""
+    # Stop before looking up the account online, even when a cookie was supplied.
+    session.require_persistent_profile()
     account = args.apply
     listing = None
     if not account:

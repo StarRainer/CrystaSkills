@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, quote, unquote
 
-from cli_helpers import BOT, MID, cli, skill
+from cli_helpers import BOT, MID, cli, isolated_profile, skill
 from storage_site import SUCCESS, listing
 from _botzone import storage
 from _botzone.session import Session, Uncertain
@@ -25,8 +25,8 @@ class FileOperations(unittest.TestCase):
         self.client.fetch.side_effect = self.fetch
         state = TemporaryDirectory()
         self.addCleanup(state.cleanup)
-        for stub in (patch("_botzone.session.location", return_value=Path(state.name) / "session"),
-                     patch.object(command, "Session", return_value=self.client),
+        self.enterContext(isolated_profile(Path(state.name)))
+        for stub in (patch.object(command, "Session", return_value=self.client),
                      patch.object(storage, "send_file", side_effect=self.send)):
             stub.start()
             self.addCleanup(stub.stop)

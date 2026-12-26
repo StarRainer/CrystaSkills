@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _botzone import challenge, ladder_control, leaderboard, manual, object_id, positive, run
-from _botzone.session import AuthRequired, Session
+from _botzone.session import Session
 
 
 def arguments():
@@ -54,14 +54,7 @@ def main():
     if args.action == "status":
         return leaderboard.status(args.bot_id)
     if args.action == "opponents":
-        try:
-            client = Session()
-        except AuthRequired:
-            if manual.temporary_profile():
-                raise ValueError("Windows redirected the application data directory. "
-                                 "The local session is unavailable. Check your login in a persistent user "
-                                 "profile.") from None
-            raise
+        client = Session()
         return manual.select(manual.roster(client, manual.target(client, args)), args)
     if args.action == "challenge":
         return challenge.execute(args)

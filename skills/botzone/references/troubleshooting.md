@@ -6,6 +6,7 @@
 
 | 情况 | 下一步 |
 | --- | --- |
+| `WINDOWS_PROFILE_REDIRECTED` | 先按 [Windows 与 Codex](usage.md#windows-与-codex) 恢复原环境，核对账号后再回查。当前看不到记录不能证明请求没有发出 |
 | 创建或发版未收到回复 | 用 `bot.py repair OPERATION_ID --reconcile`，或保留原参数，去掉 `--apply ACCOUNT_ID`，加 `--reconcile`。只回读，不需要源码文件仍在原位置 |
 | 编辑或删除未核实 | 原命令去掉确认码及执行参数，加 `--reconcile`。删除要同时核实列表消失和详情已删除。修改设置有差异时核对 `differences`，普通编辑不能用创建修复命令 |
 | 上榜、退榜或挑战未核实 | `ladder.py join BOT_ID --reconcile`、`leave` 或 `challenge` 用原动作和原 ID。去掉 `--apply ACCOUNT_ID`、积分确认和对手参数。切换接口重发可能反向切换。无挑战回执时不能凭新对局推断成功 |
@@ -41,6 +42,7 @@
 | `status` | `preview` 仅预览，`pending` 证据不足，`partial` 有已确认的差异，`conflict` 发生冲突，`verified` 全部核实，`rejected` 平台明确拒绝 |
 | `phase`、`error_code` | 当前阶段和稳定的错误类别。字段缺失或值为 null 表示没有证据，不能推断成功或失败 |
 | `CONNECTION_FAILED`、`READ_TIMEOUT`、`INCOMPLETE_RESPONSE`、`HTTP_ERROR` | 查看请求阶段和是否已有写入。只读查询允许有限退避。写入结果不明时只回查 |
+| `WINDOWS_PROFILE_REDIRECTED` | `phase=environment`、`persistent_profile_required=true`。需要原持久化环境才能使用本机会话或操作记录 |
 | `AUTH_REQUIRED`、`RATE_LIMITED` | 恢复原账号或等待限流结束 |
 | `LOCALAI_ACCESS_DENIED` | 本机对战请求被拒绝。保留已有对局信息，再用 `localai.py key check` 核对账号和密钥来源，不清密钥、不开新局 |
 | `LOCAL_IO` | 检查本地路径、权限和可用空间。有可能已经提交时仍须先核实原结果 |

@@ -56,6 +56,7 @@ def prompt(account, *, save=False):
 
 
 def configure(account, *, clear=False):
+    session.require_persistent_profile()
     if not CAN_SAVE:
         raise ValueError("Local storage is unavailable. Use BOTZONE_LOCALAI_KEY or enter the key in the match "
                          "terminal for one use.")
@@ -167,8 +168,11 @@ def _resolve():
         login_account = login.identity(html)["account_id"]
         account = _confirmed(login_account, target)
     elif target is not None:
+        if ENV_KEY not in os.environ:
+            session.require_persistent_profile()
         account = target
     else:
+        session.require_persistent_profile()
         config = status()
         if config["external"] or len(config["saved_accounts"]) != 1:
             raise ValueError("Cannot determine the match account. Run auth.py login or set BOTZONE_USER_ID.")
