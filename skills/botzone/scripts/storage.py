@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _botzone import run, storage, storage_ops
+from _botzone import run, storage, storage_ops, storage_state, writes
 from _botzone.storage import metadata
 from _botzone.errors import Problem, error_info
 from _botzone.forms import Rejected
@@ -75,7 +75,7 @@ def upload_id(account, remote, info, reused):
     return "upload-" + hashlib.sha256("\0".join(fields).encode()).hexdigest()[:32]
 
 
-def upload(client, local, remote, apply, account, preview_id):
+def upload(client, local, remote, apply, account, preview_id, record):
     def checked_id(info, reused):
         token = upload_id(account, remote, info, reused)
         if apply and preview_id != token:
@@ -109,18 +109,28 @@ def upload(client, local, remote, apply, account, preview_id):
             storage.create_directories(client, missing)
             stage = "preflight"
             storage.check_destination(client, directory, name, size)
+            plan = dict(action="upload", account_id=account, author_id=account, remote=remote, **info)
+            stage = "record"
+            writes.save_state(record, plan, True)
             stage = "upload"
             storage.send_file(client, directory, name, data)
             del data
             stage = "verify"
             if metadata(storage.file_bytes(client, remote, size)) != info:
                 raise Problem("回读摘要不一致", error_code="UPLOAD_MISMATCH")
+            record.unlink()
         except Rejected as exc:
+            if stage == "upload":
+                record.unlink()
             exc.details.update(action="upload", account_id=account, author_id=account, remote=remote,
                                **info, phase=stage, dry_run=False, uploaded=False, reused=False, verified=False,
                                verification="unverified")
             raise
         except (OSError, ValueError) as exc:
+            if stage == "record":
+                raise Problem("无法安全保存本机待核实记录，未发送文件，请检查用户环境和目录权限",
+                              phase=stage, error_code="LOCAL_IO", dry_run=False, uploaded=False, reused=False,
+                              verified=False, verification="unverified", **plan) from None
             if stage == "preflight":
                 details = error_info(exc) if isinstance(exc, Problem) else {"error_code": "DESTINATION_CHANGED"}
                 raise Problem("未发送文件，请检查目录和目标文件状态", phase=stage, action="upload", remote=remote,
@@ -166,16 +176,24 @@ def main():
         client.require(author_id)
     else:
         author_id = client.identity()["account_id"]
+    with storage_state.locked(args, author_id) as (record, plans):
+        return execute(client, args, author_id, apply, record, plans)
+
+
+def execute(client, args, author_id, apply, record, plans):
     if args.action in ("usage", "list"):
         result = storage.listing(client, getattr(args, "path", ""))
         if args.action == "usage":
             result.pop("entries")
+            result["pending_uploads"] = plans
     elif args.action == "mkdir":
         result = mkdir(client, args.remote, apply)
     elif args.action == "upload":
-        result = upload(client, args.local, args.remote, apply, author_id, getattr(args, "preview_id", None))
+        result = upload(client, args.local, args.remote, apply, author_id, getattr(args, "preview_id", None), record)
     elif args.action in ("download", "verify"):
         result = read_file(client, args)
+        if args.action == "verify":
+            storage_state.complete(record, plans, result)
     elif args.action == "delete":
         result = storage_ops.delete(client, args.remote, author_id, apply, args.confirmation)
     else:

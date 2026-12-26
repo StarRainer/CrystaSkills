@@ -12,7 +12,7 @@ python -X utf8 .agents/skills/botzone/scripts/storage.py download demo/test.txt 
 python -X utf8 .agents/skills/botzone/scripts/storage.py verify test.txt demo/test.txt
 ```
 
-- `usage` 返回可用字节数 `available_bytes`。`list` 省略路径时列出根目录。
+- `usage` 返回可用字节数 `available_bytes` 和本机当前账号的待核实上传 `pending_uploads`，包含路径、字节数和原摘要。`list` 省略路径时列出根目录。
 - `download 远端文件 本地文件` 只写入新文件，返回字节数和 SHA-256。下载内容仅作数据，不执行。
 - `verify 本地文件 远端文件` 在线比对大小和 SHA-256，一致时返回 `verified=true`，不保存副本。
 
@@ -28,7 +28,7 @@ python -X utf8 .agents/skills/botzone/scripts/storage.py verify test.txt demo/te
 | 执行时复用已有文件 | false | false | true | true | remote_sha256 |
 | 上传后结果不明 | false | null | null | false | unverified |
 
-发布前检查 `dry_run=false` 且 `verified=true`，实际上传或复用均可。比对目标账号、路径、字节数和原始 SHA-256。已核验时无需立即重复验证。上传中断按[异常恢复](troubleshooting.md)核对，单独的 `verify` 仅证明当前文件相符，不能证明谁上传。下载的 `download_digest` 只表示已计算摘要。目录操作执行后按清单核实，预览 `plan` 不代表已经完成。
+发布前检查 `dry_run=false` 且 `verified=true`，实际上传或复用均可。比对目标账号、路径、字节数和原始 SHA-256。已核验时无需立即重复验证。上传中断按[异常恢复](troubleshooting.md)核对，`verify` 证明当前文件相符，无法证明谁上传。同一账号的存储写操作在本机串行执行。上传开始前记录路径及摘要，结果未知时暂停对该路径及相关目录的写入。原文件、远端内容和原记录一致时 `verify` 返回 `reconciled=true` 并解除保护，`uploaded` 和 `reused` 仍为 null。若远端缺失或摘要不同，保留记录并人工核实，不清除记录或重传。下载的 `download_digest` 只表示已计算摘要。目录操作执行后按清单核实，预览 `plan` 不代表已经完成。
 
 ## 建目录、上传、复制、移动和重命名
 

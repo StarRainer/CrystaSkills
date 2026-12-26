@@ -1,6 +1,8 @@
 """Offline account storage with observable writes and concurrent changes."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, quote, unquote
 
@@ -19,7 +21,10 @@ class FileOperations(unittest.TestCase):
         self.client.identity.return_value = {"account_id": MID}
         self.client.html.side_effect = self.html
         self.client.fetch.side_effect = self.fetch
-        for stub in (patch.object(command, "Session", return_value=self.client),
+        state = TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        for stub in (patch("_botzone.session.location", return_value=Path(state.name) / "session"),
+                     patch.object(command, "Session", return_value=self.client),
                      patch.object(storage, "send_file", side_effect=self.send)):
             stub.start()
             self.addCleanup(stub.stop)

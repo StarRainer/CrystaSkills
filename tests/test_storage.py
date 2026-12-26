@@ -33,6 +33,11 @@ class AccountStorage(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.local = self.root / "test.txt"
+        state = TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        location = patch("_botzone.session.location", return_value=Path(state.name) / "session")
+        location.start()
+        self.addCleanup(location.stop)
         self.data = b"hello"
         self.local.write_bytes(self.data)
         self.remote = "demo/test.txt"
@@ -194,7 +199,50 @@ class AccountStorage(unittest.TestCase):
             self.execute_upload()
         with self.assertRaises(Uncertain):
             self.execute_upload()
-        self.assertEqual(self.client.fetch.call_count, 3)
+        self.assertEqual(self.client.fetch.call_count, 2)
+
+    def test_unsafe_local_state_stops_before_upload(self):
+        self.remote = "test.txt"
+        self.client.html.return_value = listing()
+        with patch.object(command.writes, "save_state", side_effect=OSError("private")), self.assertRaises(ValueError) as e:
+            self.execute_upload()
+        self.assertEqual(e.exception.details["error_code"], "LOCAL_IO")
+        self.assertNotIn("private", str(e.exception))
+        self.client.fetch.assert_not_called()
+
+    def test_interrupted_upload_blocks_overlapping_writes_until_verified(self):
+        self.remote = "test.txt"
+        self.client.html.return_value = listing()
+        self.client.fetch.side_effect = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.execute_upload()
+        pending, = self.invoke("usage")["pending_uploads"]
+        self.assertEqual(pending["sha256"], hashlib.sha256(self.data).hexdigest())
+        self.assertNotIn(str(self.local), str(pending))
+        for command in (("delete", self.remote), ("move", "a", self.remote), ("upload", self.local, self.remote)):
+            with self.assertRaises(Uncertain):
+                tail = ["unused"] if command[0] == "upload" else []
+                self.invoke(*command, "--apply", MID, *tail)
+        self.client.fetch.assert_called_once()
+        self.client.html.return_value = listing(files=[self.remote])
+        self.client.fetch.side_effect = [(b"other", {}), (self.data, {})]
+        self.local.write_bytes(b"other")
+        with self.assertRaises(Uncertain):
+            self.invoke("verify", self.local, self.remote)
+        self.local.write_bytes(self.data)
+        self.assertTrue(self.invoke("verify", self.local, self.remote)["reconciled"])
+        self.assertEqual(self.invoke("usage")["pending_uploads"], [])
+
+    def test_two_simultaneous_uploads_share_a_lock(self):
+        self.remote = "test.txt"
+        self.client.html.return_value = listing()
+        def upload(*args):
+            with self.assertRaisesRegex(ValueError, "其他进程"):
+                self.execute_upload()
+        with patch.object(storage, "send_file", side_effect=upload) as send:
+            self.client.fetch.return_value = (self.data, {})
+            self.assertTrue(self.execute_upload()["verified"])
+            send.assert_called_once()
 
     def test_receipt_distinguishes_reuse_preview_and_lost_response(self):
         self.remote = "test.txt"
