@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
-from test_botzone import BOT, GAME, cli, skill
+from cli_helpers import BOT, GAME, cli, skill
 from _botzone import profiles, session
 from _botzone.forms import Rejected
 
@@ -82,6 +82,31 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli(profile, "edit", "nickname", name)
         self.client.identity.assert_not_called()
+
+    def test_identity_check_cannot_admit_a_late_preview(self):
+        args = ("edit", "nickname", "First")
+
+        def account_check():
+            self.client.identity.side_effect = None
+            with self.assertRaisesRegex(ValueError, "其他进程"):
+                cli(profile, *args)
+            return {"account_id": BOT}
+
+        self.client.identity.side_effect = account_check
+        with self.assertRaisesRegex(ValueError, "先预览"):
+            cli(profile, *args, "--apply", BOT)
+        self.client.fetch.assert_not_called()
+
+    def test_another_task_cannot_borrow_or_replace_a_nickname_change(self):
+        args = ("edit", "nickname", "First")
+        self.assertNotIn("preview_id", cli(profile, *args))
+        with patch.dict("os.environ", CODEX_THREAD_ID="background"):
+            with self.assertRaisesRegex(ValueError, "先预览"):
+                cli(profile, *args, "--apply", BOT)
+            cli(profile, "edit", "nickname", "Other")
+        self.page.side_effect = [card(), card(name="First")]
+        self.assertTrue(cli(profile, *args, "--apply", BOT)["changed"])
+        self.client.fetch.assert_called_once()
 
     def test_nickname_posts_one_field_once_and_verifies(self):
         args = ("edit", "nickname", "月光_42")
@@ -159,6 +184,18 @@ class Profiles(unittest.TestCase):
         cli(profile, *args)
         self.images.side_effect = [(png(1, 1), {}), (png(3, 3), {})]
         self.assertEqual(cli(profile, *args, "--apply", BOT)["verification"], "avatar_changed")
+
+    def test_limited_verification_keeps_phase_and_delay(self):
+        from _botzone import RateLimited
+        args = ("edit", "nickname", "NewName")
+        cli(profile, *args)
+        self.page.side_effect = [card(), RateLimited(after=25)]
+        with self.assertRaises(session.Uncertain) as failed:
+            cli(profile, *args, "--apply", BOT)
+        info = failed.exception.details
+        self.assertEqual((info["error_code"], info["phase"], info["retry_after"]), ("RATE_LIMITED", "verify", 25))
+        self.assertEqual(info["next_command"], ["profile.py", "info", BOT])
+        self.client.fetch.assert_called_once()
 
     def test_unconfirmed_writes_never_retry(self):
         for field, value in (("nickname", "Updated"), ("avatar", self.avatar)):

@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _botzone import object_id, run, storage, storage_ops
+from _botzone import previews, run, storage, storage_ops, storage_state, writes
 from _botzone.storage import metadata
-from _botzone.session import Session
-from _botzone.writes import Once
+from _botzone.errors import Problem, error_info
+from _botzone.forms import Rejected
+from _botzone.session import Session, Uncertain
+from _botzone.writes import apply_option
 
 
 def arguments():
@@ -29,7 +31,7 @@ def arguments():
     ):
         cmd = commands.add_parser(action, help=help_text, description=help_text, allow_abbrev=False)
         if action == "list":
-            cmd.add_argument("path", nargs="?", default="", help="省略时列出根目录")
+            cmd.add_argument("remote", nargs="?", default="", help="省略时列出根目录")
         if action in ("upload", "verify"):
             cmd.add_argument("local", type=Path, help="本地文件")
         if action not in ("usage", "list"):
@@ -42,7 +44,7 @@ def arguments():
         elif action == "delete":
             cmd.add_argument("confirmation", nargs="?", help="非空目录预览返回的确认码")
         if action in ("mkdir", "upload", "move", "copy", "rename", "delete"):
-            cmd.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="核对已授权的账号后执行")
+            apply_option(cmd)
     args = parser.parse_args()
     if args.action == "delete" and args.confirmation and not args.apply:
         parser.error("确认码仅用于授权删除，请同时指定 --apply ACCOUNT_ID")
@@ -59,15 +61,24 @@ def matches(local, info):
     return digest.hexdigest() == info["sha256"]
 
 
-def mkdir(client, remote, apply):
+def mkdir(client, remote, apply, slot):
     _, _, missing = storage.directory_plan(client, remote)
+    slot.check(dict(remote=remote, new_directories=missing), apply)
     if apply and missing:
         storage.create_directories(client, missing)
         storage.listing(client, remote)
     return dict(remote=remote, new_directories=missing, dry_run=not apply)
 
 
-def upload(client, local, remote, apply):
+def shared_parents(previous, current):
+    """A sibling upload may have created a prefix of the approved parent directories."""
+    missing = current["new_directories"]
+    approved = previous.get("new_directories")
+    return (isinstance(approved, list) and dict(previous, new_directories=missing) == current
+            and (not missing or missing == approved[-len(missing):]))
+
+
+def upload(client, local, remote, apply, account, record, slot):
     directory, _, name = remote.rpartition("/")
     root, entries, missing = storage.directory_plan(client, directory)
     if entries.get(name) == "folder":
@@ -76,8 +87,10 @@ def upload(client, local, remote, apply):
         info = metadata(storage.file_bytes(client, remote, root["capacity"]))
         if not matches(local, info):
             raise ValueError("远端同名文件内容不同，禁止覆盖")
-        return dict(remote=remote, **info, new_directories=[], bytes_required=0,
-                    reused=True, dry_run=not apply, verified=True)
+        plan = dict(remote=remote, reused=True, new_directories=[], **info)
+        slot.check(plan, apply)
+        return dict(plan, bytes_required=0, uploaded=False, dry_run=not apply,
+                    verified=True, verification="remote_sha256")
 
     size = local.stat().st_size
     if size > root["available_bytes"]:
@@ -87,14 +100,45 @@ def upload(client, local, remote, apply):
     if len(data) != size:
         raise ValueError("读取期间本地文件大小发生变化，请重新预览")
     info = metadata(data)
+    plan = dict(remote=remote, reused=False, new_directories=missing, **info)
+    slot.check(plan, apply, compatible=shared_parents)
     if apply:
-        storage.create_directories(client, missing)
-        storage.upload_new(client, directory, name, data)
-        del data
-        if metadata(storage.file_bytes(client, remote, size)) != info:
-            raise ValueError("上传后回读不一致，请核对远端状态，勿直接重试")
-    return dict(remote=remote, **info, new_directories=missing, bytes_required=size,
-                reused=False, dry_run=not apply, verified=apply)
+        journal = dict(action="upload", account_id=account, remote=remote, **info)
+        stage = "mkdir"
+        try:
+            storage.create_directories(client, missing)
+            stage = "preflight"
+            storage.check_destination(client, directory, name, size)
+            stage = "record"
+            writes.save_pending(record, journal)
+            stage = "upload"
+            storage.send_file(client, directory, name, data)
+            del data
+            stage = "verify"
+            if metadata(storage.file_bytes(client, remote, size)) != info:
+                raise Problem("回读摘要不一致", error_code="UPLOAD_MISMATCH")
+            record.unlink()
+        except Rejected as exc:
+            if stage == "upload":
+                record.unlink()
+            exc.details.update(**journal, phase=stage, dry_run=False, uploaded=False, reused=False,
+                               verified=False, verification="unverified")
+            raise
+        except (OSError, ValueError) as exc:
+            if stage == "record":
+                raise Problem("无法安全保存本机待核实记录，未发送文件，请检查用户环境和目录权限",
+                              phase=stage, error_code="LOCAL_IO", dry_run=False, uploaded=False, reused=False,
+                              verified=False, verification="unverified", **journal) from None
+            if stage == "preflight":
+                details = error_info(exc) if isinstance(exc, Problem) else {"error_code": "DESTINATION_CHANGED"}
+                raise Problem("未发送文件，请检查目录和目标文件状态", phase=stage, dry_run=False, uploaded=False,
+                              reused=False, verified=False, verification="unverified", **journal, **details) from None
+            raise Uncertain("上传或回读未核实，请先核对目录和文件摘要，勿重发",
+                            phase=stage, **journal, **error_info(exc), dry_run=False,
+                            uploaded=False if stage == "mkdir" else None, reused=None, verified=False,
+                            verification="unverified", next_command=["storage.py", "verify", str(local), remote]) from None
+    return dict(plan, bytes_required=size, uploaded=apply, dry_run=not apply, verified=apply,
+                verification="remote_sha256" if apply else "local_only")
 
 
 def read_file(client, args):
@@ -107,11 +151,11 @@ def read_file(client, args):
     if args.action == "verify":
         if not matches(args.local, info):
             raise ValueError("本地和远端文件的大小或 SHA-256 不一致")
-        return dict(remote=args.remote, **info, verified=True)
+        return dict(remote=args.remote, **info, verified=True, verification="remote_sha256")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("xb") as stream:
         stream.write(data)
-    return dict(remote=args.remote, **info, out=str(args.out))
+    return dict(remote=args.remote, **info, out=str(args.out), verified=False, verification="download_digest")
 
 
 def main():
@@ -121,27 +165,42 @@ def main():
     if args.action == "download" and (args.out.exists() or args.out.is_symlink()):
         raise ValueError("下载目标已存在，请指定新文件")
     client = Session()
-    author_id = getattr(args, "apply", None)
-    apply = author_id is not None
-    if apply:
-        client.require(author_id)
-    else:
-        author_id = client.identity()["account_id"]
+    account = getattr(args, "apply", None)
+    apply = account is not None
+    if not apply:
+        account = client.identity()["account_id"]
+    with storage_state.locked(client, args, account) as (record, plans):
+        return execute(client, args, account, apply, record, plans)
+
+
+def execute(client, args, account, apply, record, plans):
+    if args.action in ("mkdir", "upload", "copy", "move", "rename", "delete"):
+        source = previews.local_path(args.local) if args.action == "upload" else None
+        slot = previews.Preview(record, account, args.action, args.remote, getattr(args, "target", None), source)
+        if not apply:
+            slot.begin()
     if args.action in ("usage", "list"):
-        result = storage.listing(client, getattr(args, "path", ""))
+        result = storage.listing(client, getattr(args, "remote", ""))
         if args.action == "usage":
             result.pop("entries")
+            result["pending_uploads"] = plans
     elif args.action == "mkdir":
-        result = mkdir(client, args.remote, apply)
+        result = mkdir(client, args.remote, apply, slot)
     elif args.action == "upload":
-        result = upload(client, args.local, args.remote, apply)
+        result = upload(client, args.local, args.remote, apply, account, record, slot)
     elif args.action in ("download", "verify"):
         result = read_file(client, args)
+        if args.action == "verify":
+            storage_state.complete(record, plans, result)
     elif args.action == "delete":
-        result = storage_ops.delete(client, args.remote, author_id, apply, args.confirmation)
+        result = storage_ops.delete(client, args.remote, slot, apply, args.confirmation)
     else:
-        result = storage_ops.transfer(client, args.action, args.remote, args.target, apply)
-    return dict(action=args.action, author_id=author_id, **result)
+        result = storage_ops.transfer(client, args.action, args.remote, args.target, apply, slot)
+    result.setdefault("dry_run", False)
+    if args.action in ("mkdir", "delete", "copy", "move", "rename"):
+        result.setdefault("verified", apply)
+        result["verification"] = ("tree" if apply else "plan")
+    return dict(action=args.action, account_id=account, **result)
 
 
 if __name__ == "__main__":

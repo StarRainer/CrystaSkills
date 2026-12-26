@@ -3,31 +3,33 @@
 import json
 import os
 import re
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 
 from . import ID, timestamp
 from .manual import temporary_profile
-from .session import Uncertain, location
-from .writes import bot_directory, exclusive, load_state, save_state
+from . import previews, session
+from .session import Uncertain
+from .bots import inventory
+from .writes import JOURNAL_FORMAT, bot_directory, ensure_available, exclusive, has_settings, invalid_pending, load_state
 
 
 def directory(account):
     if temporary_profile():
         raise ValueError("Windows 用户目录已重定向，请使用能持久保存会话和挑战记录的原环境。")
-    return location().parent.resolve() / "ladder" / account
+    return session.location().parent.resolve() / "ladder" / account
 
 
 def append(folder, event, **fields):
     row = dict(event=event, utc=timestamp(), **fields)
     with (folder / "events.jsonl").open("a", encoding="utf8") as stream:
-        stream.write(json.dumps(row, ensure_ascii=True, allow_nan=False) + "\n")
+        stream.write(json.dumps(dict(row, format=JOURNAL_FORMAT), ensure_ascii=True, allow_nan=False) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
     return row
 
 
 def records(folder):
-    """Read both legacy user-assigned and automatically generated request IDs."""
+    """Validate challenge transitions and prevent receipt reuse."""
     path = folder / "events.jsonl"
     latest = {}
     receipts = {}
@@ -38,7 +40,7 @@ def records(folder):
             for line in log:
                 entry = json.loads(line)
                 key = entry["request_id"]
-                if (not line.endswith("\n") or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key)
+                if (not line.endswith("\n") or not isinstance(key, str) or not key
                         or entry["event"] not in ("sending", "submitted", "verified", "rejected")):
                     raise ValueError("挑战记录异常，请手动核对，勿重复开局。")
                 event = entry["event"]
@@ -68,7 +70,11 @@ def unresolved(folder, account):
     pending = []
     for entry in records(folder).values():
         if entry["event"] in ("sending", "submitted"):
+            if entry.pop("format", None) != JOURNAL_FORMAT or not re.fullmatch(r"[0-9a-f]{32}", entry["request_id"]):
+                raise invalid_pending()
             bot = entry["bot"]
+            if not has_settings(bot):
+                raise invalid_pending()
             if (bot["author_id"] != account or not re.fullmatch(ID, bot["bot_id"])
                     or not re.fullmatch(ID, bot["version_id"])
                     or entry["event"] == "submitted" and not re.fullmatch(ID, entry["match_id"])):
@@ -77,66 +83,66 @@ def unresolved(folder, account):
     switch = load_state(folder / "switch.json", account)
     if switch:
         plan = switch["plan"]
-        if not switch["pending"] or plan["action"] not in ("join", "leave"):
-            raise ValueError("天梯切换记录异常")
+        if plan.get("action") not in ("join", "leave") or not has_settings(plan):
+            raise invalid_pending()
         pending.append((plan["action"], plan["bot_id"], plan))
     if len(pending) > 1:
         raise Uncertain("有多条未核实的天梯操作，无法唯一确定，请手动核对，勿重发。")
     return pending[0] if pending else None
 
 
-def save_preview(path, plan, previous):
-    # Two windows must not silently rebind the same command to a newer version.
-    if previous:
-        changed = any(previous[k] != plan[k] for k in ("version_id", "version", "game_id"))
-        if previous.get("opponent_id") == plan.get("opponent_id"):
-            changed |= previous.get("opponent_version_id") != plan.get("opponent_version_id")
-        if changed:
-            raise ValueError("两次预览间版本或游戏已变化，原预览已失效，请核对后重新预览")
-    save_state(path, plan, False)
+def compatible(previous, current):
+    # An authorized strategy follows the current roster. Never rebind a known
+    # participant to a new version, even if the next preview changes the action.
+    if any(previous.get(k) != current.get(k) for k in
+           ("version_id", "version", "game_id", "simple_io", "persistent", "open_source")):
+        return False
+    return (previous.get("opponent_id") != current.get("opponent_id")
+            or previous.get("opponent_version_id") == current.get("opponent_version_id"))
 
 
 @contextmanager
-def stable_bot(account, bot_id):
-    # Share the Bot management lock, including any in-flight publication.
+def stable_bot(client, account, args, listing):
+    # Also serialize recovery, which may complete a switch or a challenge.
     folder = bot_directory(account)
     with exclusive(folder):
-        state = load_state(folder / (bot_id + ".json"), account)
-        if state and state["pending"]:
-            raise Uncertain("此 Bot 有待核实的管理操作，请先用原 bot.py 命令加 --reconcile 回查。")
-        yield
+        if args.apply:
+            listing = client.require(account)
+        if not args.reconcile:
+            bot_id = args.bot_id
+            rows = [row for row in inventory(listing) if row["bot_id"] == bot_id]
+            row = rows[0] if len(rows) == 1 else {}
+            ensure_available(folder, account, bot_id, row.get("game_id"), row.get("name"))
+        yield listing
 
 
 @contextmanager
 def locked(client, args):
     """Keep the lock through the last read, submission and receipt handling."""
-    if args.apply:
-        account = args.apply
-        listing = client.require(account)
-    else:
+    account = args.apply
+    listing = None
+    if not account:
         listing = client.html("/mybots")
         account = client.identity(listing)["account_id"]
     folder = directory(account)
     folder.mkdir(exist_ok=True, mode=0o700, parents=True)
-    with exclusive(folder), (nullcontext() if args.reconcile else stable_bot(account, args.bot_id)):
+    with exclusive(folder), stable_bot(client, account, args, listing) as listing:
         pending = unresolved(folder, account)
         path = folder / (args.bot_id + ".json")
+        slot = None
         if pending:
             action, bot_id, original = pending
             if not args.reconcile or (args.action, args.bot_id) != (action, bot_id):
-                raise Uncertain(f"有待核实的天梯操作，请用 {action} {bot_id} --reconcile 回查，勿重发。")
+                raise Uncertain(f"有待核实的天梯操作，请用 {action} {bot_id} --reconcile 回查，勿重发。",
+                                error_code="PENDING_OPERATION", phase="preflight",
+                                next_command=["ladder.py", action, bot_id, "--reconcile"])
         elif args.reconcile:
             raise ValueError("当前账号和 Bot 没有待核实的操作，请核对原电脑、会话与目标。")
-        elif args.apply:
-            state = load_state(path, account)
-            if (not state or state["pending"] or state["plan"]["bot_id"] != args.bot_id
-                    or state["plan"]["action"] != args.action):
-                raise ValueError("请先预览同一账号、Bot 和操作")
-            original = state["plan"]
-            # A preview is single-use, even if revalidation fails or the process exits.
-            path.unlink()
         else:
-            state = load_state(path, account)
-            original = state["plan"] if state else None
-            path.unlink(missing_ok=True)
-        yield account, listing, path, original
+            slot = previews.Preview(path, account, args.action, getattr(args, "choice", None))
+            if args.apply:
+                original = slot.take()
+            else:
+                slot.begin(replace_all=True)
+                original = None
+        yield account, listing, path, original, slot

@@ -10,9 +10,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
-from test_botzone import BOT, GAME, MID, VER, bot_cli, cli
+from cli_helpers import BOT, GAME, MID, VER, cli, skill
 from _botzone import bot_changes, forms, session, versions
 from _botzone.session import Uncertain
+
+bot_cli = skill("bot")
 
 OTHER = "e" * 24
 NEXT = "f" * 24
@@ -36,6 +38,9 @@ class BotChanges(unittest.TestCase):
         self.client = session.Session("offline=fixture")
         self.stub(session, "Session", return_value=self.client)
         self.stub(session, "location", return_value=self.root / "session")
+        self.stub(bot_changes.session, "credentials", side_effect=AssertionError("unexpected real login"))
+        from _botzone import ladder_state
+        self.stub(ladder_state, "temporary_profile", return_value=False)
         self.stub(self.client, "fetch", side_effect=self.request)
         self.stub(versions, "page", side_effect=self.detail)
         self.account = self.author = MID
@@ -49,6 +54,8 @@ class BotChanges(unittest.TestCase):
         self.html_filter = self.json_filter = lambda x: x
         self.reply = {"success": True}
         self.posts = []
+        path = Path(__file__).parent / "fixtures/bot_switches.json"
+        self.wire_cases = json.loads(path.read_text(encoding="utf8"))["cases"]
         self.skip_write = False
         self.timeout = False
 
@@ -91,9 +98,10 @@ class BotChanges(unittest.TestCase):
                 self.listed = False
             else:
                 self.description, = fields["description"]
-                self.public = fields.get("opensource") == ["on"]
-                self.persistent = fields.get("enable_keep_running") == ["on"]
-                self.simple = fields.get("simpleio") == ["on"]
+                # A successful reply is independent of which checkbox values the site accepted.
+                self.public = fields.get("opensource") == ["true"]
+                self.persistent = fields.get("enable_keep_running") == ["true"]
+                self.simple = fields.get("simpleio") == ["true"]
         if self.timeout:
             raise Uncertain("offline timeout")
         return json.dumps(self.reply).encode(), {}
@@ -127,11 +135,22 @@ class BotChanges(unittest.TestCase):
                 endpoint, fields = self.posts[-1]
                 self.assertEqual(endpoint, MODIFY)
                 expected = {"botid": [BOT], "description": [DESCRIPTION[-1]]}
-                for field, value in (("enable_keep_running", running), ("simpleio", simple), ("opensource", opened)):
-                    if value:
-                        expected[field] = ["on"]
+                flags = f"{int(simple)}{int(running)}{int(opened)}"
+                expected.update({key: [value] for key, value in self.wire_cases[flags].items()})
                 self.assertEqual(fields, expected)
         self.assertEqual(len(self.posts), 8)
+
+    def test_success_with_ignored_edit_does_not_clear_pending(self):
+        self.skip_write = True
+        args = ("edit", BOT, "persistent", "off")
+        self.invoke(*args)
+        self.denied(*args, "--reconcile")
+        with self.assertRaises(Uncertain):
+            self.invoke(*args, *APPLY)
+        self.denied(*args, "--reconcile")
+        self.denied(*args, *APPLY)
+        self.assertEqual(len(self.posts), 1)
+        self.assertNotIn("opensource", self.posts[0][1])
 
     def test_runtime_and_protocol_do_not_open_source(self):
         for field, value in (("persistent", "off"), ("persistent", "on"),
@@ -156,7 +175,7 @@ class BotChanges(unittest.TestCase):
         self.denied(*DESCRIPTION, code, *APPLY)
         code = self.invoke(*OPEN)["confirmation"]
         self.assertTrue(self.invoke(*OPEN, code, *APPLY)["settings"]["open_source"])
-        self.assertEqual(self.posts[0][1]["opensource"], ["on"])
+        self.assertEqual(self.posts[0][1]["opensource"], ["true"])
         self.denied(*OPEN, code, *APPLY)
         private = ("edit", BOT, "visibility", "private")
         self.assertFalse(self.invoke(*private)["confirmation_required"])
@@ -290,6 +309,85 @@ class BotChanges(unittest.TestCase):
         self.denied(*DELETE, "--reconcile")
         self.denied(*DELETE, code, *APPLY)
         self.assertEqual(len(self.posts), 1)
+
+    def assert_pending_evidence(self, args, status, code, *authorization):
+        for tail in ((*authorization, *APPLY), ("--reconcile",)):
+            with self.assertRaises(Uncertain) as stopped:
+                self.invoke(*args, *tail)
+            result = stopped.exception.details
+            with patch.dict("os.environ", WT_SESSION="peer"):
+                saved, = self.invoke("pending")["operations"]
+            for item in (result, saved):
+                self.assertEqual((item["status"], item["error_code"]), (status, code))
+                self.assertEqual(item["next_command"], ["bot.py", *args, "--reconcile"])
+            self.assertEqual(saved.get("differences"), result.get("differences"))
+        self.assertEqual(len(self.posts), 1)
+        return saved
+
+    def test_closed_edit_preserves_the_visibility_warning_across_terminals(self):
+        self.invoke(*DESCRIPTION)
+        self.reply["bot"] = {"opensource": True}
+        self.assert_pending_evidence(DESCRIPTION, "conflict", "VISIBILITY_CONFLICT")
+        self.assertFalse(self.public)
+
+    def test_handoff_after_interrupt_between_receipt_and_verification(self):
+        self.invoke(*DESCRIPTION)
+        self.reply["bot"] = {"opensource": True}
+        with patch.object(bot_changes, "conflict", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.invoke(*DESCRIPTION, *APPLY)
+        saved, = self.invoke("pending")["operations"]
+        self.assertEqual((saved["status"], saved["error_code"]), ("conflict", "VISIBILITY_CONFLICT"))
+        self.assertFalse(saved["repairable"])
+        self.assertEqual(len(self.posts), 1)
+
+    def test_public_detail_takes_priority_over_a_stale_private_list(self):
+        self.invoke(*DESCRIPTION)
+        self.json_filter = lambda bot: dict(bot, opensource=True) if self.posts else bot
+        item = self.assert_pending_evidence(DESCRIPTION, "conflict", "VISIBILITY_CONFLICT")
+        self.assertEqual(item["differences"]["open_source"], {"actual": True, "expected": False})
+
+    def test_recovery_command_treats_a_description_as_data(self):
+        for text in (" --help", " --draft"):
+            with self.subTest(text=text):
+                args = ("edit", BOT, "description", text)
+                self.invoke(*args)
+                self.timeout = True
+                with self.assertRaises(Uncertain):
+                    self.invoke(*args, *APPLY)
+                saved, = self.invoke("pending")["operations"]
+                verified = self.invoke(*saved["next_command"][1:])
+                self.assertTrue(verified["reconciled"])
+                self.assertEqual(verified["settings"]["description"], text.strip())
+        self.assertEqual(len(self.posts), 2)
+
+    def test_failed_reread_distinguishes_old_differences_from_live_results(self):
+        args = ("edit", BOT, "persistent", "off")
+        self.invoke(*args)
+        self.skip_write = True
+        with self.assertRaises(Uncertain) as first:
+            self.invoke(*args, *APPLY)
+        with patch.object(versions, "page", side_effect=TimeoutError()), self.assertRaises(Uncertain) as lost:
+            self.invoke(*args, "--reconcile")
+        saved, = self.invoke("pending")["operations"]
+        for item in (lost.exception.details, saved):
+            self.assertNotIn("differences", item)
+            self.assertNotIn("settings_verified", item)
+            self.assertEqual(item["previous_differences"], first.exception.details["differences"])
+            self.assertFalse(item["repairable"])
+        self.assertEqual(len(self.posts), 1)
+
+    def test_ignored_setting_is_visible_to_pending_and_reconcile(self):
+        args = ("edit", BOT, "persistent", "off")
+        self.invoke(*args)
+        self.skip_write = True
+        item = self.assert_pending_evidence(args, "partial", "SETTINGS_MISMATCH")
+        self.assertEqual(item["differences"], {"persistent": {"actual": True, "expected": False}})
+        self.assertFalse(item["settings_verified"] or item["repairable"])
+
+    def test_delete_receipt_conflict_never_becomes_an_unknown_write(self):
+        code = self.invoke(*DELETE)["confirmation"]
+        self.reply["botid"] = OTHER
+        self.assert_pending_evidence(DELETE, "conflict", "TARGET_CONFLICT", code)
 
     def test_conflicting_response_id_is_not_success(self):
         code = self.invoke(*DELETE)["confirmation"]

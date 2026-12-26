@@ -4,13 +4,55 @@ import json
 import re
 import secrets
 from html import unescape
+from html.parser import HTMLParser
 from urllib.parse import urlencode
 
 from .session import Uncertain
+from .errors import Problem
 
 
-class Rejected(ValueError):
+BOT_SWITCHES = {"simpleio": "simple_io", "enable_keep_running": "persistent", "opensource": "open_source"}
+
+
+class FormParser(HTMLParser):
+    """A disabled fieldset or option group also disables its descendants."""
+
+    def __init__(self):
+        super().__init__()
+        self.groups = []
+
+    def attributes(self, tag, attrs):
+        fields = dict(attrs)
+        if tag in ("fieldset", "optgroup"):
+            self.groups.append("disabled" in fields)
+        if any(self.groups):
+            fields["disabled"] = fields["inherited_disabled"] = True
+        return fields
+
+    def handle_endtag(self, tag):
+        if tag in ("fieldset", "optgroup") and self.groups:
+            self.groups.pop()
+
+
+def verify_switch(name, attrs):
+    # bots.js enables simpleio dynamically for the selected game.
+    if ((attrs.get("type") or "").lower() != "checkbox"
+            or "inherited_disabled" in attrs or ("disabled" in attrs and name != "simpleio")):
+        raise ValueError("平台开关缺失、类型不符或已禁用，请核对表单")
+
+
+def bot_switches(settings):
+    """FormConfig sets the submitted value to true, regardless of the HTML value."""
+    if any(type(settings[key]) is not bool for key in BOT_SWITCHES.values()):
+        raise ValueError("未核实 Bot 设置")
+    return {name: "true" for name, key in BOT_SWITCHES.items() if settings[key]}
+
+
+class Rejected(Problem):
     """The platform returned an explicit negative acknowledgement."""
+
+    def __init__(self, message="平台明确拒绝了本次操作"):
+        super().__init__(message, error_code="REJECTED", status="rejected", phase="submit")
 
 
 def multipart(fields, field, name, contents, *, content_type="application/octet-stream"):

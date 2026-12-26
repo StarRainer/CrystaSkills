@@ -18,14 +18,18 @@ class AuthParser(argparse.ArgumentParser):
         super().error("请核对命令（见 --help）。密码只能在终端提示时输入。")
 
 
-def main():
+def arguments():
     cli = AuthParser(description="Botzone 本机会话。登录仅在交互终端读取，密码不落盘。")
     sub = cli.add_subparsers(dest="action", required=True)
     sub.add_parser("login", help="在本机登录并保存已核实的会话")
     sub.add_parser("status", help="检查本机是否有会话，不联网")
     sub.add_parser("whoami", help="在线验证身份")
     sub.add_parser("logout", help="移除本机保存的会话，不影响其他客户端")
-    action = cli.parse_args().action
+    return cli.parse_args()
+
+
+def main():
+    action = arguments().action
     external = "BOTZONE_COOKIE" in os.environ
     if action == "logout":
         session.location().unlink(missing_ok=True)

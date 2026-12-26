@@ -7,7 +7,8 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
-from . import SITE, forms, get, page, session, writes
+from . import SITE, forms, get, page, previews, session, writes
+from .errors import error_info
 
 
 class Person(HTMLParser):
@@ -142,6 +143,7 @@ def submit(client, plan, data):
     field, target = plan["field"], plan["after"]
     client.require(account)
     acknowledged = True
+    failure = {}
     try:
         if field == "nickname":
             forms.post(client, "/config/changenick", {"nick": target})
@@ -150,9 +152,10 @@ def submit(client, plan, data):
             upload = forms.multipart({}, "avatar", "avatar." + ext, data,
                                      content_type="image/png" if ext == "png" else "image/jpeg")
             forms.result(client.fetch("/config/changeavatar", **upload)[0])
-    except (session.Uncertain, OSError):
+    except (session.Uncertain, OSError) as exc:
         # The request may have succeeded. Only read back, never resubmit.
         acknowledged = False
+        failure = error_info(exc)
 
     receipt = dict(plan, dry_run=False, changed=True, acknowledged=acknowledged)
     try:
@@ -166,9 +169,11 @@ def submit(client, plan, data):
             # A changed image alone is insufficient evidence after a lost response.
             if acknowledged and current != plan["before"]:
                 return dict(receipt, verification="avatar_changed", remote_sha256=current)
-    except (ValueError, OSError):
-        pass
-    raise session.Uncertain(f"提交结果待核实，请用 profile.py info {account} 查看资料及头像，勿自动重试。")
+    except (ValueError, OSError) as exc:
+        failure.update(error_info(exc))
+    raise session.Uncertain(f"提交结果待核实，请用 profile.py info {account} 查看资料及头像，勿自动重试。",
+                            action="edit", account_id=account, phase="verify", acknowledged=acknowledged,
+                            next_command=["profile.py", "info", account], **failure)
 
 
 def edit(field, value, apply):
@@ -182,27 +187,29 @@ def edit(field, value, apply):
     else:
         raise ValueError("不支持该资料字段")
     client = session.Session()
-    account = client.identity()["account_id"]
-    if apply and apply != account:
-        raise ValueError("登录账号与目标不符。")
+    account = apply or client.identity()["account_id"]
     folder = session.location().parent / "profile" / account
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / "preview"
     with writes.exclusive(folder):
-        saved = writes.load_state(path, account) if apply else None
-        if apply and not saved:
-            raise ValueError("请先预览本次修改。")
-        path.unlink(missing_ok=True)
+        if apply and client.identity()["account_id"] != account:
+            raise ValueError("登录账号与目标不符。")
+        slot = previews.Preview(path, account, "profile", field, previews.local_path(value) if field == "avatar" else value)
+        if apply:
+            saved = slot.take()
+        else:
+            slot.begin(replace_all=True)
         profile = info(account)
         before = profile["nickname"] if field == "nickname" else avatar_hash(account)
         changed = before != (target if field == "nickname" else target["sha256"])
         plan = dict(account_id=account, nickname=profile["nickname"], avatar=profile["avatar"],
                     field=field, before=before, after=target, change_required=changed)
         if not apply:
-            writes.save_state(path, plan, False)
+            slot.save(plan)
             return dict(plan, dry_run=True)
-        if saved["plan"] != plan:
+        if saved != plan:
             raise ValueError("个人资料或提交内容发生变化，请重新预览。")
         if not changed:
             return dict(plan, dry_run=False, changed=False)
+        previews.invalidate(path)
         return submit(client, plan, data)

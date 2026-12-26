@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from test_botzone import BOT, GAME, MID, VER, cli, skill
+from cli_helpers import BOT, GAME, MID, VER, cli, skill
 from _botzone import ladder_control as control, ladder_state, session
 from _botzone.forms import Rejected
 from _botzone.session import Uncertain
@@ -19,7 +19,8 @@ APPLY = ("--apply", MID, "--accept-score-reset")
 
 def live(ranked, **changes):
     row = dict(bot_id=BOT, name="Demo", game="Amazons", game_id=GAME, author_id=MID,
-               version_id=VER, version=3, disabled=False, ranked=ranked, latest_on_ladder=ranked,
+               version_id=VER, version=3, disabled=False, simple_io=True, persistent=False, open_source=False,
+               ranked=ranked, latest_on_ladder=ranked,
                rank=5 if ranked else None, score=1024, ranked_version_id=VER if ranked else None)
     return {**row, **changes}
 
@@ -50,7 +51,7 @@ class LadderControl(unittest.TestCase):
         with patch("sys.stderr", io.StringIO()):
             for args in [("status", BOT, VER), ("join", BOT, "--apply"), ("leave", BOT, "--author-id", MID),
                          ("join", BOT, "--version-id", VER), ("join", BOT, *APPLY, "--apply", VER),
-                         ("leave", BOT, *APPLY, "--reconcile"), ("join", BOT, *APPLY, "--dry-run")]:
+                         ("leave", BOT, *APPLY, "--reconcile"), ("join", BOT, "--dry-run"), ("leave", BOT, "--dry-run")]:
                 with self.subTest(args=args), self.assertRaises(SystemExit):
                     cli(ladder, *args)
         self.Session.assert_not_called()
@@ -118,7 +119,9 @@ class LadderControl(unittest.TestCase):
         folder = ladder_state.bot_directory(MID)
         with ladder_state.exclusive(folder), self.assertRaises(ValueError):
             cli(ladder, "join", BOT, *APPLY)
-        control.save_state(folder / (BOT + ".json"), dict(account_id=MID, action="publish", bot_id=BOT), True)
+        plan = dict(live(False), account_id=MID, action="publish", description="Demo", language="rs",
+                    base_version_id=VER, expected_version=4, sha256="a" * 64, bytes=100)
+        control.save_pending(folder / (BOT + ".json"), plan, operation_id="release-" + VER)
         with self.assertRaisesRegex(Uncertain, "bot.py"):
             cli(ladder, "join", BOT, *APPLY)
         self.client.fetch.assert_not_called()
@@ -138,6 +141,20 @@ class LadderControl(unittest.TestCase):
             cli(ladder, "join", BOT, *APPLY)
         self.client.fetch.assert_not_called()
 
+    def test_unrecognized_switch_never_confirms_or_toggles(self):
+        path = self.base / "switch.json"
+        plan = dict(live(False), account_id=MID, action="join")
+        del plan["open_source"]
+        control.save_pending(path, plan)
+        original = path.read_bytes()
+        self.status.return_value = live(True, open_source=True)
+        for args in (("--reconcile",), APPLY):
+            with self.assertRaises(Uncertain) as error:
+                cli(ladder, "join", BOT, *args)
+            self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+            self.assertEqual(path.read_bytes(), original)
+        self.client.fetch.assert_not_called()
+
     def test_post_once_and_read_back_each_direction(self):
         for action, desired in (("join", True), ("leave", False)):
             self.status.side_effect = [live(not desired)] * 3 + [live(desired)]
@@ -150,6 +167,23 @@ class LadderControl(unittest.TestCase):
                 cli(ladder, action, BOT, *APPLY)
             self.client.fetch.assert_called_once_with("/mybots/rankbot", data=("botid=" + BOT).encode())
             self.client.fetch.reset_mock()
+
+    def test_settings_drift_after_join_blocks_confirmation_even_on_the_same_version(self):
+        expected = dict(persistent=True, simple_io=True, open_source=False)
+        self.status.return_value = live(False, **expected)
+        cli(ladder, "join", BOT)
+        self.client.fetch.return_value = (b'{"success":true,"bot":{"ranked":true}}', {})
+        self.status.side_effect = [live(False, **expected)] * 2 + [live(True, **dict(expected, persistent=False))]
+        with self.assertRaises(Uncertain):
+            cli(ladder, "join", BOT, *APPLY)
+        self.status.side_effect = None
+        for key in expected:
+            self.status.return_value = live(True, **{**expected, key: not expected[key]})
+            with self.assertRaises(Uncertain):
+                cli(ladder, "join", BOT, "--reconcile")
+        self.status.return_value = live(True, **expected)
+        self.assertTrue(cli(ladder, "join", BOT, "--reconcile")["reconciled"])
+        self.client.fetch.assert_called_once()
 
     def test_timeout_or_stale_readback_never_retries(self):
         for response in (Uncertain(), (b'{"success":true,"bot":{"ranked":true}}', {})):

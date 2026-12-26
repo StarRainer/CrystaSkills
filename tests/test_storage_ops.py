@@ -1,13 +1,17 @@
 """Offline account storage with observable writes and concurrent changes."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, quote, unquote
 
-from test_botzone import BOT, MID, cli
-from test_storage import SUCCESS, command, listing
+from cli_helpers import BOT, MID, cli, skill
+from storage_site import SUCCESS, listing
 from _botzone import storage
 from _botzone.session import Session, Uncertain
+
+command = skill("storage")
 
 
 class FileOperations(unittest.TestCase):
@@ -19,7 +23,10 @@ class FileOperations(unittest.TestCase):
         self.client.identity.return_value = {"account_id": MID}
         self.client.html.side_effect = self.html
         self.client.fetch.side_effect = self.fetch
-        for stub in (patch.object(command, "Session", return_value=self.client),
+        state = TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        for stub in (patch("_botzone.session.location", return_value=Path(state.name) / "session"),
+                     patch.object(command, "Session", return_value=self.client),
                      patch.object(storage, "send_file", side_effect=self.send)):
             stub.start()
             self.addCleanup(stub.stop)
@@ -63,6 +70,8 @@ class FileOperations(unittest.TestCase):
         self.writes.append(("upload", path))
 
     def apply(self, *args):
+        if args[0] != "delete" or len(args) == 2:
+            cli(command, *args)
         return cli(command, *args, "--apply", MID)
 
     def test_previews_list_every_entry_and_do_not_write(self):
@@ -98,13 +107,14 @@ class FileOperations(unittest.TestCase):
         code = cli(command, "delete", "a")["confirmation"]
         for args in (("a",), ("a", "bad"), ("a/empty", code), ("b", code)):
             with self.assertRaises(ValueError):
-                self.apply("delete", *args)
+                cli(command, "delete", *args, "--apply", MID)
         with self.assertRaises(ValueError):
             cli(command, "delete", "a", code, "--apply", BOT)
         self.items["a/test.txt"] = b"HELLO"
         with self.assertRaises(ValueError):
             self.apply("delete", "a", code)
         self.items["a/test.txt"] = b"hello"
+        code = cli(command, "delete", "a")["confirmation"]
         self.items["a/new"] = None
         with self.assertRaises(ValueError):
             self.apply("delete", "a", code)
@@ -151,15 +161,25 @@ class FileOperations(unittest.TestCase):
 
     def test_recheck_before_deleting_folder_and_after_delete(self):
         late = listing("a/empty", files=["late"]) + '<button onclick="Delete(this)" data-filename="/a/empty/late"></button>'
+        cli(command, "delete", "a/empty")
         self.client.html.side_effect = [self.html("/userfiles/a"), self.html("/userfiles/a/empty"),
                                         self.html("/userfiles/a"), f"<html>{late}</html>"]
         with self.assertRaisesRegex(ValueError, "仍有内容"):
-            self.apply("delete", "a/empty")
+            cli(command, "delete", "a/empty", "--apply", MID)
         self.assertEqual(self.writes, [])
         self.client.html.side_effect = self.html
         with patch.object(command.storage_ops, "post") as post, self.assertRaisesRegex(ValueError, "未能确认"):
             self.apply("delete", "b")
         post.assert_called_once()
+
+    def test_changed_file_cannot_be_moved_or_deleted_with_an_old_preview(self):
+        for args in (("delete", "b"), ("move", "b", "new"), ("rename", "b", "new"), ("copy", "b", "new")):
+            self.items["b"] = b"other"
+            cli(command, *args)
+            self.items["b"] = b"OTHER"
+            with self.assertRaisesRegex(ValueError, "重新预览"):
+                cli(command, *args, "--apply", MID)
+        self.assertEqual(self.writes, [])
 
     def test_truncated_listing_never_looks_like_an_empty_folder(self):
         self.client.html.side_effect = [self.html("/userfiles"), "<html>" + listing("a")]

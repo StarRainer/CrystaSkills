@@ -1,34 +1,21 @@
 """Parse documented commands offline, stopping before any command handler."""
 
-import argparse
+import io
 import os
 import shlex
 import sys
 import unittest
 from unittest.mock import patch
 
-from test_botzone import ROOT, skill
+from cli_helpers import ROOT, skill
 
 IDS = {key: f"{i:024x}" for i, key in enumerate(
     ("ACCOUNT_ID", "BOT_ID", "BOT_ID_2", "BOT_ID_3", "VERSION_ID", "NEW_VERSION_ID", "MATCH_ID", "MATCH_ID_2"), 1)}
-PARSE = argparse.ArgumentParser.parse_args
-
-
-class Parsed(Exception):
-    """Return the namespace without executing the selected action."""
 
 
 def parse_example(module, argv):
-    def capture(parser):
-        raise Parsed(PARSE(parser))
-
-    with patch.object(sys, "argv", argv), patch.dict(os.environ, {}, clear=True), \
-            patch.object(argparse.ArgumentParser, "parse_args", capture):
-        try:
-            module.main()
-        except Parsed as result:
-            return result.args[0]
-        raise AssertionError("Command skipped argument parsing")
+    with patch.object(sys, "argv", argv), patch.dict(os.environ, {}, clear=True):
+        return module.arguments()
 
 
 class SkillExamples(unittest.TestCase):
@@ -49,6 +36,26 @@ class SkillExamples(unittest.TestCase):
                 argv = [IDS.get(token, token) for token in tokens[3:]]
                 cls.commands[name].append(parse_example(modules[name], argv))
 
+    def test_invalid_argument_combinations_fail_without_running_a_handler(self):
+        for name, args in [("ladder", ["board", "Amazons", "5"]), ("matches", ["list", "game"]),
+                           ("localai", ["play", "Demo", "demo.exe", "simple", "me", "me"])]:
+            with self.subTest(name=name), patch("sys.stderr", io.StringIO()), patch("sys.stdout", io.StringIO()):
+                with self.assertRaises(SystemExit) as bad:
+                    parse_example(skill(name), [name + ".py", *args])
+                self.assertEqual(bad.exception.code, 2)
+
+    def test_examples_respect_command_constraints_before_network_access(self):
+        bot = IDS["BOT_ID"]
+        cases = [
+            ("bot", ["edit", bot, "persistent", "typo"]),
+            ("bot", ["source", bot, "latest", "--private"]),
+            ("bot", ["check", "Ataxx", "Demo", "rs"]),
+            ("ladder", ["challenge", bot, "highest", "--wait", "120"]),
+        ]
+        for name, args in cases:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                parse_example(skill(name), [name + ".py", *args])
+
     def test_documented_arguments(self):
         for name, examples in self.commands.items():
             self.assertTrue(examples, f"Missing example for {name}")
@@ -56,7 +63,8 @@ class SkillExamples(unittest.TestCase):
     def test_bot_examples_use_single_sources_and_never_apply(self):
         commands = self.commands["bot.py"]
         self.assertEqual({a.action for a in commands},
-                         {"create", "publish", "edit", "delete", "list", "info", "versions", "source", "diff", "export"})
+                         {"create", "publish", "check", "pending", "repair", "edit", "delete", "list", "info",
+                          "versions", "source", "diff", "export"})
         self.assertEqual({a.field for a in commands if a.action == "edit"},
                          {"description", "persistent", "protocol", "visibility"})
         for action in ("create", "publish", "edit", "delete"):
@@ -106,7 +114,7 @@ class SkillExamples(unittest.TestCase):
                          {"usage", "list", "mkdir", "upload", "download", "verify", "copy", "move", "rename", "delete"})
         self.assertFalse(any(getattr(a, "apply", None) for a in examples))
         for args in cases:
-            self.assertFalse(args.apply or args.dry_run or getattr(args, "accept_score_reset", False))
+            self.assertFalse(args.apply or getattr(args, "accept_score_reset", False))
             if args.action == "challenge":
                 self.assertEqual(args.choice is None, args.reconcile)
         for action in ("join", "leave", "challenge"):

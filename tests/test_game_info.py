@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from test_botzone import BOT, GAME, cli, skill
+from cli_helpers import BOT, GAME, cli, skill
 from _botzone import RateLimited, catalog, game_info, session, wiki_page
 from _botzone.session import AuthRequired
 

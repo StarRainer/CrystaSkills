@@ -6,12 +6,10 @@ from http.client import HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
 from .. import ID, SITE
+from ..errors import Problem
+from ..transport import RateLimited, incomplete, retry_after
 
 MAX_READ = 1024 * 1024
-
-
-class Cooldown(Exception):
-    """The platform explicitly declined this attempt and supplied a delay."""
 
 
 class TransportError(Exception):
@@ -58,6 +56,27 @@ def parse_poll(message):
     return moves, finals
 
 
+def check_access(status, body, seconds, mid=None):
+    """Respect server pauses before the relay considers another poll."""
+    context = dict(http_status=status, phase="create" if mid is None else "poll")
+    if mid is not None:
+        context["match_id"] = mid
+    if status in (403, 429):
+        delay = re.search(r"wait (?:for )?(?:another )?([0-9]{1,10}) seconds?", body, re.I)
+        if status == 429 or delay or seconds is not None:
+            after = max(int(delay[1]), seconds or 0) if delay else seconds
+            raise RateLimited("平台限制请求频率，请暂停请求。", after=after, **context)
+    if status in (401, 403):
+        raise Problem("LocalAI 拒绝访问，请核对账号权限及密钥配置，勿自动重试",
+                      error_code="LOCALAI_ACCESS_DENIED", next_command=["localai.py", "key", "check"], **context)
+    if 400 <= status < 500 and status != 408:
+        raise Problem(f"平台拒绝本地 AI 请求，HTTP {status}", error_code="REJECTED", **context)
+    if (status == 408 or status >= 500) and seconds is not None:
+        raise Problem("平台暂不可用，请暂停请求，稍后核实原局，勿重开",
+                      error_code="WRITE_UNKNOWN" if mid is None else "HTTP_ERROR",
+                      status="pending", retry_after=seconds, **context)
+
+
 class Client:
     def __init__(self, account, secret):
         if not re.fullmatch(ID, account):
@@ -83,13 +102,22 @@ class Client:
             started = True
             self._conn.request("GET", self._prefix + action, headers={"Cache-Control": "no-cache", **headers})
             response = self._conn.getresponse()
-            data = response.read(MAX_READ + 1)
-            if response.will_close or len(data) > MAX_READ:
+            status = response.status
+            try:
+                data = response.read(MAX_READ + 1)
+                if len(data) > MAX_READ or incomplete(response, data):
+                    raise ValueError("响应过大或不完整")
+                body = data.decode("utf8").strip()
+            except (OSError, HTTPException, ValueError):
                 self.close()
-            if len(data) > MAX_READ:
-                raise TransportError("响应过大")
-            return response.status, data.decode("utf8").strip(), response.getheader("Retry-After")
-        except (OSError, HTTPException, UnicodeError, ValueError):
+                # A damaged error page cannot turn a known refusal into a retry.
+                if not isinstance(status, int) or status < 400:
+                    raise
+                body = ""
+            if response.will_close:
+                self.close()
+            return status, body, retry_after(response.headers)
+        except (OSError, HTTPException, ValueError):
             self.close()
             if not started:
                 raise RequestNotSent("连接未建立，请求尚未发送") from None
@@ -102,24 +130,17 @@ class Client:
         headers = {"X-Game": header(game)}
         headers.update({f"X-Player-{seat}": player for seat, player in enumerate(players)})
         self.close()
-        status, body, retry = self._request("runmatch", headers)
+        status, body, seconds = self._request("runmatch", headers)
         if status == 200 and re.fullmatch(ID, body):
             return body
-        delay = re.search(r"wait (?:for )?(?:another )?([0-9]+) seconds?", body, re.I)
-        if status in (403, 429) and (delay or (retry or "").isdigit()):
-            raise Cooldown(max(1, int(delay[1]) if delay else 0, int(retry) if (retry or "").isdigit() else 0))
-        if status in (401, 403):
-            raise PermissionError("LocalAI 拒绝开局，请核对账号权限及密钥配置，勿自动重试")
-        if 400 <= status < 500 and status != 408:
-            raise PermissionError(f"平台拒绝创建对局，HTTP {status}")
+        check_access(status, body, seconds)
         raise TransportError("创建结果不确定")
 
     def poll(self, mid, reply=None):
         if not re.fullmatch(ID, mid):
             raise ValueError("对局 ID 无效")
-        status, body, _ = self._request("localai", {} if reply is None else {"X-Match-" + mid: header(reply)})
-        if status in (401, 403):
-            raise PermissionError("LocalAI 拒绝访问，请核对账号权限及密钥配置，保留现有对局")
+        status, body, retry = self._request("localai", {} if reply is None else {"X-Match-" + mid: header(reply)})
+        check_access(status, body, retry, mid)
         if status >= 500 or status == 408:
             raise TransportError("暂时无法拉取本地 AI 请求")
         if status != 200:

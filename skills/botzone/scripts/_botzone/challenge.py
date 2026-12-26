@@ -7,9 +7,11 @@ import time
 from . import ID, RateLimited, SITE, object_id, positive
 from . import ladder_control, manual
 from .forms import Rejected, post
-from .ladder_state import append, locked, records, save_preview
+from .errors import Problem, error_info
+from .ladder_state import append, compatible, locked, records
+from . import previews
 from .matchlist import for_version, match_status, result_for, verify_replay
-from .session import Session, Uncertain
+from .session import AuthRequired, Session, Uncertain
 from .writes import Once, write_options
 
 
@@ -24,7 +26,7 @@ def arguments(commands):
     # Only recovery can omit the target. It must not select a new opponent.
     target = cmd.add_mutually_exclusive_group(required=True)
     manual.add_choice(target)
-    write_options(cmd, allow_dry_run=True, reconcile_group=target)
+    write_options(cmd, reconcile_group=target)
     cmd.add_argument("--wait", type=positive, action=Once, metavar="SECONDS", help="执行或回查时等待秒数，默认 60，最多 300")
     return cmd
 
@@ -39,7 +41,8 @@ def select(client, args, listing):
 def binding(args, result):
     me = result["bot"]
     return dict(action=args.action, account_id=me["author_id"], bot_id=me["bot_id"], game_id=me["game_id"],
-                version_id=me["version_id"], version=me["version"], choice=args.choice)
+                version_id=me["version_id"], version=me["version"], choice=args.choice,
+                simple_io=me["simple_io"], persistent=me["persistent"], open_source=me["open_source"])
 
 
 def verify(client, args, record):
@@ -86,8 +89,8 @@ def follow(client, args, folder, record):
         # No receipt. Even one new ranked game might be automatic.
         try:
             ids = ladder_control.recent(client, args)["match_ids"]
-        except (OSError, ValueError, KeyError, TypeError):
-            return dict(record, event="uncertain", submitted=None,
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return dict(record, event="uncertain", submitted=None, phase="verify", **error_info(exc),
                         warning="回执和天梯记录均无法确认，稍后用 --reconcile 核对，勿重发。")
         return dict(record, event="uncertain", submitted=None,
                     unconfirmed_ids=[mid for mid in ids if mid not in record["before"]],
@@ -97,8 +100,8 @@ def follow(client, args, folder, record):
     while True:
         try:
             confirmed = verify(client, args, record)
-        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
-            return dict(result, warning="回执已保存，核验失败或受限，稍后用 --reconcile 复核，勿重发。")
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+            return dict(result, phase="verify", **error_info(exc), warning="回执已保存，核验失败或受限，稍后用 --reconcile 复核，勿重发。")
         if confirmed:
             result = dict(record, **confirmed)
             if confirmed["ranked_confirmed"]:
@@ -138,34 +141,38 @@ def submit(client, args, path, original, listing):
     me = result["bot"]
     request = dict(request_id=original["request_id"], bot=me, opponent=opponent,
                    strategy=args.strategy, before=before)
+    previews.invalidate(path)
     record = transition(folder, request, "sending")
     try:
         reply = post(client, manual.form_path(me), {me["bot_id"]: "true", opponent["bot_id"]: "true"})
     except Rejected:
         return transition(folder, record, "rejected", submitted=False)
-    except RateLimited:
-        raise Uncertain("平台限流，暂停请求，稍后用 --reconcile 核对，勿重发。") from None
-    except (OSError, ValueError, KeyError, TypeError):
-        return follow(client, args, folder, record)
+    except (RateLimited, AuthRequired) as exc:
+        raise Uncertain("请暂停请求，恢复后用 --reconcile 核对，勿重发。", **error_info(exc),
+                        next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"]) from None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        result = follow(client, args, folder, record)
+        if "error_code" not in result:
+            result.update(phase="submit", **error_info(exc))
+        return result
     mid = reply.get("matchid")
     if (not isinstance(mid, str) or not re.fullmatch(ID, mid) or mid in before
             or any(r.get("match_id") == mid for r in journal.values())):
-        return follow(client, args, folder, record)
+        return dict(follow(client, args, folder, record), receipt_invalid=True)
     receipt = transition(folder, record, "submitted", submitted=True, match_id=mid,
                          source=SITE + "/match/" + mid, ranked_confirmed=False)
     return follow(client, args, folder, receipt)
 
 
-def execute(args):
-    if args.reconcile and (args.choice or args.apply or args.dry_run):
-        raise ValueError("--reconcile 只回查原操作，不可指定目标、预览或提交。")
-    if not args.reconcile and not args.choice:
-        raise ValueError("请指定对手 Bot ID 或策略。")
+def validate(args):
     if args.wait and (args.wait > 300 or not (args.apply or args.reconcile)):
         raise ValueError("--wait 仅在执行或回查时使用，最多 300 秒。")
     args.wait = args.wait or 60
+
+
+def execute(args):
     client = Session()
-    with locked(client, args) as (account, listing, path, original):
+    with locked(client, args) as (account, listing, path, original, slot):
         args.author_id = account
         if args.reconcile:
             result = follow(client, args, path.parent, original)
@@ -178,7 +185,16 @@ def execute(args):
                 plan = binding(args, result)
                 plan.update(request_id=secrets.token_hex(16), opponent_id=chosen["bot_id"],
                             opponent_version_id=chosen["version_id"])
-                save_preview(path, plan, original)
+                slot.save(plan, compatible=compatible)
             return dict(result, account_id=account, kind="manual_challenge", dry_run=True,
                         submitted=False, ready=bool(chosen))
-        return {k: v for k, v in result.items() if k not in ("before", "request_id")}
+        result = {k: v for k, v in result.items() if k not in ("before", "request_id")}
+        result.update(action="challenge", account_id=account, bot_id=args.bot_id)
+        if result.get("event") in ("uncertain", "submitted"):
+            result.setdefault("error_code", "WRITE_UNKNOWN")
+            result.setdefault("phase", "verify")
+            result.update(status="pending", next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"])
+            raise Uncertain("挑战结果待确认，稍后仅用 --reconcile 核验，勿重发。", **result)
+        if result.get("event") == "rejected":
+            raise Problem("平台明确拒绝了本次挑战。", status="rejected", error_code="REJECTED", phase="submit", **result)
+        return result

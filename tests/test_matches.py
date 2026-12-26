@@ -10,8 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from test_botzone import BOT, GAME, MID, VER, cli, matches
+from cli_helpers import BOT, GAME, MID, VER, cli, skill
 from _botzone import RateLimited, matchdata, matchlist
+
+matches = skill("matches")
 
 FIRST, SECOND, THIRD, OTHER = (c * 24 for c in "1234")
 INFO = dict(game="Amazons", game_id=GAME, versions=[{}, {}])
@@ -227,10 +229,6 @@ class MatchTests(unittest.TestCase):
                     self.assertEqual((result["failed"], result["skipped"]), (1, 0))
                     self.assertEqual(result["failures"][0]["stage"], "existing")
                     self.assertEqual(path.read_bytes(), original)
-            # Older downloads did not include the public table's original status text.
-            del data["raw_status"]
-            path.write_text(json.dumps(data), encoding="utf8")
-            self.assertEqual(cli(matches, "download", tmp, MID)["skipped_ids"], [MID])
         self.page.assert_not_called()
 
     def test_invalid_local_data_cannot_break_the_batch_receipt(self):

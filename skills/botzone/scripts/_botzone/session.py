@@ -7,23 +7,28 @@ import re
 import sys
 import tempfile
 import time
-from http.client import HTTPException
 from http.cookiejar import CookieJar
 from pathlib import Path
-from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
-from . import SITE, NoRedirect, RateLimited
+from . import SITE, NoRedirect
+from .transport import ACCOUNT_TIMEOUT, exchange
+from .errors import Problem
 
 
-class AuthRequired(ValueError):
-    def __init__(self):
-        super().__init__("AUTH_REQUIRED: 请在可信终端运行 auth.py login，或配置本机会话。")
+class AuthRequired(Problem):
+    def __init__(self, *, phase="authenticate"):
+        super().__init__("AUTH_REQUIRED: 请在可信终端运行 auth.py login，或配置本机会话。",
+                         error_code="AUTH_REQUIRED", phase=phase, next_command=["auth.py", "login"])
 
 
-class Uncertain(ValueError):
+class Uncertain(Problem):
     """A write may have reached the service. Read back before any retry."""
+
+    def __init__(self, message="", *, error_code="WRITE_UNKNOWN", phase="submit", **details):
+        details.setdefault("status", "pending")
+        super().__init__(message, error_code=error_code, phase=phase, **details)
 
 
 def interactive():
@@ -85,6 +90,8 @@ def save_protected(path, data):
     try:
         with tmp:
             tmp.write(payload)
+            tmp.flush()
+            os.fsync(tmp.fileno())
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
@@ -118,26 +125,8 @@ def request(path, *, cookie=None, data=None, content_type=None, jar=None, limit=
     handlers = [NoRedirect]
     if jar is not None:
         handlers.append(HTTPCookieProcessor(jar))
-    try:
-        req = Request(SITE + path, data=data, headers=headers)
-        with build_opener(*handlers).open(req, timeout=30) as response:
-            raw = response.read(limit + 1)
-            if len(raw) > limit:
-                raise Uncertain("响应过大，请核对远端状态。")
-            return raw, response.headers
-    except HTTPError as exc:
-        exc.close()
-        if exc.code in (401, 403) or (300 <= exc.code < 400 and data is None):
-            raise AuthRequired() from None
-        if exc.code == 429:
-            raise RateLimited("Botzone 限流，暂停请求。") from None
-        if data is not None:
-            raise Uncertain(f"HTTP {exc.code}，写入结果待核对。") from None
-        raise ValueError(f"Botzone HTTP {exc.code}") from None
-    except (OSError, HTTPException):
-        if data is not None:
-            raise Uncertain("网络异常，写入结果待核对。") from None
-        raise ValueError("Botzone 连接失败。") from None
+    req = Request(SITE + path, data=data, headers=headers)
+    return exchange(build_opener(*handlers), req, timeout=ACCOUNT_TIMEOUT, limit=limit, private=True)
 
 
 def login(email, password):

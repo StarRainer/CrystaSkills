@@ -196,8 +196,8 @@ def recent(count, reader, *, game=None, bot=None, version=None, before=None, pag
                 matches=rows, next_before=cursor, stop_reason=reason, warning=warning)
 
 
-def for_version(info, pages, before=None):
-    return recent(None, page, game=info, bot=info["bot_id"], version=info["version"], before=before, pages=pages)
+def for_version(info, pages):
+    return recent(None, page, game=info, bot=info["bot_id"], version=info["version"], pages=pages)
 
 
 def verify_replay(row, info):
@@ -227,7 +227,5 @@ def verify_replay(row, info):
             found.append(seat)
     if not found:
         raise ValueError("缺少目标 Bot")
-    result["version_source"] = ("replay" if all(result["players"][i]["player_id"] for i in found)
-                                else "match_list_and_versions")
     result["seats"] = found
     return result

@@ -1,0 +1,19 @@
+{
+  "sources": [
+    "https://www.botzone.org.cn/javascripts/bots.js",
+    "https://www.botzone.org.cn/bundle/main.js"
+  ],
+  "reviewed": "2026-12-26",
+  "scope": "FormConfig for /mybots/create (multipart) and /mybots/modify (urlencoded). Bits are simple IO, keep running, open source. Absent keys are omitted. Disabled version-update controls are never submitted.",
+  "evidence": "Checked against public client scripts and a maintainer report for private settings edits. No live public-source test.",
+  "cases": {
+    "000": {},
+    "001": {"opensource": "true"},
+    "010": {"enable_keep_running": "true"},
+    "011": {"enable_keep_running": "true", "opensource": "true"},
+    "100": {"simpleio": "true"},
+    "101": {"simpleio": "true", "opensource": "true"},
+    "110": {"simpleio": "true", "enable_keep_running": "true"},
+    "111": {"simpleio": "true", "enable_keep_running": "true", "opensource": "true"}
+  }
+}

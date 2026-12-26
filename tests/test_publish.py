@@ -3,25 +3,40 @@
 import io
 import json
 import unittest
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from test_botzone import BOT, GAME, MID, VER, bot_cli, cli, headers
-from _botzone import forms, publish, session
+from cli_helpers import BOT, GAME, MID, VER, cli, headers, skill
+from _botzone import bot_recovery, forms, ladder_state, publish, session
 from _botzone.session import Uncertain
+
+bot_cli = skill("bot")
 
 FORM = f"""<div id="games"></div><form id="frmCreateBot">
 <select name="game"><option value="{GAME}" data-enable-simpleio="true">Amazons</option></select>
 <select name="extension"><option value="rs">Rust</option></select>
 <input name="name"><input name="id"><textarea name="description"></textarea>
-<input name="source"><input name="code"><input name="simpleio">
-<input name="enable_keep_running"><input name="opensource"></form>"""
+<input name="source"><input name="code"><input type="checkbox" name="simpleio" disabled>
+<input type="checkbox" name="enable_keep_running"><input type="checkbox" name="opensource"></form>"""
 ITEM = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Demo</h4></a>'
 CODE = b"fn main() {}\n"
 LIVE = dict(bot_id=BOT, game_id=GAME, game="Amazons", author_id=MID, name="Demo", simple_io=True, persistent=False,
             latest_extension="rs", description="Amazons", open_source=False, version_id=VER, version=0, disabled=False)
 SUCCESS = json.dumps(dict(success=True, bot={"_id": BOT})).encode()
+
+
+def listing(live):
+    def flag(key):
+        return str(live[key]).lower()
+
+    return FORM + f'''<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}" data-ext="rs"
+            data-opensrc="{flag("open_source")}" data-simpleio="{flag("simple_io")}"
+            data-enablekeeprunning="{flag("persistent")}"><h4>Demo</h4>
+            <p class="botdesc">{live["description"]}</p>
+            <p class="botversion"><span>{live["version"]}</span></p></a>'''
 
 
 class PublishTests(unittest.TestCase):
@@ -40,7 +55,9 @@ class PublishTests(unittest.TestCase):
         self.client.require.return_value = FORM
         self.stub(session, "location", return_value=self.root / "state" / "session")
         self.stub(session, "Session", return_value=self.client)
+        self.stub(ladder_state, "temporary_profile", return_value=False)
         self.live = self.stub(publish, "public_bot", return_value=LIVE)
+        self.stub(bot_recovery, "public_bot", side_effect=self.live)
 
     def stub(self, module, name, **kwargs):
         stub = patch.object(module, name, **kwargs)
@@ -48,7 +65,9 @@ class PublishTests(unittest.TestCase):
         return stub.start()
 
     def invoke(self, *args):
-        return cli(bot_cli, *args)
+        result = cli(bot_cli, *args)
+        self.assertNotIn("preview_id", result)
+        return result
 
     def test_preview_and_single_file_only(self):
         (self.root / "build.json").write_bytes(b"invalid build manifest")
@@ -109,9 +128,39 @@ class PublishTests(unittest.TestCase):
             self.invoke(*self.create, *self.apply)
         self.client.fetch.assert_not_called()
 
+    def test_create_wire_contract(self):
+        cases = json.loads((Path(__file__).parent / "fixtures/bot_switches.json").read_text(encoding="utf8"))
+        for flags, expected in cases["cases"].items():
+            with self.subTest(flags=flags):
+                plan = dict(bot_id=None, description="Example", name="Demo", game_id=GAME, language="rs",
+                            filename="bot.rs", simple_io=flags[0] == "1", persistent=flags[1] == "1",
+                            open_source=flags[2] == "1")
+                request = publish.submission(plan, CODE)
+                head = ("Content-Type: " + request["content_type"] + "\r\n\r\n").encode()
+                msg = BytesParser(policy=policy.default).parsebytes(head + request["data"])
+                self.assertEqual(msg.get_content_type(), "multipart/form-data")
+                fields = {}
+                for part in msg.iter_parts():
+                    name = part.get_param("name", header="content-disposition")
+                    self.assertNotIn(name, fields)
+                    fields[name] = part.get_payload(decode=True)
+                self.assertEqual(fields, dict(id=b"", name=b"Demo", game=GAME.encode(), extension=b"rs",
+                                              description=b"Example", code=b"", source=CODE,
+                                              **{k: v.encode() for k, v in expected.items()}))
+
+    def test_form_checks_controls_independently_of_html_value(self):
+        for value in ("on", "true"):
+            self.client.html.return_value = FORM.replace('name="simpleio"', f'name="simpleio" value="{value}"')
+            self.assertTrue(self.invoke(*self.create)["simple_io"])
+        for attr in ('disabled', 'type="text"'):
+            self.client.html.return_value = FORM.replace('name="enable_keep_running"', f'name="enable_keep_running" {attr}')
+            with self.assertRaises(ValueError):
+                self.invoke(*self.create, "--persistent")
+        self.client.fetch.assert_not_called()
+
     def test_create_readback_and_duplicate(self):
         self.invoke(*self.create)
-        self.client.require.side_effect = [FORM, FORM + ITEM]
+        self.client.require.side_effect = [FORM, listing(LIVE)]
         self.client.fetch.side_effect = [(b"<pre>" + SUCCESS + b"</pre>", {}), (CODE, headers("rs"))]
         receipt = self.invoke(*self.create, *self.apply)
         self.assertEqual(receipt["version_id"], VER)
@@ -119,7 +168,7 @@ class PublishTests(unittest.TestCase):
         create, read = self.client.fetch.call_args_list
         self.assertEqual(create.args, ("/mybots/create",))
         body = create.kwargs["data"]
-        self.assertIn(b'name="simpleio"\r\n\r\non', body)
+        self.assertIn(b'name="simpleio"\r\n\r\ntrue', body)
         self.assertIn(CODE, body)
         self.assertNotIn(b'opensource', body)
         self.assertNotIn(b'enable_keep_running', body)
@@ -132,14 +181,14 @@ class PublishTests(unittest.TestCase):
     def test_json_public_persistent_create(self):
         args = (*self.create[:-2], "json", self.source, "--public", "--persistent", "--description", "New")
         self.invoke(*args)
-        self.client.require.side_effect = [FORM, FORM + ITEM]
         self.client.fetch.side_effect = [(SUCCESS, {}), (CODE, headers("rs"))]
         self.live.return_value = dict(LIVE, simple_io=False, open_source=True, persistent=True, description="New")
+        self.client.require.side_effect = [FORM, listing(self.live.return_value)]
         self.invoke(*args, *self.apply)
         body = self.client.fetch.call_args_list[0].kwargs["data"]
         self.assertNotIn(b'name="simpleio"', body)
         for field in ("opensource", "enable_keep_running"):
-            self.assertIn(f'name="{field}"\r\n\r\non'.encode(), body)
+            self.assertIn(f'name="{field}"\r\n\r\ntrue'.encode(), body)
 
     def test_update_requires_current_version_and_preserves_settings(self):
         self.client.html.return_value = self.client.require.return_value = FORM + ITEM
@@ -150,11 +199,17 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(preview["persistent"])
         for changes in [dict(author_id=BOT), dict(version_id=VER), dict(open_source=True),
                         dict(disabled=True), dict(description="other"), dict(simple_io=False), dict(persistent=False)]:
+            self.live.return_value = before
+            self.invoke(*self.update)
             self.live.return_value = dict(before, **changes)
             with self.assertRaises(ValueError):
                 self.invoke(*self.update, *self.apply)
         self.client.fetch.assert_not_called()
-        self.live.side_effect = [before, dict(before, version_id=VER, version=1)]
+        self.live.return_value = before
+        self.invoke(*self.update)
+        after = dict(before, version_id=VER, version=1, history=[(MID, False), (VER, False)])
+        self.live.side_effect = [before, after]
+        self.client.require.side_effect = [FORM + ITEM, listing(after)]
         self.client.fetch.side_effect = [(SUCCESS, {}), (CODE, headers("rs"))]
         self.assertEqual(self.invoke(*self.update, *self.apply)["version"], 1)
         body = self.client.fetch.call_args_list[0].kwargs["data"]
@@ -185,9 +240,14 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke(*self.update, "--public")
         self.live.return_value = dict(LIVE, open_source=True)
-        self.invoke(*self.update)
+        preview = self.invoke(*self.update)
+        self.assertFalse(preview["ready_to_submit"])
+        self.assertIn("--public", preview["warning"])
         with self.assertRaisesRegex(ValueError, "--public"):
             self.invoke(*self.update, *self.apply)
+        with self.assertRaisesRegex(ValueError, "预览"):
+            self.invoke(*self.update, "--public", *self.apply)
+        self.assertTrue(self.invoke(*self.update, "--public")["ready_to_submit"])
         self.client.fetch.assert_not_called()
 
     def test_timeout_reconcile_without_reposting_or_requiring_source(self):
@@ -198,7 +258,7 @@ class PublishTests(unittest.TestCase):
                 self.invoke(*self.create, *extra)
         self.assertEqual(self.client.fetch.call_count, 1)
         self.client.require.return_value = FORM + ITEM
-        self.client.html.return_value = FORM + ITEM
+        self.client.html.return_value = listing(LIVE)
         self.client.fetch.side_effect = [(b"other", headers("rs")), (CODE, headers("rs"))]
         self.source.unlink()
         with self.assertRaises(Uncertain):

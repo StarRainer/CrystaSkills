@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from test_botzone import cli, skill
+from cli_helpers import cli, skill
 from _botzone import session
 from _botzone.localai import auth as keys, client, play
 

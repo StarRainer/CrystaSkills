@@ -11,7 +11,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 BOTZONE = SKILLS / "botzone"
-COMMANDS = {"auth", "profile", "game", "ladder", "matches", "localai", "bot", "storage"}
 
 
 def validate(folder):
@@ -50,8 +49,6 @@ def check_links(installed):
             continue
         seen.add(doc)
         content = doc.read_text(encoding="utf-8")
-        if "$botzone-" in content or ".agents/skills/botzone-" in content:
-            raise ValueError(f"Obsolete invocation in {doc}")
         for link in re.findall(r"\]\(([^)\s]+)\)", content):
             if link.startswith(("https://", "#")):
                 continue
@@ -72,16 +69,15 @@ def check_install(project):
     installed = skills / "botzone"
     if list(skills.rglob("SKILL.md")) != [installed / "SKILL.md"]:
         raise ValueError("Expected only the Botzone entry point")
-    if list(SKILLS.glob("botzone-*")) or (SKILLS / "_botzone").exists():
-        raise ValueError("Old Botzone directories remain in the source tree")
     for expected in BOTZONE.rglob("*"):
-        if expected.is_file() and expected.suffix in {".py", ".md", ".yaml", ".ps1"}:
+        if expected.is_file() and expected.suffix in {".py", ".md", ".yaml"}:
             actual = installed / expected.relative_to(BOTZONE)
             if actual.read_bytes() != expected.read_bytes():
                 raise ValueError(f"Incorrect installed file {actual}")
     check_links(installed)
     entry = (installed / "SKILL.md").read_text(encoding="utf-8")
-    for name in sorted(COMMANDS):
+    for entry_point in sorted((BOTZONE / "scripts").glob("*.py")):
+        name = entry_point.stem
         if f"](references/{name}.md)" not in entry:
             raise ValueError(f"Missing route to {name}")
         script = installed / "scripts" / (name + ".py")

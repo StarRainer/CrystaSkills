@@ -4,24 +4,18 @@ import hashlib
 import json
 import secrets
 import time
-from html.parser import HTMLParser
 
-from . import object_id, session, versions
+from . import object_id, previews, session, versions
 from .bots import check_listing, inventory
-from .bot_write import check_pending_create, locked_target
-from .writes import save_state, write_options
-from .forms import Rejected, post
-from .publish import CreateForm, matching
+from .bot_write import check_target, check_visibility, locked_target, record_problem, recovery_command
+from .errors import error_info
+from .writes import persist, save_pending, write_options
+from .forms import Rejected, bot_switches, post
+from .bot_receipt import conflict, receipt
+from .bot_forms import FIELDS, Controls, matching, setting_value
 from .session import Uncertain
 from .versions import public_bot
 
-FIELDS = {
-    "description": ("description", None),
-    "persistent": ("persistent", ("on", "off")),
-    "protocol": ("simple_io", ("simple", "json")),
-    "visibility": ("open_source", ("public", "private")),
-}
-CHECKBOXES = {"enable_keep_running": "persistent", "simpleio": "simple_io", "opensource": "open_source"}
 CONFIRM_SECONDS = 600
 
 
@@ -37,105 +31,35 @@ def arguments(sub):
         write_options(cmd)
 
 
-class Controls(HTMLParser):
-    """Check the same controls the management page would submit."""
-
-    def __init__(self, html):
-        super().__init__()
-        self.edit = self.games = False
-        self.items = []
-        self.removable = set()
-        self.listed = []
-        self.fields = {}
-        self.feed(html)
-        self.close()
-
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == "form":
-            self.edit = a.get("id") == "frmModifyBot"
-        name = a.get("name")
-        if a.get("id") == "games":
-            self.games = True
-        if tag == "li":
-            self.items.append(([], []))
-        if tag == "a" and a.get("data-botid"):
-            self.listed.append(a["data-botid"])
-            if self.items:
-                self.items[-1][0].append(a["data-botid"])
-        if self.items and tag == "a" and name == "btnRemoveBot":
-            disabled = ("disabled" in a or a.get("aria-disabled") == "true"
-                        or "disabled" in (a.get("class") or "").split())
-            self.items[-1][1].append(not disabled)
-        if self.edit and tag in ("input", "textarea") and name:
-            if name in self.fields:
-                raise ValueError("修改表单字段重复")
-            self.fields[name] = (tag, a)
-
-    def handle_endtag(self, tag):
-        if tag == "li" and self.items:
-            ids, buttons = self.items.pop()
-            if len(ids) == 1 and buttons == [True]:
-                self.removable.add(ids[0])
-        if tag == "form":
-            self.edit = False
-
-    def verify_list(self, bots):
-        if (not self.games or "botid" not in self.fields or self.items
-                or sorted(self.listed) != sorted(b["bot_id"] for b in bots)):
-            raise ValueError("无法确认本人 Bot 列表完整，禁止推断目标或删除结果")
-
-    def verify_edit(self, html, game_id, simple):
-        for name in ("botid", "description", *CHECKBOXES):
-            tag, attrs = self.fields.get(name, (None, {}))
-            if not tag or (name != "simpleio" and "disabled" in attrs):
-                raise ValueError("修改表单不完整或已禁用")
-            if name in CHECKBOXES and (attrs.get("type") != "checkbox" or attrs.get("value", "on") != "on"):
-                raise ValueError("无法识别平台开关")
-        if simple:
-            # The modify checkbox starts disabled. The selected game's option enables it.
-            form = CreateForm()
-            form.feed(html)
-            form.close()
-            support = [enabled for rows in form.games.values() for game, enabled in rows if game == game_id]
-            if support != [True]:
-                raise ValueError("无法确认该游戏支持简单交互")
-
-
-def snapshot(html, bot_id, account):
+def snapshot(html, bot_id, account, *, expect_private=False):
     bots = inventory(html)
     rows = [b for b in bots if b["bot_id"] == bot_id]
     if len(rows) != 1:
         raise ValueError("无法在当前账号列表中唯一确认目标 Bot")
     row = rows[0]
+    check_visibility(row, expect_private)
     live = public_bot(bot_id, include_history=True)
     if live["author_id"] != account or live["bot_id"] != bot_id or live["deleted"] is not False:
         raise ValueError("目标、作者或删除状态不符")
+    check_visibility(live, expect_private)
     if matching(bots, live["game_id"], live["name"]) != [bot_id]:
         raise ValueError("同一游戏存在重名 Bot 或目标不一致，请先核实")
     check_listing(bots, live)
     for name in ("name", "game_id", "description", "version", "open_source", "simple_io", "persistent"):
         if row[name] is None or row[name] != live[name]:
             raise ValueError("本人列表与版本详情不一致或设置缺失，已停止")
-    settings = {key: live[key] for key, _ in FIELDS.values()}
+    settings = {key: live[key] for key in FIELDS.values()}
     return dict(account_id=account, bot_id=bot_id, name=live["name"], game=live["game"], game_id=live["game_id"],
                 version_id=live["version_id"], version_count=live["version"] + 1, ranked=live["ranked"],
+                 version_ids=[entry[0] for entry in live["history"]],
                 history_sha256=hashlib.sha256(json.dumps(live["history"]).encode()).hexdigest(),
                 latest_disabled=live["disabled"], language=live["latest_extension"], settings=settings)
 
 
-def requested_value(args):
-    if args.action == "delete":
-        return None
-    _, values = FIELDS[args.field]
-    if values:
-        if args.value not in values:
-            raise ValueError(f"{args.field} 只能填 {' 或 '.join(values)}")
-        return args.value == values[0]
-    text = args.value.strip()
-    if not 1 <= len(text) <= 100 or "\0" in text:
-        raise ValueError("简介应为 1 至 100 个字符")
-    return text
+def validate(args):
+    if args.confirmation is not None and not args.apply:
+        raise ValueError("确认码只能在获准执行时与 --apply 账号ID 一起使用")
+    args.value = None if args.action == "delete" else setting_value(args.field, args.value)
 
 
 def prepare(args, html, account, value):
@@ -147,7 +71,7 @@ def prepare(args, html, account, value):
             raise ValueError("无法识别删除 Bot 控件")
         return dict(current, action="delete", change_required=True, confirmation_required=True,
                     warning="将删除整个 Bot，涉及全部历史版本。无法保证恢复，请单独确认。")
-    key = FIELDS[args.field][0]
+    key = FIELDS[args.field]
     before = current["settings"]
     after = dict(before, **{key: value})
     controls.verify_edit(html, current["game_id"], after["simple_io"])
@@ -174,14 +98,13 @@ def prepare(args, html, account, value):
 def edit_form(plan):
     settings = plan["after"]
     fields = dict(botid=plan["bot_id"], description=settings["description"])
-    for checkbox, key in CHECKBOXES.items():
-        if settings[key] is True:
-            fields[checkbox] = "on"
+    fields.update(bot_switches(settings))
     return fields
 
 
-def verify(client, plan):
-    html = client.require(plan["account_id"])
+def verify(client, plan, html=None):
+    if html is None:
+        html = client.require(plan["account_id"])
     if plan["action"] == "delete":
         bots = inventory(html)
         Controls(html).verify_list(bots)
@@ -193,21 +116,29 @@ def verify(client, plan):
         if (detail.get("success") is not True or bot.get("_id") != plan["bot_id"]
                 or bot.get("deleted") is not True or bot.get("user", {}).get("_id") != plan["account_id"]):
             raise Uncertain("详情未能证实删除，请核实，勿重发")
+        if "versions" in bot and receipt({"bot": {"versions": bot["versions"]}}, plan).get("receipt_conflict"):
+            raise Uncertain("删除详情的历史版本与预览不一致，可能存在未备份版本，请人工核实",
+                            status="conflict", phase="verify", error_code="TARGET_CONFLICT")
         return dict(removed_from_list=True, deleted=True)
-    actual = snapshot(html, plan["bot_id"], plan["account_id"])
+    actual = snapshot(html, plan["bot_id"], plan["account_id"], expect_private=not plan["after"]["open_source"])
     expected = {k: plan[k] for k in actual}
     expected["settings"] = plan["after"]
     if actual != expected:
-        raise Uncertain("线上设置或版本与预期不符，请核对 Bot 详情")
+        differences = {k: dict(expected=v, actual=actual["settings"][k]) for k, v in plan["after"].items()
+                       if actual["settings"][k] != v}
+        code = "SETTINGS_MISMATCH" if dict(actual, settings=plan["after"]) == expected else "TARGET_CONFLICT"
+        raise Uncertain("线上设置或版本与预期不符，请核对 Bot 详情", phase="verify", error_code=code,
+                        status="partial" if code == "SETTINGS_MISMATCH" else "conflict",
+                        differences=differences, repairable=False, settings_verified=False)
     return dict(settings=actual["settings"])
 
 
-def preview(path, plan):
+def preview(slot, plan):
     saved = dict(plan)
     if plan["confirmation_required"]:
         prefix = "delete" if plan["action"] == "delete" else "public"
         saved.update(confirmation=prefix + "-" + secrets.token_hex(8), expires_at=int(time.time()) + CONFIRM_SECONDS)
-    save_state(path, saved, False)
+    slot.save(saved)
     return dict(saved, dry_run=True, changed=False)
 
 
@@ -221,41 +152,68 @@ def check_confirmation(plan, confirmation):
         raise ValueError("此操作不应提供确认码")
 
 
+def complete_change(client, path, state, *, html=None, submission=None):
+    """A read-only handoff checks exactly the same evidence as the initial submit."""
+    plan = state["plan"]
+    phase = "submit" if submission else "verify"
+    try:
+        if submission:
+            reply = post(client, *submission)
+            state.update(receipt(reply, plan))
+            persist(path, state)
+        problem = conflict(state)
+        if problem:
+            code, message = problem
+            raise Uncertain(message, status="conflict", error_code=code)
+        if state.get("response_id") not in (None, plan["bot_id"]):
+            raise Uncertain("回执与目标不符，请人工核实", status="conflict", error_code="TARGET_CONFLICT")
+        phase = "verify"
+        evidence = verify(client, plan, html)
+    except Rejected:
+        if phase == "submit":
+            path.unlink()
+        raise
+    except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError) as exc:
+        failure = exc if isinstance(exc, Uncertain) else Uncertain(
+            "结果待确认，请按 next_command 回查，勿重试", **error_info(exc))
+        info = failure.details
+        previous = state.pop("differences", None) or state.pop("previous_differences", None)
+        state.pop("settings_verified", None)
+        if previous and "differences" not in info:
+            info["previous_differences"] = previous
+        facts = {k: info[k] for k in ("differences", "previous_differences", "settings_verified") if k in info}
+        record_problem(path, state, info["status"], info["error_code"], phase, **facts)
+        info.update(action=plan["action"], bot_id=plan["bot_id"], account_id=plan["account_id"],
+                    phase=phase, repairable=False, next_command=recovery_command(state))
+        raise failure from None
+    path.unlink()
+    return evidence
+
+
 def execute(args):
-    value = requested_value(args)
-    if args.confirmation is not None and not args.apply:
-        raise ValueError("确认码只能在获准执行时与 --apply 账号ID 一起使用")
+    value = args.value
     client = session.Session()
     with locked_target(client, args) as (account, path, state, html):
         if args.reconcile:
             plan = state["plan"]
-            if args.action == "edit" and (plan["field"] != args.field or plan["after"][FIELDS[args.field][0]] != value):
+            if args.action == "edit" and (plan["field"] != args.field or plan["after"][FIELDS[args.field]] != value):
                 raise ValueError("请使用原修改命令和 --reconcile 核对")
-            if state["response_id"] not in (None, args.bot_id):
-                raise Uncertain("回执与目标不符，请人工核对，勿重复执行")
-            evidence = verify(client, plan)
-            path.unlink()
+            evidence = complete_change(client, path, state, html=html)
             return dict(action=args.action, bot_id=args.bot_id, account_id=account, reconciled=True, **evidence)
 
+        slot = previews.Preview(path, account, args.action, getattr(args, "field", None), value)
         if not args.apply:
+            slot.begin()
             plan = prepare(args, html, account, value)
-            check_pending_create(path.parent, plan)
-            return preview(path, plan)
-        if not state or state["plan"]["action"] != args.action:
-            raise ValueError("请先预览本次操作")
-        try:
-            plan = prepare(args, client.require(account), account, value)
-            check_pending_create(path.parent, plan)
-            saved = {k: v for k, v in state["plan"].items() if k not in ("confirmation", "expires_at")}
-            if saved != plan:
-                raise ValueError("预览目标、版本或设置已变化，请重新预览")
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
-            # An observed change invalidates the preview even if the server later reverts.
-            path.unlink()
-            raise
-        check_confirmation(state["plan"], args.confirmation)
+            check_target(path.parent, plan)
+            return preview(slot, plan)
+        saved = slot.take(args.confirmation)
+        plan = prepare(args, html, account, value)
+        check_target(path.parent, plan)
+        if previews.stable(saved) != plan:
+            raise ValueError("预览目标、版本或设置已变化，请重新预览")
+        check_confirmation(saved, args.confirmation)
         if not plan["change_required"]:
-            path.unlink()
             return dict(plan, dry_run=False, changed=False)
         if args.action == "edit":
             endpoint, fields = "/mybots/modify", edit_form(plan)
@@ -263,26 +221,11 @@ def execute(args):
             endpoint, fields = "/mybots/delete", {"botid": args.bot_id}
         # Check again just before a destructive or public submission.
         if plan["confirmation_required"]:
-            try:
-                latest = prepare(args, client.require(account), account, value)
-                if latest != plan:
-                    raise ValueError("提交前目标或设置已变化，请重新预览")
-                check_confirmation(state["plan"], args.confirmation)
-            except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
-                path.unlink()
-                raise
-        save_state(path, plan, True)
-        try:
-            reply = post(client, endpoint, fields)
-            if (reply.get("botid", args.bot_id) != args.bot_id
-                    or reply.get("bot", {}).get("_id", args.bot_id) != args.bot_id):
-                save_state(path, plan, True, "conflict")
-                raise Uncertain("回执与目标不符")
-            evidence = verify(client, plan)
-        except Rejected:
-            path.unlink()
-            raise
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
-            raise Uncertain("结果待确认，请用原命令去掉确认码和 --apply 账号ID 并加 --reconcile，勿重试") from None
-        path.unlink()
+            latest = prepare(args, client.require(account), account, value)
+            if latest != plan:
+                raise ValueError("提交前目标或设置已变化，请重新预览")
+            check_confirmation(saved, args.confirmation)
+        previews.invalidate(path)
+        submitted = save_pending(path, plan, status="pending", phase="submit")
+        evidence = complete_change(client, path, submitted, submission=(endpoint, fields))
         return dict(action=args.action, bot_id=args.bot_id, account_id=account, dry_run=False, changed=True, **evidence)
