@@ -3,6 +3,8 @@
 import io
 import json
 import unittest
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -15,8 +17,8 @@ FORM = f"""<div id="games"></div><form id="frmCreateBot">
 <select name="game"><option value="{GAME}" data-enable-simpleio="true">Amazons</option></select>
 <select name="extension"><option value="rs">Rust</option></select>
 <input name="name"><input name="id"><textarea name="description"></textarea>
-<input name="source"><input name="code"><input name="simpleio">
-<input name="enable_keep_running"><input name="opensource"></form>"""
+<input name="source"><input name="code"><input type="checkbox" name="simpleio" disabled>
+<input type="checkbox" name="enable_keep_running"><input type="checkbox" name="opensource"></form>"""
 ITEM = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Demo</h4></a>'
 CODE = b"fn main() {}\n"
 LIVE = dict(bot_id=BOT, game_id=GAME, game="Amazons", author_id=MID, name="Demo", simple_io=True, persistent=False,
@@ -109,6 +111,36 @@ class PublishTests(unittest.TestCase):
             self.invoke(*self.create, *self.apply)
         self.client.fetch.assert_not_called()
 
+    def test_create_wire_contract(self):
+        cases = json.loads((Path(__file__).parent / "fixtures/bot_switches.json").read_text(encoding="utf8"))
+        for flags, expected in cases["cases"].items():
+            with self.subTest(flags=flags):
+                plan = dict(bot_id=None, description="Example", name="Demo", game_id=GAME, language="rs",
+                            filename="bot.rs", simple_io=flags[0] == "1", persistent=flags[1] == "1",
+                            open_source=flags[2] == "1")
+                request = publish.submission(plan, CODE)
+                head = ("Content-Type: " + request["content_type"] + "\r\n\r\n").encode()
+                msg = BytesParser(policy=policy.default).parsebytes(head + request["data"])
+                self.assertEqual(msg.get_content_type(), "multipart/form-data")
+                fields = {}
+                for part in msg.iter_parts():
+                    name = part.get_param("name", header="content-disposition")
+                    self.assertNotIn(name, fields)
+                    fields[name] = part.get_payload(decode=True)
+                self.assertEqual(fields, dict(id=b"", name=b"Demo", game=GAME.encode(), extension=b"rs",
+                                              description=b"Example", code=b"", source=CODE,
+                                              **{k: v.encode() for k, v in expected.items()}))
+
+    def test_form_checks_controls_independently_of_html_value(self):
+        for value in ("on", "true"):
+            self.client.html.return_value = FORM.replace('name="simpleio"', f'name="simpleio" value="{value}"')
+            self.assertTrue(self.invoke(*self.create)["simple_io"])
+        for attr in ('disabled', 'type="text"'):
+            self.client.html.return_value = FORM.replace('name="enable_keep_running"', f'name="enable_keep_running" {attr}')
+            with self.assertRaises(ValueError):
+                self.invoke(*self.create, "--persistent")
+        self.client.fetch.assert_not_called()
+
     def test_create_readback_and_duplicate(self):
         self.invoke(*self.create)
         self.client.require.side_effect = [FORM, FORM + ITEM]
@@ -119,7 +151,7 @@ class PublishTests(unittest.TestCase):
         create, read = self.client.fetch.call_args_list
         self.assertEqual(create.args, ("/mybots/create",))
         body = create.kwargs["data"]
-        self.assertIn(b'name="simpleio"\r\n\r\non', body)
+        self.assertIn(b'name="simpleio"\r\n\r\ntrue', body)
         self.assertIn(CODE, body)
         self.assertNotIn(b'opensource', body)
         self.assertNotIn(b'enable_keep_running', body)
@@ -139,7 +171,7 @@ class PublishTests(unittest.TestCase):
         body = self.client.fetch.call_args_list[0].kwargs["data"]
         self.assertNotIn(b'name="simpleio"', body)
         for field in ("opensource", "enable_keep_running"):
-            self.assertIn(f'name="{field}"\r\n\r\non'.encode(), body)
+            self.assertIn(f'name="{field}"\r\n\r\ntrue'.encode(), body)
 
     def test_update_requires_current_version_and_preserves_settings(self):
         self.client.html.return_value = self.client.require.return_value = FORM + ITEM

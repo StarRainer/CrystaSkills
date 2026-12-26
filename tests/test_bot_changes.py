@@ -49,6 +49,8 @@ class BotChanges(unittest.TestCase):
         self.html_filter = self.json_filter = lambda x: x
         self.reply = {"success": True}
         self.posts = []
+        path = Path(__file__).parent / "fixtures/bot_switches.json"
+        self.wire_cases = json.loads(path.read_text(encoding="utf8"))["cases"]
         self.skip_write = False
         self.timeout = False
 
@@ -91,9 +93,10 @@ class BotChanges(unittest.TestCase):
                 self.listed = False
             else:
                 self.description, = fields["description"]
-                self.public = fields.get("opensource") == ["on"]
-                self.persistent = fields.get("enable_keep_running") == ["on"]
-                self.simple = fields.get("simpleio") == ["on"]
+                # A successful reply is independent of which checkbox values the site accepted.
+                self.public = fields.get("opensource") == ["true"]
+                self.persistent = fields.get("enable_keep_running") == ["true"]
+                self.simple = fields.get("simpleio") == ["true"]
         if self.timeout:
             raise Uncertain("offline timeout")
         return json.dumps(self.reply).encode(), {}
@@ -127,11 +130,22 @@ class BotChanges(unittest.TestCase):
                 endpoint, fields = self.posts[-1]
                 self.assertEqual(endpoint, MODIFY)
                 expected = {"botid": [BOT], "description": [DESCRIPTION[-1]]}
-                for field, value in (("enable_keep_running", running), ("simpleio", simple), ("opensource", opened)):
-                    if value:
-                        expected[field] = ["on"]
+                flags = f"{int(simple)}{int(running)}{int(opened)}"
+                expected.update({key: [value] for key, value in self.wire_cases[flags].items()})
                 self.assertEqual(fields, expected)
         self.assertEqual(len(self.posts), 8)
+
+    def test_success_with_ignored_edit_does_not_clear_pending(self):
+        self.skip_write = True
+        args = ("edit", BOT, "persistent", "off")
+        self.invoke(*args)
+        self.denied(*args, "--reconcile")
+        with self.assertRaises(Uncertain):
+            self.invoke(*args, *APPLY)
+        self.denied(*args, "--reconcile")
+        self.denied(*args, *APPLY)
+        self.assertEqual(len(self.posts), 1)
+        self.assertNotIn("opensource", self.posts[0][1])
 
     def test_runtime_and_protocol_do_not_open_source(self):
         for field, value in (("persistent", "off"), ("persistent", "on"),
@@ -156,7 +170,7 @@ class BotChanges(unittest.TestCase):
         self.denied(*DESCRIPTION, code, *APPLY)
         code = self.invoke(*OPEN)["confirmation"]
         self.assertTrue(self.invoke(*OPEN, code, *APPLY)["settings"]["open_source"])
-        self.assertEqual(self.posts[0][1]["opensource"], ["on"])
+        self.assertEqual(self.posts[0][1]["opensource"], ["true"])
         self.denied(*OPEN, code, *APPLY)
         private = ("edit", BOT, "visibility", "private")
         self.assertFalse(self.invoke(*private)["confirmation_required"])

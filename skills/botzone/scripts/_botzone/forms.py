@@ -9,6 +9,23 @@ from urllib.parse import urlencode
 from .session import Uncertain
 
 
+BOT_SWITCHES = {"simpleio": "simple_io", "enable_keep_running": "persistent", "opensource": "open_source"}
+
+
+def verify_switch(name, attrs):
+    # bots.js enables simpleio dynamically for the selected game.
+    if (attrs.get("type", "").lower() != "checkbox"
+            or ("disabled" in attrs and name != "simpleio")):
+        raise ValueError("平台开关缺失、类型不符或已禁用，请核对表单")
+
+
+def bot_switches(settings):
+    """FormConfig sets the submitted value to true, regardless of the HTML value."""
+    if any(type(settings[key]) is not bool for key in BOT_SWITCHES.values()):
+        raise ValueError("未核实 Bot 设置")
+    return {name: "true" for name, key in BOT_SWITCHES.items() if settings[key]}
+
+
 class Rejected(ValueError):
     """The platform returned an explicit negative acknowledgement."""
 

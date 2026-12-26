@@ -10,7 +10,7 @@ from . import object_id, session, versions
 from .bots import check_listing, inventory
 from .bot_write import check_pending_create, locked_target
 from .writes import save_state, write_options
-from .forms import Rejected, post
+from .forms import BOT_SWITCHES, Rejected, bot_switches, post, verify_switch
 from .publish import CreateForm, matching
 from .session import Uncertain
 from .versions import public_bot
@@ -21,7 +21,6 @@ FIELDS = {
     "protocol": ("simple_io", ("simple", "json")),
     "visibility": ("open_source", ("public", "private")),
 }
-CHECKBOXES = {"enable_keep_running": "persistent", "simpleio": "simple_io", "opensource": "open_source"}
 CONFIRM_SECONDS = 600
 
 
@@ -86,12 +85,12 @@ class Controls(HTMLParser):
             raise ValueError("无法确认本人 Bot 列表完整，禁止推断目标或删除结果")
 
     def verify_edit(self, html, game_id, simple):
-        for name in ("botid", "description", *CHECKBOXES):
+        for name in ("botid", "description", *BOT_SWITCHES):
             tag, attrs = self.fields.get(name, (None, {}))
             if not tag or (name != "simpleio" and "disabled" in attrs):
                 raise ValueError("修改表单不完整或已禁用")
-            if name in CHECKBOXES and (attrs.get("type") != "checkbox" or attrs.get("value", "on") != "on"):
-                raise ValueError("无法识别平台开关")
+            if name in BOT_SWITCHES:
+                verify_switch(name, attrs if tag == "input" else {})
         if simple:
             # The modify checkbox starts disabled. The selected game's option enables it.
             form = CreateForm()
@@ -174,9 +173,7 @@ def prepare(args, html, account, value):
 def edit_form(plan):
     settings = plan["after"]
     fields = dict(botid=plan["bot_id"], description=settings["description"])
-    for checkbox, key in CHECKBOXES.items():
-        if settings[key] is True:
-            fields[checkbox] = "on"
+    fields.update(bot_switches(settings))
     return fields
 
 

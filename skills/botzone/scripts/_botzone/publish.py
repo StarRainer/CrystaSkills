@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import ID, object_id, session, timestamp
 from .bots import check_listing, download, inventory
-from .forms import Rejected, multipart, result
+from .forms import BOT_SWITCHES, Rejected, bot_switches, multipart, result, verify_switch
 from .bot_write import check_pending_create, locked_target
 from .writes import save_state, write_options
 from .session import Uncertain
@@ -49,6 +49,7 @@ class CreateForm(HTMLParser):
         super().__init__()
         self.active = False
         self.fields = set()
+        self.switches = {}
         self.games = {}
         self.compilers = set()
         self.select = self.option = None
@@ -60,7 +61,12 @@ class CreateForm(HTMLParser):
         if not self.active:
             return
         if tag in ("input", "select", "textarea"):
-            self.fields.add(a.get("name"))
+            name = a.get("name")
+            self.fields.add(name)
+            if name in BOT_SWITCHES:
+                if name in self.switches or tag != "input":
+                    raise ValueError("创建表单开关异常")
+                self.switches[name] = a
         if tag == "select":
             self.select = a.get("name")
         if tag == "option" and "disabled" not in a:
@@ -98,6 +104,8 @@ def target(html, args, account, source):
         raise ValueError("无法识别 Bot 提交表单")
     bots = inventory(html)
     if args.action == "create":
+        for name in BOT_SWITCHES:
+            verify_switch(name, form.switches.get(name, {}))
         rows = form.games.get(args.game.strip().casefold(), [])
         if len(rows) != 1:
             raise ValueError("无法唯一识别游戏，请核对平台游戏名")
@@ -140,10 +148,7 @@ def submission(plan, source):
     fields = dict(id=plan["bot_id"] or "", description=plan["description"], code="")
     if not plan["bot_id"]:
         fields.update(name=plan["name"], game=plan["game_id"], extension=plan["language"])
-        for key, enabled in (("simpleio", plan["simple_io"]), ("enable_keep_running", plan["persistent"]),
-                             ("opensource", plan["open_source"])):
-            if enabled:
-                fields[key] = "on"
+        fields.update(bot_switches(plan))
     return multipart(fields, "source", plan["filename"], source)
 
 
