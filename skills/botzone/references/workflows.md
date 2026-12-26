@@ -37,6 +37,6 @@
 
 ## 将指定版本加入天梯
 
-先查 `ladder.py status NEW_BOT_ID`，将最新版本与发布回执比较。已有目标版本在榜则结束。旧版在榜、同游戏另一个 Bot 在榜或版本冲突时停下，不自动退榜再上榜。
+先查 `ladder.py status NEW_BOT_ID`。在查询、上榜预览和最终核对时，都要对照发布回执检查账号、Bot ID、游戏、版本 ID 以及 `open_source`、`simple_io`、`persistent`。如有间隔、换了终端或其他操作者可能动过资源，还需逐个 `storage.py verify` 核对原摘要。任何差异都要停止。目标版本已经在榜且检查通过即可结束。旧版在榜、同游戏另一个 Bot 在榜或版本冲突时停下，不自动退榜再上榜。
 
 使用 `ladder.py join NEW_BOT_ID` 预览。核对新 ID 和版本，明确获得上榜授权及积分可能清零的风险确认，才可追加 `--apply ACCOUNT_ID PREVIEW_ID --accept-score-reset`。结果未知只能用 `ladder.py join NEW_BOT_ID --reconcile`。最终确认 `ranked=true`、`latest_on_ladder=true`、`ranked_version_id` 与发布的 `version_id` 相同。详见[天梯管理](ladder.md)。

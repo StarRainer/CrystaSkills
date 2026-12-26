@@ -83,6 +83,11 @@ class Replacement(unittest.TestCase):
         lost = call("ladder", "join", BOT, "--apply", OWNER, join["preview_id"], "--accept-score-reset", failure=True)
         self.assertEqual(lost["next_command"], ["ladder.py", "join", BOT, "--reconcile"])
         self.assertTrue(call("ladder", "join", BOT, "--reconcile")["latest_on_ladder"])
+        calls = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))["calls"]
+        self.assertEqual(calls[-4][0], "POST")
+        self.assertEqual(calls[-3], ["GET", "/mybots"])
+        self.assertEqual(calls[-2], ["GET", "/mybots/detail/" + BOT])
+        self.assertTrue(calls[-1][1].startswith("/game/ranklist/"))
         result = call("ladder", "status", BOT)
         self.assertEqual(result["ranked_version_id"], receipt["version_id"])
         self.assertFalse(call("bot", "pending")["operations"])

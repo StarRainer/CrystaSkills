@@ -122,6 +122,9 @@ def verify(client, plan, html=None):
         if (detail.get("success") is not True or bot.get("_id") != plan["bot_id"]
                 or bot.get("deleted") is not True or bot.get("user", {}).get("_id") != plan["account_id"]):
             raise Uncertain("详情未能证实删除，请核实，勿重发")
+        if "versions" in bot and receipt({"bot": {"versions": bot["versions"]}}, plan).get("receipt_conflict"):
+            raise Uncertain("删除详情的历史版本与预览不一致，可能存在未备份版本，请人工核实",
+                            status="conflict", phase="verify", error_code="TARGET_CONFLICT")
         return dict(removed_from_list=True, deleted=True)
     actual = snapshot(html, plan["bot_id"], plan["account_id"])
     if "version_ids" not in plan:  # Pending edits saved by older installations.

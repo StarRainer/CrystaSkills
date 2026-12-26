@@ -280,6 +280,10 @@ class Recovery(unittest.TestCase):
             self.bot("delete", BOT, code, "--apply", OWNER)
         with self.assertRaises(Uncertain):
             self.bot(*self.create)
+        with patch.object(self.site, "versions", [VERSION, OTHER]), self.assertRaises(Uncertain) as conflict:
+            self.bot("delete", BOT, "--reconcile")
+        self.assertEqual(conflict.exception.details["error_code"], "TARGET_CONFLICT")
+        self.assertEqual(len(self.pending()), 1)
         self.assertTrue(self.bot("delete", BOT, "--reconcile")["deleted"])
         self.assertTrue(self.bot(*self.create)["ready_to_submit"])
 

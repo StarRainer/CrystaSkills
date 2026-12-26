@@ -106,10 +106,10 @@ def inspect(listing, args):
     return plan, dict(plan, rank=info["rank"], score=info["score"], latest_on_ladder=info["latest_on_ladder"])
 
 
-def confirm(client, args, plan, pending):
+def confirm(listing, args, plan, pending):
     if plan.get("conflict"):
         raise Uncertain("切换回执与目标冲突，请人工核对，勿重发", error_code="TARGET_CONFLICT", status="conflict")
-    current, result = inspect(client.require(args.author_id), args)
+    current, result = inspect(listing, args)
     if (current["ranked"] != (args.action == "join") or
             any(current[k] != plan[k] for k in ("account_id", "bot_id", "game_id", "version_id", "version")) or
             any(k in plan and current.get(k) != plan[k] for k in ("simple_io", "persistent", "open_source"))):
@@ -128,7 +128,7 @@ def execute(args):
         args.author_id = account
         pending = path.parent / "switch.json"
         if args.reconcile:
-            return confirm(client, args, original, pending)
+            return confirm(listing, args, original, pending)
         plan, result = inspect(listing, args)
         desired = args.action == "join"
         change = plan["ranked"] != desired
@@ -153,7 +153,7 @@ def execute(args):
             if reply["bot"]["ranked"] is not desired:
                 raise ValueError
             phase = "verify"
-            return dict(confirm(client, args, plan, pending), previous_score=result["score"])
+            return dict(confirm(client.require(account), args, plan, pending), previous_score=result["score"])
         except Rejected:
             pending.unlink()
             raise
