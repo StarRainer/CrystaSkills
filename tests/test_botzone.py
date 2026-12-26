@@ -71,7 +71,7 @@ class RankingTests(unittest.TestCase):
         self.assertFalse(first["open_source"])
         self.assertEqual((first["bot_id"], first["copy_id"]), (BOT, VER))
 
-    def test_game_lookup_is_internal_and_never_requires_login(self):
+    def test_ladder_resolves_game_internally_without_login(self):
         game = Row(game_id=GAME, cells=["Amazons (亚马逊棋)", "2"], props=["name", "numberOfPlayers"])
         page = [item(n) for n in range(1, 31)]
         with patch.object(ladder_cli, "Session", side_effect=AssertionError("Unexpected login")), \

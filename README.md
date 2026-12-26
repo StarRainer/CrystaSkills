@@ -8,6 +8,7 @@
 | --- | --- |
 | 登录与核对账号 | [账号会话](skills/botzone/references/auth.md) |
 | 查个人主页，修改本人昵称和头像 | [个人资料](skills/botzone/references/profile.md) |
+| 查游戏列表、玩家人数、规则、交互协议、样例程序和裁判代码 | [游戏资料](skills/botzone/references/game.md) |
 | 查总榜与在榜版本、查可挑战名单和额度、单次或定时计分挑战、上榜退榜与最近天梯对局 | [天梯管理](skills/botzone/references/ladder.md) |
 | 查公开对局、复盘逐手操作与超时、下载一局或多局 JSON | [对局数据](skills/botzone/references/matches.md) |
 | 管理本地 AI 密钥，用本机程序与一个或多个线上 Bot 对战一局 | [本机对战](skills/botzone/references/localai.md) |
@@ -28,7 +29,7 @@ python install.py --project ../my-project
 
 | 原用法 | 现在怎么用 |
 | --- | --- |
-| `ranking.py --list` | 已移除。直接在目标命令中填写游戏中文名、英文名或 ID，脚本自动匹配 |
+| `ranking.py --list` | 查游戏列表用 `game.py list`。其他命令直接填中文名、英文名或游戏 ID |
 | `ranking.py Amazons --start 26 --top 15` | `ladder.py board Amazons 26 40` |
 | `ranking.py --bot-id BOT_ID`、`ladder.py verify BOT_ID --version-id VERSION_ID` | `ladder.py status BOT_ID`，查看最新版是否在榜用 `latest_on_ladder` |
 | `doctor.py BOT_ID` | 挑战预览自动检查会话、参赛版本、待核实记录与资格 |

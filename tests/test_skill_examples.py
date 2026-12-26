@@ -75,6 +75,13 @@ class SkillExamples(unittest.TestCase):
         for action in ("opponents", "challenge"):
             self.assertTrue({"highest", IDS["BOT_ID_2"]} <= {a.choice for a in examples if a.action == action})
 
+    def test_game_guide_covers_catalog_and_game_queries(self):
+        examples = self.commands["game.py"]
+        self.assertEqual({a.action for a in examples}, {"list", "info", "rules", "judge"})
+        self.assertTrue(all(a.game for a in examples if a.action != "list"))
+        self.assertTrue({"Mahjong-GB", "Chinese-Standard-Mahjong"} <=
+                        {a.game for a in examples if a.action == "rules"})
+
     def test_personal_profile_examples(self):
         personal = self.commands["profile.py"]
         self.assertEqual({a.account for a in personal if a.action == "info"}, {None, IDS["ACCOUNT_ID"]})
