@@ -154,6 +154,23 @@ class LadderControl(unittest.TestCase):
             self.client.fetch.assert_called_once_with("/mybots/rankbot", data=("botid=" + BOT).encode())
             self.client.fetch.reset_mock()
 
+    def test_settings_drift_after_join_blocks_confirmation_even_on_the_same_version(self):
+        expected = dict(persistent=True, simple_io=True, open_source=False)
+        self.status.return_value = live(False, **expected)
+        cli(ladder, "join", BOT)
+        self.client.fetch.return_value = (b'{"success":true,"bot":{"ranked":true}}', {})
+        self.status.side_effect = [live(False, **expected)] * 2 + [live(True, **dict(expected, persistent=False))]
+        with self.assertRaises(Uncertain):
+            cli(ladder, "join", BOT, *APPLY)
+        self.status.side_effect = None
+        for key in expected:
+            self.status.return_value = live(True, **{**expected, key: not expected[key]})
+            with self.assertRaises(Uncertain):
+                cli(ladder, "join", BOT, "--reconcile")
+        self.status.return_value = live(True, **expected)
+        self.assertTrue(cli(ladder, "join", BOT, "--reconcile")["reconciled"])
+        self.client.fetch.assert_called_once()
+
     def test_timeout_or_stale_readback_never_retries(self):
         for response in (Uncertain(), (b'{"success":true,"bot":{"ranked":true}}', {})):
             self.status.return_value = live(False)

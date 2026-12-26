@@ -31,6 +31,22 @@ class Replacement(unittest.TestCase):
         self.assertNotIn("fn main", proc.stdout + proc.stderr)
         return json.loads(proc.stderr if failure else proc.stdout)
 
+    def test_another_process_cannot_send_a_file_while_account_storage_is_locked(self):
+        from test_botzone import skill
+        storage = skill("storage")
+        cmd = ("storage", "upload", "player.rs", "demo.rs")
+        plan = self.invoke(*cmd)
+        folder = self.root / ".offline" / "storage" / OWNER
+        with storage.writes.exclusive(folder):
+            failed = self.invoke(*cmd, "--apply", OWNER, plan["preview_id"], failure=True)
+            self.assertIn("其他进程", failed["message"])
+        fixture = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))
+        self.assertEqual(fixture["posts"], [])
+        self.assertTrue(self.invoke(*cmd, "--apply", OWNER, plan["preview_id"])["verified"])
+        usage = self.invoke("storage", "usage")
+        self.assertEqual(usage["used"], len(SOURCE))
+        self.assertEqual(usage["pending_uploads"], [])
+
     def test_replace_private_bot_using_only_installed_commands(self):
         call = self.invoke
         self.assertEqual(call("auth", "whoami")["account_id"], OWNER)

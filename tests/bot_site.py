@@ -158,7 +158,9 @@ class ReplacementSite(Site):
         if target in self.files:
             return Response(bytes.fromhex(self.files[target]))
         assert target in self.directories
-        html = f'<input name="path" value="{target}"><span id="lblFolderSize">0</span><span id="lblMaxSize">99999</span>'
+        used = sum(len(data) // 2 for data in self.files.values())
+        html = (f'<input name="path" value="{target}"><span id="lblFolderSize">{used}</span>'
+                '<span id="lblMaxSize">99999</span>')
         for icon, paths in (("folder-open", self.directories), ("file", self.files)):
             for path in paths:
                 if path and path.rpartition("/")[0] == target:

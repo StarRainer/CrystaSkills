@@ -29,10 +29,15 @@ def locked(args, account):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with writes.exclusive(folder):
         plans = []
+        record = None
         for path in sorted(folder.glob("*.json")):
             state = writes.load_state(path, account)
             plan = state["plan"]
             plans.append(plan)
+            if plan["remote"] == getattr(args, "remote", None):
+                if record is not None:
+                    raise ValueError("同一文件存在多项待核实上传，请人工核实")
+                record = path
             if args.action not in ("usage", "verify") and any(overlaps(p, plan["remote"]) for p in affected(args)):
                 raise session.Uncertain("此路径涉及未核实的上传，请用 storage.py verify 核实原文件，勿重发",
                                         phase="preflight", error_code="PENDING_OPERATION", **plan,
@@ -40,7 +45,12 @@ def locked(args, account):
         if args.action == "usage":
             yield None, plans
             return
-        record = folder / (hashlib.sha256(args.remote.encode()).hexdigest() + ".json")
+        if record is None and args.action == "upload":
+            # Keep the path short on Windows. Always check the full target before reusing a record.
+            key = hashlib.sha256(args.remote.encode()).hexdigest()[:32]
+            record = folder / (key + ".json")
+            if record.exists() or record.is_symlink():
+                raise ValueError("本地上传记录冲突，请人工核实")
         yield record, plans
 
 
