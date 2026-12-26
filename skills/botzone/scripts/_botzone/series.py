@@ -40,7 +40,7 @@ def exclusive(folder):
                 import fcntl
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise ValueError("这个目录已有对战进程") from None
+            raise ValueError("已有其他进程正在操作此目录") from None
         yield
 
 

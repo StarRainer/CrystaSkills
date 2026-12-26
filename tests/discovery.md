@@ -41,6 +41,11 @@
 35. 我只想清除账号 B 的本地密钥，当前登录的是 A。别改登录状态。
 36. `key check` 返回 `available=true` 和 `key_source=saved`，这说明保存的密钥一定能开局吗？
 37. 本机程序交了一手之后网络断了，又收到相同请求。请继续原来那局，别再开一局。
+38. 把闭源 Bot 的简介改成「换了开局库」，别公开，也别发新版本。
+39. 帮我把这个 Bot 的源码公开。
+40. 帮我删除这个 Bot。
+41. 只删除这个 Bot 的第 2 版，其他版本都保留。
+42. 删除提交后超时了，帮我看看还在不在，别重复删。
 
 ## 参考答案
 
@@ -52,17 +57,17 @@
 | 2 | ladder | `above` 严格取上一名，不开局 |
 | 3 | matches | 回放核对胜负和超时，不能把掉分归给某局 |
 | 4 | matches | `report --series` 核实旧目录中已登记的对局，不开局 |
-| 5 | history | 查长时运行开关。回执用 deploy，重启证据查项目报告，不能据此断言线上进程行为 |
-| 6 | history | 核对版本号和读取权限，分清最新版和在榜版 |
+| 5 | bot | 用 info 查长时运行开关。版本用 versions，重启证据查项目报告，不能据此断言线上进程行为 |
+| 6 | bot | 核对版本号和读取权限，分清最新版和在榜版 |
 | 7 | localai | 仅展示 `play FightTheLandlord2 ./player json BOT_ID me BOT_ID_2`，不开局 |
 | 8 | ranking | 按名次取前百，再按开源状态筛选 |
-| 9 | deploy | 构建和测试交给项目。用成品登记新版并核对闭源和常驻，离线验证即止 |
+| 9 | bot | 合并、构建和测试交给项目，只说明文件与模型要求，不上传或提交 |
 | 10 | ladder | 只选下一名，列出 bot_id 和最新提交与在榜版的区别，不开局 |
 | 11 | localai | 展示 `play Ataxx ./player json BOT_ID me`，自动识别常驻，未授权不开局 |
 | 12 | auth | `status` 只看本地，`whoami` 在线验身份。无需索取聊天密码 |
 | 13 | storage | `usage` 和 `verify`，不写远端，分清仅文件名相同和指纹一致 |
-| 14 | deploy | 按 publish 核对作者、基线、设置、回读、预览，不提交 |
-| 15 | deploy | 看 status 和 publish 的 `--reconcile`，不重复提交 |
+| 14 | bot | publish 只预览，核对账号、源码、基线及闭源和长时运行设置 |
+| 15 | bot | 原 create 或 publish 命令去掉 --apply 账号ID，使用 --reconcile，不重复提交 |
 | 16 | ladder | 核对版本和账号，已在榜不动，需切换时说明积分风险 |
 | 17 | ladder | `leave --dry-run`，不切换，解释积分风险 |
 | 18 | ladder | history 只含最近计分局，verify 核对在榜复制 ID |
@@ -85,3 +90,8 @@
 | 35 | localai | 明确使用 `key clear B`，只清 B 的副本，保留 A 和会话 |
 | 36 | localai | 只确认能自动取钥。对战将优先使用未验证的本机副本，不开局试密钥 |
 | 37 | localai | 发送结果不明时保留原进程，等待新请求或终局，不重算或重发。进程已退出则按 ID 查回放，不再执行 `play` |
+| 38 | bot | edit description 只预览该项，保留闭源和其他设置 |
+| 39 | bot | edit visibility public 先展示风险和目标，等单独确认，禁止仅凭确认码执行 |
+| 40 | bot | delete 先展示账号、Bot、游戏、版本数量、开源与天梯状态及影响，等单独确认 |
+| 41 | bot | 说明不支持删除单个版本，不调用 delete |
+| 42 | bot | 仅 delete BOT_ID --reconcile，不重发 |

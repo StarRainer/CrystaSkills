@@ -4,7 +4,7 @@ import json
 import re
 from html.parser import HTMLParser
 
-from history import inventory
+from .bots import inventory
 from . import ID, SITE, object_id, timestamp
 from .forms import mode, post
 from .leaderboard import status

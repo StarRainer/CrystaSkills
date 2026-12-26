@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/botzone/scripts'))
-from _botzone import NoRedirect, get, leaderboard
+from _botzone import NoRedirect, bots, get, leaderboard
 from _botzone.catalog import Row, Tables, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +29,7 @@ def skill(name):
     return module
 
 
-ranking, history, matches, deploy = map(skill, ["ranking", "history", "matches", "deploy"])
+ranking, bot_cli, matches = map(skill, ["ranking", "bot", "matches"])
 
 
 def cli(module, *args):
@@ -80,7 +80,7 @@ class RankingTests(unittest.TestCase):
             leaderboard.leaders([item(3)], 1)
 
 
-class HistoryTests(unittest.TestCase):
+class BotQueries(unittest.TestCase):
     def test_fail_closed(self):
         with patch.dict(os.environ, {"BOTZONE_COOKIE": ""}), patch("_botzone.build_opener") as opener:
             for path in ["/mybots", "//example.org/mybots", "/match/" + MID]:
@@ -88,54 +88,83 @@ class HistoryTests(unittest.TestCase):
                     get(path, private=True)
             opener.assert_not_called()
         self.assertIsNone(NoRedirect().redirect_request(None))
-        with patch.object(history, "get") as request:
+        with patch.object(bots, "get") as request:
             with self.assertRaises(ValueError):
-                history.download({"open_source": False}, {}, False)
+                bots.download({"open_source": False}, {}, False)
             request.assert_not_called()
 
     def test_private_list_and_ownership(self):
         html = f"""<a class="botlistitem" data-botid="{BOT}" data-gameid="{GAME}" data-opensrc="false">
         <h4 itemprop="name">sample</h4><span itemprop="version">0</span></a>"""
-        with patch.object(history, "page", return_value=html) as read:
-            profile = cli(history, "list", "--mine")
+        with patch.object(bots, "page", return_value=html) as read:
+            profile = cli(bot_cli, "list")
             self.assertEqual(profile["bots"][0]["version"], 0)
             with self.assertRaises(ValueError):
-                history.details(VER, True)
+                bots.details(VER, True)
             self.assertEqual(read.call_count, 2)
 
     def test_lookup_diff_and_export(self):
         detail = dict(bot_id=BOT, open_source=True, versions=[
             dict(version=0, version_id=VER), dict(version=1, version_id=MID)])
-        self.assertEqual(history.find_version(detail, MID)["version"], 1)
+        self.assertEqual(bot_cli.find_version(detail, MID)["version"], 1)
         with self.assertRaises(ValueError):
-            history.find_version(detail, "2")
+            bot_cli.find_version(detail, "2")
         def fetch(path, private):
             h = headers()
             if "/1?" in path:
                 h.replace_header("Content-Disposition", "attachment; filename=" + MID + ".rs")
                 return b"new\n", h
             return b"old\n", h
-        with patch.object(history, "details", return_value=detail), \
-                patch.object(history, "get", side_effect=fetch), TemporaryDirectory() as tmp:
-            delta = cli(history, "diff", BOT, "0", "latest")
+        with patch.object(bots, "details", return_value=detail), \
+                patch.object(bots, "get", side_effect=fetch), TemporaryDirectory() as tmp:
+            delta = cli(bot_cli, "diff", BOT, "0", "latest")
             self.assertIn("-old\n+new", delta["diff"])
-            cli(history, "export", BOT, "--dir", tmp, "--all")
+            cli(bot_cli, "export", BOT, tmp, "all")
             self.assertEqual((Path(tmp) / BOT / "v1.rs").read_bytes(), b"new\n")
             with self.assertRaises(FileExistsError):
-                cli(history, "export", BOT, "--dir", tmp, "--all")
+                cli(bot_cli, "export", BOT, tmp, "all")
+
+    def test_info_and_filtered_versions_are_public(self):
+        raw = dict(_id=BOT, game=dict(_id=GAME, name="Ataxx"), name="Demo", user=dict(_id=MID, name="A"),
+                   versions=[dict(_id=VER), dict(_id=GAME, disabled=False)], enable_keep_running=True)
+        with patch.object(bots, "page", return_value=json.dumps(dict(success=True, bot=raw))) as fetch:
+            latest = cli(bot_cli, "info", BOT)
+            self.assertEqual((latest["version_id"], latest["version"], latest["persistent"]), (GAME, 1, True))
+            self.assertNotIn("versions", latest)
+            result = cli(bot_cli, "versions", BOT, "0")
+            self.assertEqual([v["version_id"] for v in result["versions"]], [VER])
+            self.assertTrue(all(call.args == ("/mybots/detail/" + BOT, False) for call in fetch.call_args_list))
+
+    def test_anonymous_list_and_source_destination(self):
+        html = f'<a class="botlistitem" data-id="{BOT}" data-gameid="{GAME}"><h4>Demo</h4></a>'
+        with patch.object(bots, "page", return_value=html) as read:
+            self.assertEqual(cli(bot_cli, "list", MID)["bots"][0]["name"], "Demo")
+            read.assert_called_once_with("/account/" + MID, private=False)
+        detail = dict(bot_id=BOT, open_source=False, versions=[dict(version=0, version_id=VER)])
+        with patch.object(bots, "details", return_value=detail), TemporaryDirectory() as tmp, \
+                patch.object(bots, "get", return_value=(b"content", headers())) as fetch:
+            out = Path(tmp) / "v0.cpp"
+            with self.assertRaises(ValueError):
+                cli(bot_cli, "source", BOT, "0", out)
+            fetch.assert_not_called()
+            result = cli(bot_cli, "source", BOT, "latest", out, "--private")
+            self.assertNotIn("code", result)
+            self.assertEqual(out.read_bytes(), b"content")
+            with self.assertRaises(FileExistsError):
+                cli(bot_cli, "source", BOT, VER, out, "--private")
 
     def test_owner_page_without_schema_props(self):
         html = f"""<a class="botlistitem" data-id="{BOT}" data-gameid="{GAME}">
         <h4>sample</h4><p class="botversion">最新版本：<span>3</span></p>
         <p class="botdesc">notes</p></a>"""
-        with patch.object(history, "page", return_value=html):
-            bot, = cli(history, "list", "--mine", "--name", "sample")["bots"]
+        with patch.object(bots, "page", return_value=html):
+            bot, = cli(bot_cli, "list", "--name", "sample")["bots"]
             self.assertEqual((bot["bot_id"], bot["version"], bot["description"]), (BOT, 3, "notes"))
 
     def test_wrong_download(self):
-        with patch.object(history, "get", return_value=(b"some code", headers())):
+        with patch.object(bots, "get", return_value=(b"some code", headers())):
             with self.assertRaises(ValueError):
-                history.download(dict(open_source=True, bot_id=BOT), dict(version=2, version_id=MID), False)
+                bots.download(dict(open_source=True, bot_id=BOT), dict(version=2, version_id=MID), False)
 
 
 class MatchTests(unittest.TestCase):
@@ -166,158 +195,3 @@ class MatchTests(unittest.TestCase):
             self.assertEqual(result["two_player_results"][0]["wins"], 1)
             self.assertEqual(cli(matches, "list", "--bot", BOT, "--version", "1")["returned"], 0)
         self.assertIsNone(matches.result_for([{"score": 1}] * 3, 0))
-
-
-class DeployTests(unittest.TestCase):
-    def test_preparation_and_tampering(self):
-        with TemporaryDirectory() as tmp:
-            src = Path(tmp) / "demo.py"
-            out = Path(tmp) / "version"
-            src.write_text("print(1)", encoding="utf8")
-            args = ["prepare", "--source", src, "--language", "py36", "--checked", "--out", out, "--game", "Ataxx", "--name", "sample"]
-            result = cli(deploy, *args)
-            self.assertEqual(result["visibility"], "private")
-            self.assertEqual(result["checks"], "manual")
-            with self.assertRaises(ValueError):
-                cli(deploy, *args)
-            receipt = cli(deploy, "record", out, "--bot-id", BOT, "--version", 0, "--version-id", VER)
-            self.assertEqual(receipt["sha256"], result["sha256"])
-            Path(result["path"]).write_bytes(b"new")
-            with self.assertRaises(ValueError):
-                cli(deploy, "verify", out)
-
-    def test_release_description_and_independent_status(self):
-        with TemporaryDirectory() as tmp:
-            src = Path(tmp) / "demo.py"
-            out = Path(tmp) / "release"
-            src.write_text("print(1)", encoding="utf8")
-            args = ["prepare", "--source", src, "--language", "py36", "--checked", "--out", out, "--game", "Ataxx", "--name", "Demo"]
-            for bad in ("", "  ", "x" * 101):
-                with self.assertRaises(ValueError):
-                    cli(deploy, *args, "--description", bad)
-            prepared = cli(deploy, *args)
-            self.assertEqual(prepared["description"], "Ataxx")
-            self.assertTrue(prepared["ready_to_submit"])
-            self.assertFalse(cli(deploy, "status", out)["created"])
-            observe = ["observe", out, "--version-id", VER]
-            with self.assertRaises(ValueError):
-                cli(deploy, *observe, "--compilation", "passed")
-            record = ["record", out, "--bot-id", BOT, "--version", 0, "--version-id", VER]
-            receipt = cli(deploy, *record)
-            self.assertTrue(receipt["created"])
-            self.assertEqual(receipt["compilation"], "unknown")
-            self.assertEqual(receipt["runtime"], "unknown")
-            with self.assertRaises(FileExistsError):
-                cli(deploy, *record)
-            with self.assertRaises(ValueError):
-                cli(deploy, "observe", out, "--version-id", GAME, "--compilation", "passed")
-            with self.assertRaises(ValueError):
-                cli(deploy, *observe, "--runtime", "passed")
-            cli(deploy, *observe, "--compilation", "pending")
-            compiled = cli(deploy, *observe, "--compilation", "passed")
-            self.assertEqual(compiled["runtime"], "unknown")
-            status = cli(deploy, *observe, "--runtime", "failed", "--match-id", GAME)
-            self.assertEqual(status["match_id"], GAME)
-            self.assertEqual(status["runtime"], "failed")
-            self.assertEqual(status["compilation"], "passed")
-            self.assertEqual(status["observations"], 3)
-            self.assertEqual(status, cli(deploy, "status", out))
-            self.assertEqual(receipt, json.loads((out / "receipt.json").read_text(encoding="utf8")))
-            manifest = out / "manifest.json"
-            data = json.loads(manifest.read_text(encoding="utf8"))
-            data["description"] = " "
-            manifest.write_text(json.dumps(data), encoding="utf8")
-            with self.assertRaises(ValueError):
-                cli(deploy, "verify", out)
-            old = deploy.preflight(data)
-            self.assertFalse(old["description_valid"])
-            self.assertFalse(old["ready_to_submit"])
-
-    def test_storage_release_and_readback(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            out = root / "submission"
-            bundle = root / "product"
-            bundle.mkdir()
-            expected = b"opaque settings"
-            items = {"data/puzzle/demo1/lookup": b"opaque data", "data/puzzle/demo1/options.txt": expected}
-            deploy.write_assets(bundle, items)
-            source = b"arbitrary project output"
-            (bundle / "entry.ext").write_bytes(source)
-            build = dict(artifact="entry.ext", bytes=len(source), sha256=deploy.digest(source),
-                         game="Puzzle", language="some_compiler", checked=True, simple_io=False, persistent=True,
-                         storage=deploy.describe_assets(items))
-            deploy.write_json(bundle / "build.json", build)
-            prepared = cli(deploy, "prepare", "--bundle", bundle, "--out", out, "--name", "Demo")
-            self.assertEqual(prepared, cli(deploy, "verify", out))
-            self.assertEqual((out / "entry.ext").read_bytes(), source)
-            stage = out / "data/puzzle/demo1"
-            verify = ["verify", out, "--download-dir"]
-            with self.assertRaises(ValueError):
-                cli(deploy, *verify, stage)
-            for file in (stage / "options.txt", stage / "lookup"):
-                original = file.read_bytes()
-                (root / file.name).write_bytes(original)
-                file.write_bytes(original[:-1] + b"X")
-                with self.assertRaises(ValueError):
-                    cli(deploy, "verify", out)
-                file.unlink()
-                with self.assertRaises(ValueError):
-                    cli(deploy, "verify", out)
-                file.write_bytes(original)
-            self.assertEqual(prepared["download_status"], "unchecked")
-            self.assertFalse(prepared["ready_to_submit"])
-            complete = cli(deploy, *verify, root)
-            self.assertTrue(complete["downloads_match"])
-            self.assertTrue(complete["content_matches"])
-            self.assertTrue(complete["ready_to_submit"])
-            self.assertEqual(complete["download_status"], "complete")
-            cfg = root / "options.txt"
-            pending = cfg.with_suffix(".txt.crdownload")
-            cfg.unlink()
-            pending.write_bytes(expected)
-            checks = cli(deploy, *verify, root)
-            self.assertTrue(checks["content_matches"])
-            self.assertFalse(checks["downloads_match"])
-            self.assertFalse(checks["ready_to_submit"])
-            self.assertEqual(checks["download_status"], "pending")
-            pending.write_bytes(expected[:8])
-            self.assertFalse(cli(deploy, *verify, root)["content_matches"])
-            pending.write_bytes(expected)
-            unnamed = root / "Unconfirmed 123.crdownload"
-            pending.unlink()
-            unnamed.write_bytes(expected)
-            with self.assertRaises(ValueError):
-                cli(deploy, *verify, root)
-            with self.assertRaises(ValueError):
-                cli(deploy, *verify, root, "--download-as", "options.txt", "../" + unnamed.name)
-            chosen = cli(deploy, *verify, root, "--download-as", "options.txt", unnamed.name)
-            self.assertTrue(chosen["content_matches"])
-            self.assertEqual(chosen["download_status"], "pending")
-            self.assertFalse(chosen["downloads_match"])
-            self.assertTrue(unnamed.exists())
-            unnamed.unlink()
-            cfg.write_bytes(expected)
-            (root / "options.txt").write_bytes(expected[::-1])
-            with self.assertRaises(ValueError):
-                cli(deploy, *verify, root)
-            receipt = cli(deploy, "record", out, "--bot-id", BOT, "--version", 0, "--version-id", VER)
-            self.assertEqual(receipt["storage"], prepared["storage"])
-            manifest = out / "manifest.json"
-            for patch in ({"data_version": "different"}, {"storage": []},
-                          {"storage": [{"path": "../outside"}]}):
-                manifest.write_text(json.dumps({**prepared, **patch}), encoding="utf8")
-                with self.assertRaises(ValueError):
-                    cli(deploy, "verify", out)
-
-    def test_size_and_encoding(self):
-        with TemporaryDirectory() as tmp:
-            src = Path(tmp) / "demo.rs"
-            for bad in (b"", b"\xff", b"\0", b"x" * (deploy.LIMIT + 1)):
-                src.write_bytes(bad)
-                with self.assertRaises(ValueError):
-                    deploy.read_source(src)
-
-
-if __name__ == "__main__":
-    unittest.main()

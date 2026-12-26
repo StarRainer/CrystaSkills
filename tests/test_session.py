@@ -80,7 +80,7 @@ class Sessions(unittest.TestCase):
                 s.request("/login", data=b"demo")
 
     def test_inventory_ignores_only_the_empty_template(self):
-        from history import inventory
+        from _botzone.bots import inventory
         template = '<a href="#" class="botlistitem"><h4></h4></a>'
         item = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Demo</h4></a>'
         self.assertEqual(inventory(template + item)[0]["bot_id"], BOT)

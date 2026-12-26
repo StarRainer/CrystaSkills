@@ -1,13 +1,14 @@
 """All write scenarios use in-memory clients, including uncertain outcomes."""
 
+import io
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from test_botzone import BOT, GAME, MID, VER, cli, deploy, headers
-from _botzone import forms, publish, storage
+from test_botzone import BOT, GAME, MID, VER, bot_cli, cli, headers
+from _botzone import forms, publish, session
 from _botzone.session import Uncertain
 
 FORM = f"""<div id="games"></div><form id="frmCreateBot">
@@ -18,7 +19,7 @@ FORM = f"""<div id="games"></div><form id="frmCreateBot">
 <input name="enable_keep_running"><input name="opensource"></form>"""
 ITEM = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Demo</h4></a>'
 CODE = b"fn main() {}\n"
-LIVE = dict(bot_id=BOT, game_id=GAME, author_id=MID, name="Demo", simple_io=True, persistent=False,
+LIVE = dict(bot_id=BOT, game_id=GAME, game="Amazons", author_id=MID, name="Demo", simple_io=True, persistent=False,
             latest_extension="rs", description="Amazons", open_source=False, version_id=VER, version=0, disabled=False)
 SUCCESS = json.dumps(dict(success=True, bot={"_id": BOT})).encode()
 
@@ -27,68 +28,92 @@ class PublishTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.folder = Path(tmp.name) / "bundle"
-        self.source = Path(tmp.name) / "demo.rs"
+        self.root = Path(tmp.name)
+        self.source = self.root / "my player.rs"
         self.source.write_bytes(CODE)
-        self.command = ("publish", self.folder, "--author-id", MID)
-        self.client = Mock()
+        self.create = ("create", "Amazons", "Demo", "rs", "simple", self.source)
+        self.update = ("publish", BOT, self.source)
+        self.apply = ("--apply", MID)
+        self.client = Mock(spec=session.Session)
+        self.client.html.return_value = FORM
+        self.client.identity.return_value = {"account_id": MID}
         self.client.require.return_value = FORM
-        self.real = patch.object(deploy, "Session", return_value=self.client)
-        self.real.start()
-        self.addCleanup(self.real.stop)
-        public = patch.object(publish, "public_bot", return_value=LIVE)
-        self.live = public.start()
-        self.addCleanup(public.stop)
+        self.stub(session, "location", return_value=self.root / "state" / "session")
+        self.stub(session, "Session", return_value=self.client)
+        self.live = self.stub(publish, "public_bot", return_value=LIVE)
 
-    def prepare(self, *args):
-        return cli(deploy, "prepare", "--source", self.source, "--game", "Amazons",
-                   "--language", "rs", "--checked", "--simple-io", "--name", "Demo", "--out", self.folder, *args)
+    def stub(self, module, name, **kwargs):
+        stub = patch.object(module, name, **kwargs)
+        self.addCleanup(stub.stop)
+        return stub.start()
 
-    def test_bundle_preview_reads_only_declared_assets_from_the_pinned_account(self):
-        product = self.source.parent / "project"
-        assets = {"data/maps/v2/" + name: name.encode() for name in ("a", "b", "c")}
-        deploy.write_assets(product, assets)
-        code = b"project entry"
-        (product / "entry.txt").write_bytes(code)
-        deploy.write_json(product / "build.json", dict(
-            artifact="entry.txt", language="custom", checked=True, game="Other", bytes=len(code),
-            sha256=deploy.digest(code), simple_io=False, persistent=False,
-            storage=deploy.describe_assets(assets)))
-        cli(deploy, "prepare", "--bundle", product, "--name", "Demo", "--out", self.folder)
-        self.client.require.return_value = FORM.replace("Amazons", "Other").replace('"rs"', '"custom"')
-        self.client.fetch.side_effect = [(data, {}) for data in assets.values()]
-        result = cli(deploy, *self.command, "--dry-run")
-        self.assertTrue(result["ready_to_submit"] and result["dry_run"])
-        self.assertEqual(result["storage"], deploy.describe_assets(assets))
-        self.assertEqual([call.args[0] for call in self.client.fetch.call_args_list],
-                         ["/userfiles/maps/v2/" + name for name in "abc"])
-        self.assertTrue(all("data" not in call.kwargs for call in self.client.fetch.call_args_list))
-        self.assertTrue(all(call.args == (MID,) for call in self.client.require.call_args_list))
-        self.client.fetch.side_effect = [(b"other", {})]
-        with self.assertRaises(ValueError):
-            cli(deploy, *self.command, "--apply")
-        self.assertFalse((self.folder / "submission.pending.json").exists())
+    def invoke(self, *args):
+        return cli(bot_cli, *args)
 
-    def test_defaults_and_preconditions(self):
-        self.prepare()
-        plan = cli(deploy, *self.command)
-        self.assertTrue(plan["dry_run"])
-        self.client.require.assert_called_once_with(MID)
-        for html in [FORM + ITEM, FORM.replace("rs", "bad"), FORM.replace('name="source"', "")]:
-            self.client.require.return_value = html
-            with self.assertRaises(ValueError):
-                cli(deploy, *self.command, "--apply")
-        (self.folder / "submission.rs").write_bytes(b"changed")
-        with self.assertRaises(ValueError):
-            cli(deploy, *self.command, "--apply")
+    def test_preview_and_single_file_only(self):
+        (self.root / "build.json").write_bytes(b"invalid build manifest")
+        plan = self.invoke(*self.create)
+        self.assertTrue(plan["dry_run"] and plan["simple_io"])
+        self.assertEqual((plan["open_source"], plan["persistent"]), (False, False))
+        self.assertEqual((plan["account_id"], plan["expected_version"]), (MID, 0))
+        self.assertEqual(plan["bytes"], len(CODE))
+        self.assertNotIn("source", plan)
         self.client.fetch.assert_not_called()
-        self.assertFalse((self.folder / "submission.pending.json").exists())
+        for path in (self.root / "state").rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"fn main", path.read_bytes())
+        self.assertEqual({p.name for p in self.root.iterdir()}, {self.source.name, "build.json", "state"})
+
+    def test_validate_input_before_login(self):
+        for data in (b"", b"\xef\xbb\xbf  ", b"\xff", b"\0", b"x" * (publish.LIMIT + 1)):
+            self.source.write_bytes(data)
+            with self.assertRaises(ValueError):
+                self.invoke(*self.create)
+        with self.assertRaises(ValueError):
+            self.invoke(*self.create[:-1], self.root)
+        session.Session.assert_not_called()
+
+    def test_no_abbreviated_or_incomplete_write_flags(self):
+        for extras in (("--app", MID), ("--apply",), ("--apply", "bad"), ("--apply", GAME, *self.apply), ("--pub",),
+                       ("--reconcile", *self.apply), ("--bundle", "build")):
+            with self.subTest(extras=extras), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                self.invoke(*self.create, *extras)
+        session.Session.assert_not_called()
+
+    def test_create_validation(self):
+        for html in [FORM + ITEM, FORM.replace("rs", "bad"), FORM.replace('name="source"', ""),
+                     FORM.replace('simpleio="true"', 'simpleio="false"'), FORM.replace("Amazons", "Other")]:
+            self.client.html.return_value = html
+            with self.assertRaises(ValueError):
+                self.invoke(*self.create)
+        self.client.html.return_value = FORM
+        for text in ("  ", "x" * 101):
+            with self.assertRaises(ValueError):
+                self.invoke(*self.create, "--description", text)
+        self.client.fetch.assert_not_called()
+
+    def test_requires_unchanged_preview_and_verified_owner(self):
+        with self.assertRaisesRegex(ValueError, "预览"):
+            self.invoke(*self.create, *self.apply)
+        self.invoke(*self.create)
+        self.client.require.side_effect = ValueError("wrong account")
+        with self.assertRaisesRegex(ValueError, "wrong account"):
+            self.invoke(*self.create, "--apply", GAME)
+        self.client.require.assert_called_with(GAME)
+        self.client.require.side_effect = None
+        for extras in [("--public",), ("--persistent",), ("--description", "different")]:
+            with self.assertRaises(ValueError):
+                self.invoke(*self.create, *extras, *self.apply)
+        self.source.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "预览"):
+            self.invoke(*self.create, *self.apply)
+        self.client.fetch.assert_not_called()
 
     def test_create_readback_and_duplicate(self):
-        self.prepare()
+        self.invoke(*self.create)
         self.client.require.side_effect = [FORM, FORM + ITEM]
         self.client.fetch.side_effect = [(b"<pre>" + SUCCESS + b"</pre>", {}), (CODE, headers("rs"))]
-        receipt = cli(deploy, *self.command, "--apply")
+        receipt = self.invoke(*self.create, *self.apply)
         self.assertEqual(receipt["version_id"], VER)
         self.assertEqual(receipt["compilation"], "unknown")
         create, read = self.client.fetch.call_args_list
@@ -99,115 +124,127 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(b'opensource', body)
         self.assertNotIn(b'enable_keep_running', body)
         self.assertEqual(read.args, (f"/mybots/viewsrc/{BOT}/0?download=true",))
-        self.assertEqual(cli(deploy, "status", self.folder)["origin"], "script")
+        self.client.require.side_effect = None
         with self.assertRaises(ValueError):
-            cli(deploy, *self.command, "--apply")
+            self.invoke(*self.create, *self.apply)
         self.assertEqual(self.client.fetch.call_count, 2)
 
-    def test_update_requires_current_version_and_preserves_settings(self):
-        self.prepare("--bot-id", BOT, "--base-version-id", MID, "--visibility", "private")
-        self.client.require.return_value = FORM + ITEM
-        for live in (LIVE, dict(LIVE, version_id=MID, open_source=True), dict(LIVE, version_id=MID, author_id=BOT)):
-            self.live.return_value = live
-            with self.assertRaises(ValueError):
-                cli(deploy, *self.command, "--apply")
-        self.client.fetch.assert_not_called()
-        self.live.side_effect = [dict(LIVE, version_id=MID), dict(LIVE, version=1)]
+    def test_json_public_persistent_create(self):
+        args = (*self.create[:-2], "json", self.source, "--public", "--persistent", "--description", "New")
+        self.invoke(*args)
+        self.client.require.side_effect = [FORM, FORM + ITEM]
         self.client.fetch.side_effect = [(SUCCESS, {}), (CODE, headers("rs"))]
-        self.assertEqual(cli(deploy, *self.command, "--apply")["version"], 1)
+        self.live.return_value = dict(LIVE, simple_io=False, open_source=True, persistent=True, description="New")
+        self.invoke(*args, *self.apply)
+        body = self.client.fetch.call_args_list[0].kwargs["data"]
+        self.assertNotIn(b'name="simpleio"', body)
+        for field in ("opensource", "enable_keep_running"):
+            self.assertIn(f'name="{field}"\r\n\r\non'.encode(), body)
+
+    def test_update_requires_current_version_and_preserves_settings(self):
+        self.client.html.return_value = self.client.require.return_value = FORM + ITEM
+        before = dict(LIVE, version_id=MID, persistent=True, description="old")
+        self.live.return_value = before
+        preview = self.invoke(*self.update)
+        self.assertEqual((preview["base_version_id"], preview["expected_version"]), (MID, 1))
+        self.assertTrue(preview["persistent"])
+        for changes in [dict(author_id=BOT), dict(version_id=VER), dict(open_source=True),
+                        dict(disabled=True), dict(description="other"), dict(simple_io=False), dict(persistent=False)]:
+            self.live.return_value = dict(before, **changes)
+            with self.assertRaises(ValueError):
+                self.invoke(*self.update, *self.apply)
+        self.client.fetch.assert_not_called()
+        self.live.side_effect = [before, dict(before, version_id=VER, version=1)]
+        self.client.fetch.side_effect = [(SUCCESS, {}), (CODE, headers("rs"))]
+        self.assertEqual(self.invoke(*self.update, *self.apply)["version"], 1)
         body = self.client.fetch.call_args_list[0].kwargs["data"]
         self.assertIn(BOT.encode(), body)
+        self.assertIn(b'name="description"\r\n\r\nold', body)
         for key in ("name", "game", "extension", "opensource", "simpleio", "enable_keep_running"):
             self.assertNotIn(f'name="{key}"'.encode(), body)
+        with self.assertRaises(ValueError):
+            self.invoke(*self.update, "--reconcile")
+        self.assertEqual(self.client.fetch.call_count, 2)
 
-    def test_public_is_explicit(self):
-        self.prepare("--visibility", "public")
-        with self.assertRaisesRegex(ValueError, "allow-public"):
-            cli(deploy, *self.command, "--apply")
+    def test_update_conflicting_account_page_never_posts(self):
+        self.client.html.return_value = FORM + ITEM
+        self.invoke(*self.update)
+        for extra in ('data-opensrc="true"', 'data-ext="cpp17"', 'data-opensrc="invalid"'):
+            self.client.require.return_value = FORM + ITEM.replace("<a ", f"<a {extra} ")
+            with self.assertRaises(ValueError):
+                self.invoke(*self.update, *self.apply)
+        self.client.require.return_value = FORM + ITEM.replace("</a>", '<span itemprop="version">3</span></a>')
+        with self.assertRaises(ValueError):
+            self.invoke(*self.update, *self.apply)
         self.client.fetch.assert_not_called()
 
-    def test_timeout_reconcile_without_reposting(self):
-        self.prepare()
+    def test_public_update_requires_explicit_consent(self):
+        with self.assertRaises(ValueError):
+            self.invoke(*self.update)
+        self.client.html.return_value = self.client.require.return_value = FORM + ITEM
+        with self.assertRaises(ValueError):
+            self.invoke(*self.update, "--public")
+        self.live.return_value = dict(LIVE, open_source=True)
+        self.invoke(*self.update)
+        with self.assertRaisesRegex(ValueError, "--public"):
+            self.invoke(*self.update, *self.apply)
+        self.client.fetch.assert_not_called()
+
+    def test_timeout_reconcile_without_reposting_or_requiring_source(self):
+        self.invoke(*self.create)
         self.client.fetch.side_effect = Uncertain()
-        for _ in range(2):
-            with self.assertRaises(Uncertain):
-                cli(deploy, *self.command, "--apply")
+        for extra in (self.apply, self.apply, ()):
+            with self.assertRaisesRegex(Uncertain, "reconcile"):
+                self.invoke(*self.create, *extra)
         self.assertEqual(self.client.fetch.call_count, 1)
-        self.assertTrue(cli(deploy, "status", self.folder)["submission_pending"])
         self.client.require.return_value = FORM + ITEM
+        self.client.html.return_value = FORM + ITEM
         self.client.fetch.side_effect = [(b"other", headers("rs")), (CODE, headers("rs"))]
+        self.source.unlink()
         with self.assertRaises(Uncertain):
-            cli(deploy, *self.command, "--reconcile")
-        self.assertFalse((self.folder / "receipt.json").exists())
-        self.assertEqual(cli(deploy, *self.command, "--reconcile")["bot_id"], BOT)
+            self.invoke(*self.create, "--reconcile")
+        with self.assertRaises(ValueError):
+            self.invoke(*self.update, "--reconcile")
+        receipt = self.invoke(*self.create, "--reconcile")
+        self.assertTrue(receipt["reconciled"])
+        self.assertEqual(receipt["bot_id"], BOT)
+        with self.assertRaises(ValueError):
+            self.invoke(*self.create, "--reconcile")
         self.assertEqual(sum("data" in call.kwargs for call in self.client.fetch.call_args_list), 1)
+
+    def test_pending_create_stops_publish_to_same_bot(self):
+        self.invoke(*self.create)
+        self.client.fetch.side_effect = Uncertain()
+        with self.assertRaises(Uncertain):
+            self.invoke(*self.create, *self.apply)
+        self.client.html.return_value = self.client.require.return_value = FORM + ITEM
+        for extra in ((), self.apply):
+            with self.assertRaisesRegex(Uncertain, "create"):
+                self.invoke(*self.update, *extra)
+        self.client.fetch.assert_called_once()
+
+    def test_conflicting_response_id_is_preserved_on_reconcile(self):
+        self.invoke(*self.create)
+        self.client.require.side_effect = [FORM, FORM + ITEM, FORM + ITEM]
+        self.client.fetch.return_value = (SUCCESS.replace(BOT.encode(), GAME.encode()), {})
+        with self.assertRaises(Uncertain):
+            self.invoke(*self.create, *self.apply)
+        with self.assertRaises(Uncertain):
+            self.invoke(*self.create, "--reconcile")
+        self.client.fetch.assert_called_once()
+
+    def test_explicit_rejection_requires_fresh_preview(self):
+        self.invoke(*self.create)
+        self.client.fetch.return_value = (b'{"success":false}', {})
+        with self.assertRaises(forms.Rejected):
+            self.invoke(*self.create, *self.apply)
+        with self.assertRaisesRegex(ValueError, "预览"):
+            self.invoke(*self.create, *self.apply)
+        self.assertTrue(self.invoke(*self.create)["dry_run"])
+        self.client.fetch.assert_called_once()
 
     def test_rejected_or_malformed_responses_do_not_echo_server_text(self):
         for raw in [b'{"success":false,"message":"secret"}', b"<html>secret</html>", b'{"success":"secret"}']:
             with self.assertRaises(ValueError) as failure:
                 forms.result(raw)
             self.assertNotIn("secret", str(failure.exception))
-
-
-class StorageTests(unittest.TestCase):
-    def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.folder = Path(tmp.name)
-        self.client = Mock()
-        self.assets = {"data/other/demo/model.bin": b"model", "data/other/demo/search.cfg": b"config"}
-        deploy.write_assets(self.folder, self.assets)
-        self.manifest = dict(data_version="demo", storage=deploy.describe_assets(self.assets))
-
-    def test_listing_requires_real_path_and_quota(self):
-        self.client.html.return_value = """
-        <a href="/userfiles"><span class="glyphicon-folder-open"></span></a>
-        <input name="path" value="/amazons"><span id="lblFolderSize">4</span><span id="lblMaxSize">80</span>
-        <a href="/userfiles/amazons/demo"><span class="glyphicon glyphicon-folder-open"></span></a>
-        <a href="/userfiles/amazons/demo.bin"><span class="glyphicon glyphicon-file"></span></a>"""
-        value = storage.listing(self.client, "amazons")
-        self.assertEqual(value["available_bytes"], 76)
-        self.assertEqual(value["entries"], {"demo": "folder", "demo.bin": "file"})
-        for bad in ("other", "../x", "/path", "x\\y", "x%2Fy"):
-            with self.assertRaises(ValueError):
-                storage.listing(self.client, bad)
-
-    def test_upload_dry_run_capacity_reuse_and_conflict(self):
-        listing = dict(available_bytes=8, entries={})
-        with patch.object(storage, "listing", return_value=listing):
-            with self.assertRaises(ValueError):
-                storage.upload(self.client, self.folder, self.manifest, True)
-            listing.update(available_bytes=31)
-            preview = storage.upload(self.client, self.folder, self.manifest, False)
-            self.assertEqual(preview["bytes_required"], 11)
-            self.client.fetch.assert_not_called()
-            listing.update(entries={"other": "folder", "demo": "folder", "model.bin": "file"})
-            self.client.fetch.return_value = (b"other", {})
-            with self.assertRaises(ValueError):
-                storage.upload(self.client, self.folder, self.manifest, True)
-            self.client.fetch.return_value = (b"model", {})
-            plan = storage.upload(self.client, self.folder, self.manifest, False)
-            self.assertEqual(plan["new_files"], ["search.cfg"])
-            self.assertFalse(any(c.kwargs.get("data") for c in self.client.fetch.call_args_list))
-
-    def test_new_directory_upload_and_readback(self):
-        self.client.fetch.side_effect = [(b'{"success":true}', {})] * 4 + [(b"model", {}), (b"config", {})]
-        with patch.object(storage, "listing", return_value=dict(available_bytes=32, entries={})):
-            result = storage.upload(self.client, self.folder, self.manifest, True)
-        self.assertTrue(result["downloads_match"])
-        paths = [c.args[0] for c in self.client.fetch.call_args_list]
-        self.assertEqual(paths[:4], ["/userfile/newfolder"] * 2 + ["/userfile/uploadfile"] * 2)
-        self.assertEqual(paths[4:], ["/userfiles/other/demo/model.bin", "/userfiles/other/demo/search.cfg"])
-
-    def test_chunk_protocol_and_safe_download(self):
-        self.client.fetch.side_effect = [(b"", {}), (b'{"success":true}', {}), (b"model", {}), (b"config", {})]
-        with patch.object(storage, "CHUNK", 4):
-            storage.send_file(self.client, "amazons/demo", "model.bin", b"123456789")
-        first, last = self.client.fetch.call_args_list
-        self.assertIn(b'1234\r\n', first.kwargs["data"])
-        self.assertIn(b'56789\r\n', last.kwargs["data"])
-        self.assertIn(b'name="resumableChunkNumber"\r\n\r\n2', last.kwargs["data"])
-        self.assertIn(b'name="path"\r\n\r\n/amazons/demo', last.kwargs["data"])
-        out = self.folder / "new"
-        storage.readback(self.client, self.manifest, out)
-        self.assertEqual((out / "search.cfg").read_bytes(), b"config")

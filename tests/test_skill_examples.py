@@ -53,22 +53,22 @@ class SkillExamples(unittest.TestCase):
         for name, examples in self.commands.items():
             self.assertTrue(examples, f"Missing example for {name}")
 
-    def test_closed_source_update_example(self):
-        commands = self.commands["deploy.py"]
-        updates = [a for a in commands if a.action == "prepare" and a.from_release]
-        self.assertTrue(updates)
-        for update in updates:
-            self.assertEqual(update.visibility, "private")
-            self.assertTrue(update.bundle)
-            self.assertTrue(any(a.action == "audit" and a.folder == update.out and a.download_dir
-                                for a in commands))
+    def test_bot_examples_use_single_sources_and_never_apply(self):
+        commands = self.commands["bot.py"]
+        self.assertEqual({a.action for a in commands},
+                         {"create", "publish", "edit", "delete", "list", "info", "versions", "source", "diff", "export"})
+        self.assertEqual({a.field for a in commands if a.action == "edit"},
+                         {"description", "persistent", "protocol", "visibility"})
+        for action in ("create", "publish", "edit", "delete"):
+            examples = [a for a in commands if a.action == action]
+            self.assertEqual({a.reconcile for a in examples}, {False, True})
+            self.assertFalse(any(a.apply for a in examples))
+        self.assertEqual({a.protocol for a in commands if a.action == "create"}, {"simple", "json"})
 
     def test_account_write_examples_only_preview(self):
-        cases = [a for a in self.commands["deploy.py"] if (a.action == "publish" and not a.reconcile)
-                 or (a.action == "storage" and a.operation == "upload")]
-        cases.extend(a for a in self.commands["ladder.py"]
-                     if a.action in ("join", "leave", "challenge") and not getattr(a, "check", False))
-        self.assertEqual({a.action for a in cases}, {"storage", "publish", "join", "leave", "challenge"})
+        cases = [a for a in self.commands["ladder.py"]
+                 if a.action in ("join", "leave", "challenge") and not getattr(a, "check", False)]
+        self.assertEqual({a.action for a in cases}, {"join", "leave", "challenge"})
         examples = self.commands["storage.py"]
         self.assertEqual({a.action for a in examples},
                          {"usage", "list", "mkdir", "upload", "download", "verify", "copy", "move", "rename", "delete"})

@@ -2,11 +2,13 @@
 
 import argparse
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 
 SOURCE = Path(__file__).resolve().parent / "skills" / "botzone"
 LEGACY = ("ranking", "ladder", "matches", "localai", "history", "deploy")
-COMMANDS = ("auth", "doctor", "storage", *LEGACY)
+COMMANDS = ("auth", "doctor", "storage", "ranking", "ladder", "matches", "localai", "bot")
+RETIRED = ("scripts/history.py", "scripts/deploy.py", "references/history.md",
+           "references/deploy.md", "references/publish.md")
 
 
 def local(path):
@@ -53,6 +55,27 @@ def source_files():
     yield SOURCE / "SKILL.md"
 
 
+def replace_files(agents, plan):
+    """Keep previous shared modules usable if a later file fails to install."""
+    with TemporaryDirectory(dir=agents) as tmp:
+        changed = []
+        try:
+            for index, (dst, data) in enumerate(plan):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                previous = Path(tmp) / str(index) if dst.exists() else None
+                if previous is not None:
+                    dst.rename(previous)
+                changed.append((dst, previous))
+                dst.write_bytes(data)
+        except (OSError, ValueError):
+            for dst, previous in reversed(changed):
+                if previous is None:
+                    dst.unlink(missing_ok=True)
+                else:
+                    previous.replace(dst)
+            raise
+
+
 def install(project, update):
     root = project.resolve(strict=True)
     if not root.is_dir():
@@ -61,10 +84,13 @@ def install(project, update):
     skills = local(agents / "skills")
     target = local(skills / "botzone")
     old = legacy_folders(skills)
-    if old and not update:
-        raise ValueError(f"Review the split Botzone installation in {skills}. "
+    retired = [path for path in (local(target / rel) for rel in RETIRED) if path.exists()]
+    if any(not file.is_file() for file in retired):
+        raise ValueError(f"Unexpected Botzone files under {target}")
+    if (old or retired) and not update:
+        raise ValueError(f"Review the earlier Botzone installation in {skills}. "
                          "Use --update to back it up and install the single skill.")
-    if old:
+    if old or retired:
         backups = local(agents / "backups")
         if backups.exists() and not backups.is_dir():
             raise ValueError(f"Backup path is not a directory: {backups}")
@@ -82,17 +108,18 @@ def install(project, update):
 
     moved = []
     try:
-        if old:
+        if old or retired:
             backups.mkdir(exist_ok=True)
             archive = local(Path(mkdtemp(prefix="bz-", dir=str(backups))))
-            print(f"Backing up split installation to {archive}")
-            for folder in old:
-                saved = local(archive / folder.name)
-                local(folder).rename(saved)
-                moved.append((saved, folder))
-        for dst, data in plan:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(data)
+            print(f"Backing up previous Botzone files to {archive}")
+            for entry in old + retired:
+                saved = local(archive / entry.relative_to(skills))
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                local(entry).rename(saved)
+                moved.append((saved, entry))
+        if plan:
+            agents.mkdir(exist_ok=True)
+            replace_files(agents, plan)
     except (OSError, ValueError):
         for saved, folder in reversed(moved):
             saved.rename(folder)
@@ -104,7 +131,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project", required=True, type=Path)
     cli.add_argument("--update", action="store_true",
-                     help="Back up the old Botzone skill folders and replace differing files in the new skill")
+                     help="Back up old Botzone folders and retired commands and replace differing files in the new skill")
     args = cli.parse_args()
     try:
         install(args.project, args.update)

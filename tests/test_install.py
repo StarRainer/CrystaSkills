@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from install import LEGACY, install
+from install import LEGACY, RETIRED, install
 
 
 class InstallTests(unittest.TestCase):
@@ -60,6 +60,47 @@ class InstallTests(unittest.TestCase):
             install(self.project, True)
         self.assertEqual(old.read_bytes(), b"unrelated")
         self.assertFalse(self.target.exists())
+
+    def test_upgrade_retires_only_known_bot_files_and_keeps_backup(self):
+        for name in (*RETIRED, "references/local-notes.md"):
+            path = self.target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"local customizations")
+        with self.assertRaisesRegex(ValueError, "--update"):
+            install(self.project, False)
+        with patch.object(Path, "write_bytes", side_effect=PermissionError("locked")):
+            with self.assertRaises(PermissionError):
+                install(self.project, True)
+        for name in RETIRED:
+            self.assertEqual((self.target / name).read_bytes(), b"local customizations")
+        install(self.project, True)
+        for name in RETIRED:
+            self.assertFalse((self.target / name).exists())
+            old, = self.backups.glob("bz-*/botzone/" + name)
+            self.assertEqual(old.read_bytes(), b"local customizations")
+        self.assertEqual((self.target / "references/local-notes.md").read_bytes(), b"local customizations")
+        self.assertTrue((self.target / "scripts/bot.py").is_file())
+        install(self.project, False)
+
+    def test_late_install_failure_restores_shared_modules_and_old_entry_points(self):
+        old = ("scripts/_botzone/storage.py", "scripts/_botzone/publish.py", "SKILL.md", *RETIRED)
+        for name in old:
+            path = self.target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        original = Path.write_bytes
+
+        def interrupted(path, data):
+            if path == self.target / "SKILL.md":
+                raise PermissionError("locked")
+            return original(path, data)
+
+        with patch.object(Path, "write_bytes", interrupted), self.assertRaises(PermissionError):
+            install(self.project, True)
+        files = {f.relative_to(self.target).as_posix(): f.read_bytes() for f in self.target.rglob("*") if f.is_file()}
+        self.assertEqual(files, {name: name.encode() for name in old})
+        install(self.project, True)
+        self.assertTrue((self.target / "scripts/bot.py").is_file())
 
     def test_upgrade_loads_localai_package_over_old_flat_modules(self):
         scripts = self.target / "scripts"

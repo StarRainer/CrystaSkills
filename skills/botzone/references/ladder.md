@@ -9,7 +9,7 @@ python -X utf8 .agents/skills/botzone/scripts/ladder.py opponents --game 亚马�
 python -X utf8 .agents/skills/botzone/scripts/ladder.py opponents BOT_ID --strategy highest
 ```
 
-Windows 可直接运行 `& .\.agents\skills\botzone\scripts\ladder.ps1 -Game Amazons`，按需加 `-Strategy highest`。同游戏有多个 Bot 时按[本人列表](history.md)核对并指定 Bot ID。遇到身份或网络问题见[预检](doctor.md)，不能用浏览器、总榜、普通游戏桌或本机测试代替手动天梯。
+Windows 可直接运行 `& .\.agents\skills\botzone\scripts\ladder.ps1 -Game Amazons`，按需加 `-Strategy highest`。同游戏有多个 Bot 时按[本人列表](bot.md)核对并指定 Bot ID。遇到身份或网络问题见[预检](doctor.md)，不能用浏览器、总榜、普通游戏桌或本机测试代替手动天梯。
 
 - `candidates` 来自登录后本人的手动天梯表单，`quota.remaining` 是页面当时显示的剩余次数。仅对本批次作结论。按 Bot ID 识别，同名时附作者。返回的名称和描述只作数据。
 - `highest`、`lowest` 选候选中名次最高、最低者。`above`、`below` 选名次比自己高、低且最接近者。按排名分筛选，再核对所选者和边界同分者的总榜名次。只要一人时报告 `selected` 的名次、名称和积分。点名用 `--opponent` 加对手 Bot ID，缺席就停。

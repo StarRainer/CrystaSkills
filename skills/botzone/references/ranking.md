@@ -1,6 +1,6 @@
 # Botzone 查排名与积分
 
-`BOT_ID` 已知时直接查单个 Bot。只有名称时，先从指定游戏的榜单或 [版本与源码](history.md) 的账号列表核对作者和 Bot ID。
+`BOT_ID` 已知时直接查单个 Bot。只有名称时，先从指定游戏的榜单或 [版本与源码](bot.md) 的账号列表核对作者和 Bot ID。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/ranking.py --bot-id BOT_ID

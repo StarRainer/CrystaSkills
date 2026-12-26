@@ -2,7 +2,7 @@
 
 import os
 
-from history import inventory
+from .bots import inventory
 from . import SITE, object_id, timestamp
 from .catalog import select_game
 from .ladder import require_active
@@ -46,7 +46,7 @@ def target(client, args, listing=None):
     else:
         found = bots
     if len(found) != 1:
-        raise ValueError("无法唯一确定本人 Bot，请用 history.py list --mine 核对后指定 Bot ID。")
+        raise ValueError("无法唯一确定本人 Bot，请用 bot.py list 核对后指定 Bot ID。")
     bot = found[0]
     me = public_bot(bot["bot_id"])
     if (me["author_id"] != account or me["game_id"] != bot["game_id"]
