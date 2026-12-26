@@ -303,17 +303,20 @@ class AccountStorage(unittest.TestCase):
         state = command.storage_state
         folder = state.session.location().parent.resolve() / "storage" / MID
         folder.mkdir(parents=True)
-        for change in (dict(bytes=-1), dict(sha256="bad"), dict(remote="../test.txt"), dict(remote="renamed")):
+        for change in (dict(bytes=-1), dict(sha256="bad"), dict(remote="../test.txt"), dict(remote="renamed"),
+                       dict(extra="private-marker")):
             plan = dict(action="upload", account_id=MID, remote=self.remote, bytes=1, sha256="a" * 64)
             plan.update(change)
             key = self.remote if change.get("remote") == "renamed" else plan["remote"]
             path = folder / (state.upload_key(key) + ".json")
             command.writes.save_pending(path, plan)
             original = path.read_bytes()
-            with self.subTest(change=change), self.assertRaises(Uncertain) as error:
-                self.invoke("delete", self.remote, "--apply", MID)
-            self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
-            self.assertEqual(path.read_bytes(), original)
+            for args in (("usage",), ("verify", self.local, self.remote), ("delete", self.remote, "--apply", MID)):
+                with self.subTest(change=change, args=args), self.assertRaises(Uncertain) as error:
+                    self.invoke(*args)
+                self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+                self.assertNotIn("private-marker", str(error.exception.details))
+                self.assertEqual(path.read_bytes(), original)
             path.unlink()
         self.client.fetch.assert_not_called()
 

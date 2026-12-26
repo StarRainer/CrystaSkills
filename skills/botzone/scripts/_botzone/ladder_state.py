@@ -16,7 +16,7 @@ from .writes import JOURNAL_FORMAT, bot_directory, ensure_available, exclusive, 
 def directory(account):
     if temporary_profile():
         raise ValueError("Windows 用户目录已重定向，请使用能持久保存会话和挑战记录的原环境。")
-    return session.location().parent.resolve() / "ladder" / account
+    return session.account_directory("ladder", account)
 
 
 def append(folder, event, **fields):
@@ -83,8 +83,12 @@ def unresolved(folder, account):
     switch = load_state(folder / "switch.json", account)
     if switch:
         plan = switch["plan"]
+        leaving = plan.get("action") == "leave"
         if (plan.get("action") not in ("join", "leave") or not has_settings(plan)
-                or not all(valid_id(plan.get(k)) for k in ("bot_id", "version_id", "game_id"))):
+                or not all(valid_id(plan.get(k)) for k in ("bot_id", "version_id", "game_id"))
+                or type(plan.get("version")) is not int or plan["version"] < 0
+                or plan.get("ranked") is not leaving or "ranked_version_id" not in plan
+                or plan["ranked_version_id"] != (plan["version_id"] if leaving else None)):
             raise invalid_pending()
         pending.append((plan["action"], plan["bot_id"], plan))
     if len(pending) > 1:
@@ -126,7 +130,6 @@ def locked(client, args):
         listing = client.html("/mybots")
         account = client.identity(listing)["account_id"]
     folder = directory(account)
-    folder.mkdir(exist_ok=True, mode=0o700, parents=True)
     with exclusive(folder), stable_bot(client, account, args, listing) as listing:
         pending = unresolved(folder, account)
         path = folder / (args.bot_id + ".json")

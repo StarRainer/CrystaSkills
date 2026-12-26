@@ -91,6 +91,15 @@ def check_secret_directory(folder):
             raise ValueError("本机凭据目录必须归本人所有，且只允许本人写入")
 
 
+def account_directory(scope, account):
+    # parents=True would create the state root with the user's default group permissions.
+    root = location().parent
+    for folder in (root, root / scope, root / scope / account):
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        check_secret_directory(folder)
+    return folder.resolve(strict=True)
+
+
 def check_private(stream):
     info = os.fstat(stream.fileno())
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:

@@ -43,6 +43,25 @@ class Sessions(unittest.TestCase):
             self.assertTrue(cli(auth, "logout")["external"])
         self.assertFalse(s.location().exists())
 
+    def test_account_operations_before_login_create_private_state(self):
+        root = s.location().parent / "个人 目录" / "crystaskills"
+        with patch.object(s, "location", return_value=root / "session"):
+            previous = os.umask(0o002)
+            try:
+                folder = s.account_directory("bot", BOT)
+                s.save("sid=demo")
+            finally:
+                os.umask(previous)
+            self.assertEqual(s.credentials(), "sid=demo")
+            if os.name == "posix":
+                for directory in (root, folder.parent, folder):
+                    self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+                root.chmod(0o775)
+                with self.assertRaises(ValueError):
+                    s.save("sid=replaced")
+                root.chmod(0o700)
+                self.assertEqual(s.credentials(), "sid=demo")
+
     def test_reject_special_or_oversized_session_files(self):
         path = s.location()
         path.write_bytes(b"sid=" + b"x" * 70000)

@@ -188,8 +188,7 @@ def edit(field, value, apply):
         raise ValueError("不支持该资料字段")
     client = session.Session()
     account = apply or client.identity()["account_id"]
-    folder = session.location().parent / "profile" / account
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = session.account_directory("profile", account)
     path = folder / "preview"
     with writes.exclusive(folder):
         if apply and client.identity()["account_id"] != account:

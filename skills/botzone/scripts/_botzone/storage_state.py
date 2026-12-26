@@ -30,8 +30,7 @@ def locked(client, args, account):
     if args.action in ("list", "download"):
         yield None, []
         return
-    folder = session.location().parent.resolve() / "storage" / account
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = session.account_directory("storage", account)
     with writes.exclusive(folder):
         if getattr(args, "apply", None):
             client.require(account)
@@ -40,7 +39,8 @@ def locked(client, args, account):
         for path in writes.journal_paths(folder):
             state = writes.load_state(path, account)
             plan = state["plan"]
-            if (plan.get("action") != "upload" or not writes.has_digest(plan)
+            if (plan.keys() != {"action", "account_id", "remote", "bytes", "sha256"}
+                    or plan.get("action") != "upload" or not writes.has_digest(plan)
                     or not isinstance(plan.get("remote"), str) or path.stem != upload_key(plan["remote"])):
                 raise writes.invalid_pending()
             try:

@@ -48,9 +48,7 @@ def exclusive(folder):
 
 
 def bot_directory(account):
-    folder = session.location().parent.resolve() / "bot" / account
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return folder
+    return session.account_directory("bot", account)
 
 
 def invalid_pending():

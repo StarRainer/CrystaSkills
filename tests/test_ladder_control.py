@@ -155,6 +155,25 @@ class LadderControl(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
         self.client.fetch.assert_not_called()
 
+    def test_conflicting_initial_rank_cannot_confirm_a_switch(self):
+        path = self.base / "switch.json"
+        for action in ("join", "leave"):
+            self.status.return_value = live(action == "join")
+            for field in ("ranked", "ranked_version_id"):
+                for missing in (True, False):
+                    plan = dict(live(action == "leave"), account_id=MID, action=action)
+                    if missing:
+                        del plan[field]
+                    else:
+                        plan[field] = self.status.return_value[field]
+                    control.save_pending(path, plan)
+                    original = path.read_bytes()
+                    with self.assertRaises(Uncertain) as error:
+                        cli(ladder, action, BOT, "--reconcile")
+                    self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+                    self.assertEqual(path.read_bytes(), original)
+        self.client.fetch.assert_not_called()
+
     def test_broken_target_id_cannot_clear_a_switch(self):
         path = self.base / "switch.json"
         for key in ("bot_id", "game_id", "version_id"):
