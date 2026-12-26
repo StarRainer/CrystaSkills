@@ -7,6 +7,7 @@
 | 任务 | 指南 |
 | --- | --- |
 | 登录与核对账号 | [账号会话](skills/botzone/references/auth.md) |
+| 查个人主页，修改本人昵称和头像 | [个人资料](skills/botzone/references/profile.md) |
 | 查总榜与在榜版本、查可挑战名单和额度、单次或定时计分挑战、上榜退榜与最近天梯对局 | [天梯管理](skills/botzone/references/ladder.md) |
 | 查公开对局、复盘逐手操作与超时、下载一局或多局 JSON | [对局数据](skills/botzone/references/matches.md) |
 | 管理本地 AI 密钥，用本机程序与一个或多个线上 Bot 对战一局 | [本机对战](skills/botzone/references/localai.md) |
@@ -49,7 +50,7 @@ python install.py --project ../my-project
 python -X utf8 .agents/skills/botzone/scripts/bot.py --help
 ```
 
-[运行环境与 ID](skills/botzone/references/usage.md)说明了路径、账号和占位符。公开查询走匿名 HTTPS。凭据留在本机，私有代码和模型仅用于获准的目标。发起对战、上传、修改 Bot、发布或切换上榜状态须经明确授权。删除整个 Bot 以及编辑时提交开源勾选（含保留开源）需要先展示预览，再单独确认。[发布流程](skills/botzone/references/bot.md)支持预览、提交、回读和异常恢复。
+[运行环境与 ID](skills/botzone/references/usage.md)说明了路径、账号和占位符。公开查询走匿名 HTTPS。凭据留在本机，私有代码和模型仅用于获准的目标。发起对战、上传、修改个人资料或 Bot、发布或切换上榜状态须经明确授权。删除整个 Bot 以及编辑时提交开源勾选（含保留开源）需要先展示预览，再单独确认。[发布流程](skills/botzone/references/bot.md)支持预览、提交、回读和异常恢复。
 
 ## 离线验证
 
