@@ -10,7 +10,7 @@ from .manual import temporary_profile
 from . import previews, session
 from .session import Uncertain
 from .bots import inventory
-from .writes import JOURNAL_FORMAT, bot_directory, ensure_available, exclusive, has_settings, invalid_pending, load_state
+from .writes import JOURNAL_FORMAT, bot_directory, ensure_available, exclusive, has_settings, invalid_pending, load_state, valid_id
 
 
 def directory(account):
@@ -83,7 +83,8 @@ def unresolved(folder, account):
     switch = load_state(folder / "switch.json", account)
     if switch:
         plan = switch["plan"]
-        if plan.get("action") not in ("join", "leave") or not has_settings(plan):
+        if (plan.get("action") not in ("join", "leave") or not has_settings(plan)
+                or not all(valid_id(plan.get(k)) for k in ("bot_id", "version_id", "game_id"))):
             raise invalid_pending()
         pending.append((plan["action"], plan["bot_id"], plan))
     if len(pending) > 1:

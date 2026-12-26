@@ -364,10 +364,25 @@ class Recovery(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(len(self.site.posts), 1)
 
+    def test_unreadable_or_wrong_case_journal_blocks_other_writes(self):
+        self.partial()
+        path, _ = next(writes.pending_bots(writes.bot_directory(OWNER), OWNER))
+        data = path.read_bytes()
+        with patch.object(Path, "iterdir", side_effect=PermissionError), self.assertRaises(PermissionError):
+            self.pending()
+        renamed = path.rename(path.with_suffix(".tmp")).rename(path.with_suffix(".JSON"))
+        with self.assertRaises(Uncertain) as error:
+            cli(ladder_cli, "join", BOT)
+        self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+        self.assertEqual(renamed.read_bytes(), data)
+        self.assertEqual(len(self.site.posts), 1)
+
     def test_operation_id_alone_does_not_authorize_recovery(self):
         token = self.partial()
         path, state = next(writes.pending_bots(writes.bot_directory(OWNER), OWNER))
         invalid_states = [dict(state, repair_status="unknown"), {k: v for k, v in state.items() if k != "format"}]
+        for change in (dict(game_id="bad"), dict(name="Replaced"), dict(expected_version=1), dict(bytes=-5)):
+            invalid_states.append(dict(state, plan=dict(state["plan"], **change)))
         for missing in ("sha256", "bot_id", "open_source"):
             invalid_states.append(dict(state, plan={k: v for k, v in state["plan"].items() if k != missing}))
         for invalid in invalid_states:

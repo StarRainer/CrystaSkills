@@ -155,6 +155,19 @@ class LadderControl(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
         self.client.fetch.assert_not_called()
 
+    def test_broken_target_id_cannot_clear_a_switch(self):
+        path = self.base / "switch.json"
+        for key in ("bot_id", "game_id", "version_id"):
+            plan = dict(live(False), account_id=MID, action="join")
+            plan[key] = "?"
+            control.save_pending(path, plan)
+            original = path.read_bytes()
+            with self.subTest(field=key), self.assertRaises(Uncertain) as error:
+                cli(ladder, "join", BOT, "--reconcile")
+            self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+            self.assertEqual(path.read_bytes(), original)
+        self.client.fetch.assert_not_called()
+
     def test_post_once_and_read_back_each_direction(self):
         for action, desired in (("join", True), ("leave", False)):
             self.status.side_effect = [live(not desired)] * 3 + [live(desired)]

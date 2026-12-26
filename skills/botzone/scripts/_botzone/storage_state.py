@@ -4,6 +4,11 @@ import hashlib
 from contextlib import contextmanager
 
 from . import session, writes
+from .storage import remote_path
+
+
+def upload_key(remote):
+    return hashlib.sha256(remote.encode()).hexdigest()[:32]
 
 
 def affected(args):
@@ -32,11 +37,16 @@ def locked(client, args, account):
             client.require(account)
         plans = []
         record = None
-        for path in sorted(folder.glob("*.json")):
+        for path in writes.journal_paths(folder):
             state = writes.load_state(path, account)
             plan = state["plan"]
-            if plan.get("action") != "upload" or plan.keys() != {"action", "account_id", "remote", "bytes", "sha256"}:
+            if (plan.get("action") != "upload" or not writes.has_digest(plan)
+                    or not isinstance(plan.get("remote"), str) or path.stem != upload_key(plan["remote"])):
                 raise writes.invalid_pending()
+            try:
+                remote_path(plan["remote"])
+            except ValueError:
+                raise writes.invalid_pending() from None
             plans.append(plan)
             if plan["remote"] == getattr(args, "remote", None):
                 if record is not None:
@@ -51,7 +61,7 @@ def locked(client, args, account):
             return
         if record is None and args.action != "verify":
             # Keep the path short on Windows. Always check the full target before reusing a record.
-            key = hashlib.sha256(args.remote.encode()).hexdigest()[:32]
+            key = upload_key(args.remote)
             record = folder / (key + ".json")
             if record.exists() or record.is_symlink():
                 raise ValueError("本地存储记录冲突，请人工核实")
