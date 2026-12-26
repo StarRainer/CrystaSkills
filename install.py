@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 
 SOURCE = Path(__file__).resolve().parent / "skills" / "botzone"
 LEGACY = ("ranking", "ladder", "matches", "localai", "history", "deploy")
-COMMANDS = ("auth", "profile", "storage", "ladder", "matches", "localai", "bot")
+COMMANDS = ("auth", "profile", "game", "storage", "ladder", "matches", "localai", "bot")
 RETIRED = ("scripts/history.py", "scripts/deploy.py", "references/history.md",
            "references/deploy.md", "references/publish.md", "scripts/ranking.py",
            "scripts/doctor.py", "scripts/ladder.ps1", "references/ranking.md", "references/doctor.md",
