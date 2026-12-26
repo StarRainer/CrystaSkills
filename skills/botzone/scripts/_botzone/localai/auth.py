@@ -9,22 +9,24 @@ from urllib.parse import unquote
 
 from .. import ID, SITE, session
 
-CAN_SAVE = os.name == "nt"
+CAN_SAVE = os.name in ("posix", "nt")
+KEY_SUFFIX = ".dpapi" if os.name == "nt" else ".key"
 ENV_KEY = "BOTZONE_LOCALAI_KEY"
 
 
 def path_for(account):
     if not re.fullmatch(ID, account):
         raise ValueError("LocalAI 账号 ID 无效")
-    return session.location().with_name(f"localai-{account}.dpapi")
+    return session.location().with_name(f"localai-{account}{KEY_SUFFIX}")
 
 
 def status():
     """Inspect filenames only. No key decryption, login, polling or match creation."""
     accounts = []
-    if CAN_SAVE:
-        for path in session.location().parent.glob("localai-*.dpapi"):
-            match = re.fullmatch(rf"localai-({ID})\.dpapi", path.name)
+    folder = session.location().parent
+    if CAN_SAVE and folder.exists():
+        for path in folder.iterdir():
+            match = re.fullmatch(rf"localai-({ID}){re.escape(KEY_SUFFIX)}", path.name)
             if match and not path.is_symlink() and path.is_file():
                 accounts.append(match[1])
     return dict(saved_accounts=sorted(accounts), external=ENV_KEY in os.environ,
@@ -41,7 +43,9 @@ def checked(secret):
 def prompt(account, *, save=False):
     if not session.interactive():
         raise ValueError("请在本机交互终端输入 LocalAI 密钥")
-    action = "加密保存" if save else "仅本次使用"
+    action = "仅本次使用"
+    if save:
+        action = "DPAPI 加密保存" if os.name == "nt" else "保存到本机未加密文件，权限 0600，仅本人读写，Ctrl+C 取消"
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
@@ -52,7 +56,7 @@ def prompt(account, *, save=False):
 
 def configure(account, *, clear=False):
     if not CAN_SAVE:
-        raise ValueError("此系统暂不支持加密保存，请用 BOTZONE_LOCALAI_KEY 或在对战终端临时输入")
+        raise ValueError("此系统暂不支持本机保存，请用 BOTZONE_LOCALAI_KEY 或在对战终端临时输入")
     if account is None:
         target = _target()
         try:
@@ -73,7 +77,7 @@ def configure(account, *, clear=False):
         try:
             session.save_protected(path, f"{account}\n{secret}".encode("utf8"))
         except (OSError, ValueError):
-            raise ValueError("无法在本机加密保存 LocalAI 密钥") from None
+            raise ValueError("无法在本机安全保存 LocalAI 密钥") from None
     return dict(account_id=account, saved=not clear, external=ENV_KEY in os.environ, authenticated=None)
 
 
@@ -195,9 +199,7 @@ def credential(account, *, source=None, html=None):
         return checked(os.environ.pop(ENV_KEY))
     if source == "saved":
         try:
-            if path.is_symlink():
-                raise ValueError
-            payload = session.protect(path.read_bytes(), decrypt=True).decode("utf8")
+            payload = session.read_secret(path).decode("utf8")
             owner, secret = payload.split("\n", 1)
             if owner != account:
                 raise ValueError

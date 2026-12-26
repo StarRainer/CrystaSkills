@@ -34,14 +34,6 @@ class LocalAIKeys(unittest.TestCase):
         stack.enter_context(patch.object(session, "interactive", return_value=True))
         self.prompt = stack.enter_context(patch("getpass.getpass", return_value=MARKER))
 
-    def enable_storage(self):
-        # Exercise the file lifecycle on CI. Windows uses the real DPAPI round trip.
-        if not keys.CAN_SAVE:
-            stack = ExitStack()
-            self.addCleanup(stack.close)
-            stack.enter_context(patch.object(keys, "CAN_SAVE", True))
-            stack.enter_context(patch.object(session, "protect", side_effect=lambda data, decrypt=False: data[::-1]))
-
     def page(self, href=None):
         if href is None:
             href = f"/api/{A}/{MARKER}/localai"
@@ -81,7 +73,6 @@ class LocalAIKeys(unittest.TestCase):
         self.prompt.assert_not_called()
 
     def test_check_does_not_override_existing_sources(self):
-        self.enable_storage()
         cli(localai, "key", A)
         page = self.page(f"/api/{A}/remote/localai")
         with patch.dict(os.environ, BOTZONE_USER_ID=A, BOTZONE_COOKIE="sid=demo", BOTZONE_LOCALAI_KEY="override"), \
@@ -118,7 +109,6 @@ class LocalAIKeys(unittest.TestCase):
         self.prompt.assert_not_called()
 
     def test_offline_status_exposes_account_without_external_key(self):
-        self.enable_storage()
         cli(localai, "key", A)
         cli(localai, "key", B)
         with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=B), \
@@ -132,7 +122,6 @@ class LocalAIKeys(unittest.TestCase):
                 cli(localai, "key", "status")
 
     def test_conflict_blocks_match_and_implicit_changes_even_with_a_key(self):
-        self.enable_storage()
         for account in (A, B):
             cli(localai, "key", account)
         before = {a: keys.path_for(a).read_bytes() for a in (A, B)}
@@ -163,7 +152,6 @@ class LocalAIKeys(unittest.TestCase):
             self.assertEqual(keys.path_for(A).read_bytes(), before[A])
 
     def test_explicit_account_with_no_session_and_no_cookie_still_works(self):
-        self.enable_storage()
         cli(localai, "key", A)
         cli(localai, "key", B)
         with patch.dict(os.environ, BOTZONE_USER_ID=B):
@@ -186,7 +174,6 @@ class LocalAIKeys(unittest.TestCase):
             self.assertEqual((info["account_id"], info["key_source"], secret), (A, "prompt", MARKER))
 
     def test_changed_login_after_check_is_verified_again(self):
-        self.enable_storage()
         cli(localai, "key", A)
         pages = [(self.page().encode(), {}), (self.page().replace(A, B).encode(), {})]
         with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=A), \
@@ -197,7 +184,6 @@ class LocalAIKeys(unittest.TestCase):
             self.assertEqual(get.call_count, 2)
 
     def test_corrupt_session_never_falls_back_to_a_saved_key(self):
-        self.enable_storage()
         cli(localai, "key", B)
         self.assertEqual(keys.play_credentials()[0]["account_id"], B)
         session.save_protected(session.location(), b"malformed")
@@ -210,7 +196,6 @@ class LocalAIKeys(unittest.TestCase):
         self.assertTrue(keys.path_for(B).is_file())
 
     def test_matching_login_check_describes_real_source_without_decrypting(self):
-        self.enable_storage()
         cli(localai, "key", A)
         with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo", BOTZONE_USER_ID=A), \
                 patch.object(session, "request", return_value=(self.page().encode(), {})):
@@ -254,7 +239,6 @@ class LocalAIKeys(unittest.TestCase):
         self.assertFalse(list(self.folder.iterdir()))
 
     def test_invalid_key_commands_never_change_configuration(self):
-        self.enable_storage()
         with redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
                 cli(auth, "localai")
@@ -265,7 +249,6 @@ class LocalAIKeys(unittest.TestCase):
         self.assertFalse(list(self.folder.iterdir()))
 
     def test_key_commands_never_require_an_engine_or_start_a_match(self):
-        self.enable_storage()
         with patch.object(localai, "play", side_effect=AssertionError("No match")), \
                 patch.object(session, "credentials", side_effect=AssertionError("No login")):
             cli(localai, "key", A)
@@ -273,13 +256,19 @@ class LocalAIKeys(unittest.TestCase):
             cli(localai, "key", "clear", A)
 
     def test_status_and_explicit_setup_do_not_require_login_or_reveal_secrets(self):
-        self.enable_storage()
         result = cli(localai, "key", A)
         self.assertTrue(result["saved"])
         self.assertIsNone(result["authenticated"])
         self.assertNotIn(MARKER, json.dumps(result))
         self.assertIn(A, self.prompt.call_args.args[0])
-        self.assertNotIn(MARKER.encode(), keys.path_for(A).read_bytes())
+        path = keys.path_for(A)
+        if os.name == "nt":
+            self.assertEqual(path.suffix, ".dpapi")
+            self.assertNotIn(MARKER.encode(), path.read_bytes())
+        else:
+            self.assertEqual(path.suffix, ".key")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertIn("未加密", self.prompt.call_args.args[0])
         with patch.object(session, "protect", side_effect=AssertionError("Status decrypted the key")):
             status = cli(localai, "key", "status")
             self.assertNotIn("saved", status)
@@ -290,7 +279,6 @@ class LocalAIKeys(unittest.TestCase):
         self.prompt.assert_called_once()
 
     def test_session_selects_account_and_clear_and_logout_are_independent(self):
-        self.enable_storage()
         with self.assertRaisesRegex(ValueError, "ACCOUNT_ID"):
             cli(localai, "key")
         self.prompt.assert_not_called()
@@ -309,7 +297,6 @@ class LocalAIKeys(unittest.TestCase):
         self.assertEqual(cli(localai, "key", "status")["saved_accounts"], [])
 
     def test_implicit_account_uses_existing_cookie_only_to_identify_the_user(self):
-        self.enable_storage()
         with patch.dict(os.environ, BOTZONE_COOKIE="sid=demo"), \
                 patch.object(session.Session, "identity", return_value={"account_id": A}) as identify:
             self.assertEqual(cli(localai, "key")["account_id"], A)
@@ -318,7 +305,6 @@ class LocalAIKeys(unittest.TestCase):
             self.assertEqual(os.environ["BOTZONE_COOKIE"], "sid=demo")
 
     def test_external_override_does_not_modify_stored_key(self):
-        self.enable_storage()
         cli(localai, "key", A)
         with patch.dict(os.environ, BOTZONE_LOCALAI_KEY="external", BOTZONE_USER_ID=B):
             status = cli(localai, "key", "status")
@@ -336,7 +322,6 @@ class LocalAIKeys(unittest.TestCase):
         self.assertEqual(keys.credential(A), MARKER)
 
     def test_invalid_or_cancelled_setup_preserves_previous_key(self):
-        self.enable_storage()
         cli(localai, "key", A)
         for failure in (EOFError, KeyboardInterrupt, getpass.GetPassWarning):
             self.prompt.side_effect = failure
@@ -355,7 +340,6 @@ class LocalAIKeys(unittest.TestCase):
         self.assertEqual(keys.credential(A), MARKER)
 
     def test_misplaced_or_damaged_key_never_falls_back(self):
-        self.enable_storage()
         cli(localai, "key", A)
         for raw in (keys.path_for(A).read_bytes(), b"damaged"):
             keys.path_for(B).write_bytes(raw)
@@ -364,8 +348,27 @@ class LocalAIKeys(unittest.TestCase):
             self.assertNotIn(MARKER, str(err.exception))
         self.prompt.assert_called_once()
 
+    def test_saved_key_is_checked_before_use(self):
+        cli(localai, "key", A)
+        path = keys.path_for(A)
+        if os.name == "posix":
+            path.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "凭据异常"):
+                keys.credential(A)
+            path.chmod(0o600)
+            actual = path.rename(path.with_suffix(".original"))
+            path.symlink_to(actual)
+            with self.assertRaisesRegex(ValueError, "凭据异常"):
+                keys.credential(A)
+            with self.assertRaisesRegex(ValueError, "安全访问"):
+                cli(localai, "key", "clear", A)
+            self.assertTrue(actual.is_file())
+        else:
+            path.write_bytes(f"{A}\n{MARKER}".encode())
+            with self.assertRaisesRegex(ValueError, "凭据异常"):
+                keys.credential(A)
+
     def test_temporary_input_and_missing_key_never_persist(self):
-        self.enable_storage()
         self.assertEqual(keys.credential(A), MARKER)
         self.assertFalse(keys.path_for(A).exists())
         with patch.object(session, "interactive", return_value=False):
@@ -378,7 +381,7 @@ class LocalAIKeys(unittest.TestCase):
     def test_no_plaintext_fallback_without_protected_storage(self):
         with patch.object(keys, "CAN_SAVE", False):
             self.assertFalse(cli(localai, "key", "status")["can_save"])
-            with self.assertRaisesRegex(ValueError, "加密保存"):
+            with self.assertRaisesRegex(ValueError, "本机保存"):
                 cli(localai, "key")
             self.assertEqual(keys.credential(A), MARKER)
             self.assertFalse(list(self.folder.iterdir()))

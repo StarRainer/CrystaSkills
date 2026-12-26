@@ -29,7 +29,7 @@ def arguments():
     sub = parser.add_subparsers(dest="action", required=True)
     key = sub.add_parser("key", help="单独管理本机 LocalAI 密钥，不开局",
                          usage="%(prog)s [ACCOUNT_ID] | %(prog)s status | %(prog)s check | %(prog)s clear [ACCOUNT_ID]",
-                         description="key 默认手动保存。check 核对登录账号、对战账号和密钥来源，不开局。账号冲突时先停下核对。仅在用户要求清除时用 key clear ACCOUNT_ID。")
+                         description="key 由本人手动输入后保存。Linux 和 macOS 使用 0600 未加密文件，Windows 使用 DPAPI。check 核对登录账号、对战账号和密钥来源，不开局。账号冲突时先停下核对。仅在用户要求清除时用 key clear ACCOUNT_ID。")
     key.add_argument("target", nargs="?", type=key_target, metavar="ACCOUNT_ID 或操作",
                      help="指定账号 ID，或用 status 离线查配置、check 核对对战账号、clear 清除本机副本")
     key.add_argument("account", nargs="?", type=object_id, metavar="ACCOUNT_ID", help="clear 的目标账号")

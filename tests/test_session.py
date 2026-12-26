@@ -43,6 +43,28 @@ class Sessions(unittest.TestCase):
             self.assertTrue(cli(auth, "logout")["external"])
         self.assertFalse(s.location().exists())
 
+    def test_reject_special_or_oversized_session_files(self):
+        path = s.location()
+        path.write_bytes(b"sid=" + b"x" * 70000)
+        with self.assertRaises(s.AuthRequired):
+            s.credentials()
+        if os.name == "posix":
+            s.save("sid=private")
+            path.chmod(0o644)
+            with self.assertRaises(s.AuthRequired):
+                s.credentials()
+            path.chmod(0o600)
+            with patch("os.geteuid", return_value=path.stat().st_uid + 1), self.assertRaises(s.AuthRequired):
+                s.credentials()
+            target = path.rename(path.with_suffix(".original"))
+            path.symlink_to(target)
+            with self.assertRaises(s.AuthRequired):
+                s.credentials()
+            path.unlink()
+            os.mkfifo(path, 0o600)
+            with self.assertRaises(s.AuthRequired):
+                s.credentials()
+
     def test_null_device_is_not_a_credential_terminal(self):
         with open(os.devnull) as null, patch("sys.stdin", null):
             self.assertFalse(s.interactive())

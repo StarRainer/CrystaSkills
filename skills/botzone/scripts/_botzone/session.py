@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import time
@@ -83,12 +84,28 @@ def save(cookie):
     save_protected(location(), check_cookie(cookie).encode("ascii"))
 
 
+def check_secret_directory(folder):
+    if os.name == "posix":
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise ValueError("本机凭据目录必须归本人所有，且只允许本人写入")
+
+
+def check_private(stream):
+    info = os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("请使用仅本用户可访问的普通文件")
+
+
 def save_protected(path, data):
     payload = protect(data)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    check_secret_directory(path.parent)
     tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
         with tmp:
+            if os.name == "posix":
+                check_private(tmp)
             tmp.write(payload)
             tmp.flush()
             os.fsync(tmp.fileno())
@@ -97,15 +114,30 @@ def save_protected(path, data):
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def read_secret(path):
+    """Validate the opened file before reading. Never block on a FIFO or follow a POSIX symlink."""
+    if os.name == "posix":
+        check_secret_directory(path.parent)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            check_private(stream)
+            data = stream.read(65537)
+    else:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("本机凭据文件异常")
+        with path.open("rb") as stream:
+            data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError("本机凭据文件过大")
+    return protect(data, decrypt=True)
+
+
 def credentials():
     if "BOTZONE_COOKIE" in os.environ:
         return check_cookie(os.environ["BOTZONE_COOKIE"].strip())
-    path = location()
     try:
-        if path.is_symlink() or (os.name != "nt" and path.stat().st_mode & 0o077):
-            raise AuthRequired()
-        return check_cookie(protect(path.read_bytes(), decrypt=True).decode("ascii"))
-    except (FileNotFoundError, UnicodeError):
+        return check_cookie(read_secret(location()).decode("ascii"))
+    except (OSError, ValueError):
         raise AuthRequired() from None
 
 
