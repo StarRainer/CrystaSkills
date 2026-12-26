@@ -121,6 +121,36 @@ class Recovery(unittest.TestCase):
             self.bot("repair", token)
         self.assertNotIn("SECRET", str(caught.exception.details) + str(self.pending()))
 
+    def test_public_receipt_is_actionable_even_when_the_site_goes_offline(self):
+        self.site.replies[CREATE] = dict(success=True, bot=dict(_id=BOT, opensource=True))
+        require = session.Session.require
+
+        def fail_after_post(client, account):
+            if self.site.posts:
+                raise TimeoutError()
+            return require(client, account)
+
+        with patch.object(session.Session, "require", fail_after_post):
+            result = self.interrupted(self.create)
+        for item in (result, self.pending()[0]):
+            self.assertEqual((item["status"], item["error_code"]), ("conflict", "VISIBILITY_CONFLICT"))
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_unexpected_public_source_takes_priority_over_version_drift(self):
+        detail = self.site.detail
+
+        def newer_version():
+            result = detail()
+            result["versions"].append(dict(_id=OTHER, disabled=False))
+            return dict(result, opensource=True)
+
+        with patch.object(self.site, "detail", newer_version):
+            error = self.interrupted(self.create)
+        for item in (error, self.pending()[0]):
+            self.assertEqual(item["error_code"], "VISIBILITY_CONFLICT")
+            self.assertFalse(item["repairable"])
+        self.assertEqual(len(self.site.posts), 1)
+
     def test_malformed_receipt_cannot_hide_contradictory_version(self):
         self.site.ignore_create = {"simpleio"}
         self.site.replies[CREATE] = dict(success=True, version_id=OTHER, bot=dict(_id=BOT, versions={"bad": True}))

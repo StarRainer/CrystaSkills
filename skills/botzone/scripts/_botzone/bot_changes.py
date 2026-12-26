@@ -31,7 +31,7 @@ def arguments(sub):
         write_options(cmd)
 
 
-def snapshot(html, bot_id, account):
+def snapshot(html, bot_id, account, *, expect_private=False):
     bots = inventory(html)
     rows = [b for b in bots if b["bot_id"] == bot_id]
     if len(rows) != 1:
@@ -40,6 +40,10 @@ def snapshot(html, bot_id, account):
     live = public_bot(bot_id, include_history=True)
     if live["author_id"] != account or live["bot_id"] != bot_id or live["deleted"] is not False:
         raise ValueError("目标、作者或删除状态不符")
+    if expect_private and (live["open_source"] or row["open_source"]):
+        raise Uncertain("原计划闭源，列表或详情显示公开，请立即人工核实", error_code="VISIBILITY_CONFLICT",
+                        status="conflict", differences={"open_source": dict(expected=False, actual=True)},
+                        settings_verified=False)
     if matching(bots, live["game_id"], live["name"]) != [bot_id]:
         raise ValueError("同一游戏存在重名 Bot 或目标不一致，请先核实")
     check_listing(bots, live)
@@ -116,7 +120,7 @@ def verify(client, plan, html=None):
             raise Uncertain("删除详情的历史版本与预览不一致，可能存在未备份版本，请人工核实",
                             status="conflict", phase="verify", error_code="TARGET_CONFLICT")
         return dict(removed_from_list=True, deleted=True)
-    actual = snapshot(html, plan["bot_id"], plan["account_id"])
+    actual = snapshot(html, plan["bot_id"], plan["account_id"], expect_private=not plan["after"]["open_source"])
     if "version_ids" not in plan:  # Pending edits saved by older installations.
         actual.pop("version_ids", None)
     expected = {k: plan[k] for k in actual}
@@ -124,9 +128,6 @@ def verify(client, plan, html=None):
     if actual != expected:
         differences = {k: dict(expected=v, actual=actual["settings"][k]) for k, v in plan["after"].items()
                        if actual["settings"][k] != v}
-        if not plan["after"]["open_source"] and actual["settings"]["open_source"]:
-            raise Uncertain("原计划闭源，当前详情显示公开，请立即人工核实", error_code="VISIBILITY_CONFLICT",
-                            status="conflict", differences=differences, settings_verified=False)
         code = "SETTINGS_MISMATCH" if dict(actual, settings=plan["after"]) == expected else "TARGET_CONFLICT"
         raise Uncertain("线上设置或版本与预期不符，请核对 Bot 详情", phase="verify", error_code=code,
                         status="partial" if code == "SETTINGS_MISMATCH" else "conflict",
@@ -178,7 +179,11 @@ def complete_change(client, path, state, *, html=None, submission=None):
         failure = exc if isinstance(exc, Uncertain) else Uncertain(
             "结果待确认，请按 next_command 回查，勿重试", **error_info(exc))
         info = failure.details
-        facts = {k: info[k] for k in ("differences", "settings_verified") if k in info}
+        previous = state.pop("differences", None) or state.pop("previous_differences", None)
+        state.pop("settings_verified", None)
+        if previous and "differences" not in info:
+            info["previous_differences"] = previous
+        facts = {k: info[k] for k in ("differences", "previous_differences", "settings_verified") if k in info}
         record_problem(path, state, info["status"], info["error_code"], phase, **facts)
         info.update(action=plan["action"], bot_id=plan["bot_id"], account_id=plan["account_id"],
                     phase=phase, repairable=False, next_command=recovery_command(state))

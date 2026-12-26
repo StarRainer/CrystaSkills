@@ -6,6 +6,7 @@ from contextlib import contextmanager
 
 from . import ladder_state
 from .bot_forms import setting_argument
+from .bot_receipt import conflict
 from .session import Uncertain
 from .writes import bot_directory, ensure_available, exclusive, load_state, pending_bots, persist
 
@@ -31,7 +32,10 @@ def recovery_command(state):
     command = ["bot.py", action, plan["bot_id"]]
     if action == "edit":
         field = plan["field"]
-        command.extend([field, setting_argument(field, plan["after"])])
+        value = setting_argument(field, plan["after"])
+        if value.startswith("-"):
+            return ["bot.py", action, "--reconcile", plan["bot_id"], field, "--", value]
+        command.extend([field, value])
     return command + ["--reconcile"]
 
 
@@ -72,11 +76,15 @@ def pending(client):
                        bot_id=plan["bot_id"] or state.get("observed_id") or state.get("response_id"),
                        game_id=plan["game_id"], name=plan["name"], status=state.get("status", "pending"),
                        next_command=recovery_command(state))
-            for key in ("differences", "repairable", "repair_status", "version_id", "source_verified",
+            for key in ("differences", "previous_differences", "repairable", "repair_status", "version_id", "source_verified",
                         "settings_verified", "error_code", "phase"):
                 if key in state:
                     row[key] = state[key]
-            if row.get("repairable"):
+            # A process can stop after persisting a receipt but before verifying it.
+            problem = conflict(state)
+            if problem:
+                row.update(status="conflict", error_code=problem[0], repairable=False)
+            elif row.get("repairable"):
                 row["next_command"] = ["bot.py", "repair", row["operation_id"]]
             results.append(row)
         ladder = ladder_state.unresolved(ladder_state.directory(account), account)

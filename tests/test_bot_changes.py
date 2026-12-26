@@ -330,6 +330,52 @@ class BotChanges(unittest.TestCase):
         self.assert_pending_evidence(DESCRIPTION, "conflict", "VISIBILITY_CONFLICT")
         self.assertFalse(self.public)
 
+    def test_handoff_after_interrupt_between_receipt_and_verification(self):
+        self.invoke(*DESCRIPTION)
+        self.reply["bot"] = {"opensource": True}
+        with patch.object(bot_changes, "conflict", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.invoke(*DESCRIPTION, *APPLY)
+        saved, = self.invoke("pending")["operations"]
+        self.assertEqual((saved["status"], saved["error_code"]), ("conflict", "VISIBILITY_CONFLICT"))
+        self.assertFalse(saved["repairable"])
+        self.assertEqual(len(self.posts), 1)
+
+    def test_public_detail_takes_priority_over_a_stale_private_list(self):
+        self.invoke(*DESCRIPTION)
+        self.json_filter = lambda bot: dict(bot, opensource=True) if self.posts else bot
+        item = self.assert_pending_evidence(DESCRIPTION, "conflict", "VISIBILITY_CONFLICT")
+        self.assertEqual(item["differences"]["open_source"], {"actual": True, "expected": False})
+
+    def test_recovery_command_treats_a_description_as_data(self):
+        for text in (" --help", " --draft"):
+            with self.subTest(text=text):
+                args = ("edit", BOT, "description", text)
+                self.invoke(*args)
+                self.timeout = True
+                with self.assertRaises(Uncertain):
+                    self.invoke(*args, *APPLY)
+                saved, = self.invoke("pending")["operations"]
+                verified = self.invoke(*saved["next_command"][1:])
+                self.assertTrue(verified["reconciled"])
+                self.assertEqual(verified["settings"]["description"], text.strip())
+        self.assertEqual(len(self.posts), 2)
+
+    def test_failed_reread_distinguishes_old_differences_from_live_results(self):
+        args = ("edit", BOT, "persistent", "off")
+        self.invoke(*args)
+        self.skip_write = True
+        with self.assertRaises(Uncertain) as first:
+            self.invoke(*args, *APPLY)
+        with patch.object(versions, "page", side_effect=TimeoutError()), self.assertRaises(Uncertain) as lost:
+            self.invoke(*args, "--reconcile")
+        saved, = self.invoke("pending")["operations"]
+        for item in (lost.exception.details, saved):
+            self.assertNotIn("differences", item)
+            self.assertNotIn("settings_verified", item)
+            self.assertEqual(item["previous_differences"], first.exception.details["differences"])
+            self.assertFalse(item["repairable"])
+        self.assertEqual(len(self.posts), 1)
+
     def test_ignored_setting_is_visible_to_pending_and_reconcile(self):
         args = ("edit", BOT, "persistent", "off")
         self.invoke(*args)

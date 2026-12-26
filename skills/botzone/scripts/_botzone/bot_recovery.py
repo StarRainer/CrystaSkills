@@ -55,6 +55,8 @@ def observe(client, html, path, state):
     problem = conflict(state)
     if problem:
         stop(path, state, *problem)
+    if html is None:
+        html = client.require(plan["account_id"])
     bots = inventory(html)
     matches = matching(bots, plan["game_id"], plan["name"])
     if not matches:
@@ -64,8 +66,15 @@ def observe(client, html, path, state):
         stop(path, state, "TARGET_CONFLICT", "无法唯一确认提交目标")
     bot = matches[0]
     live = public_bot(bot, include_history=True)
-    expected = dict(bot_id=bot, author_id=plan["account_id"], name=plan["name"], game_id=plan["game_id"],
-                    version=plan["expected_version"], latest_extension=plan["language"])
+    if live["bot_id"] != bot or live["author_id"] != plan["account_id"]:
+        stop(path, state, "TARGET_CONFLICT", "目标或作者不符")
+    row, = [item for item in bots if item["bot_id"] == bot]
+    if not plan["open_source"] and (live["open_source"] or row["open_source"]):
+        state.update(observed_id=bot, settings_verified=False,
+                     differences={"open_source": dict(expected=False, actual=True)})
+        stop(path, state, "VISIBILITY_CONFLICT", "原计划闭源，列表或详情显示公开，请立即人工核实")
+    expected = dict(name=plan["name"], game_id=plan["game_id"], version=plan["expected_version"],
+                    latest_extension=plan["language"])
     if any(live[k] != value for k, value in expected.items()):
         stop(path, state, "TARGET_CONFLICT", "账号、游戏、名称、语言或版本不符")
     version = live["version_id"]
@@ -75,12 +84,9 @@ def observe(client, html, path, state):
         stop(path, state, "TARGET_CONFLICT", "原版本或新版本 ID 已变化")
     state.update(observed_id=bot, version_id=version, created=True)
     persist(path, state)
-    row, = [item for item in bots if item["bot_id"] == bot]
     expected_settings = {k: plan[k] for k in (*SWITCHES, "description")}
     differences = {k: dict(expected=v, actual=live[k]) for k, v in expected_settings.items() if v != live[k]}
     state.update(differences=differences, settings_verified=not differences)
-    if not plan["open_source"] and live["open_source"]:
-        stop(path, state, "VISIBILITY_CONFLICT", "警告：原计划闭源，当前详情显示公开，请立即人工核实")
     if any(row[k] != live[k] for k in ("version", "name", "description", *SWITCHES)):
         state.update(settings_verified=False)
         stop(path, state, "LISTING_MISMATCH", "本人列表和详情不一致，无法确认设置", status="pending")
@@ -100,8 +106,6 @@ def verify_release(client, path, state, html=None, *, repair=False):
     for key in ("created", "source_verified", "settings_verified", "differences", "repairable"):
         state.pop(key, None)
     try:
-        if html is None:
-            html = client.require(state["plan"]["account_id"])
         live = observe(client, html, path, state)
     except Uncertain as exc:
         if "operation_id" in exc.details:
