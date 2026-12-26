@@ -25,15 +25,19 @@ class BoundApply(Once):
         namespace.preview_id = values[1]
 
 
+def apply_option(mode, *, bind=False):
+    if bind:
+        mode.add_argument("--apply", action=BoundApply, nargs=2, metavar=("ACCOUNT_ID", "PREVIEW_ID"),
+                          help="使用本次预览返回的账号和 preview_id 执行")
+    else:
+        mode.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="核对账号与预览后提交一次")
+
+
 def write_options(command, *, allow_dry_run=False, reconcile_group=None, bind=False):
     mode = command.add_mutually_exclusive_group()
     if allow_dry_run:
         mode.add_argument("--dry-run", action="store_true", help=argparse.SUPPRESS)
-    if bind:
-        mode.add_argument("--apply", action=BoundApply, nargs=2, metavar=("ACCOUNT_ID", "PREVIEW_ID"),
-                          help="使用本次预览返回的账号和 preview_id 提交一次")
-    else:
-        mode.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="核对账号与预览后提交一次")
+    apply_option(mode, bind=bind)
     recovery = mode if reconcile_group is None else reconcile_group
     recovery.add_argument("--reconcile", action="store_true", help="仅回查同一操作的待确认结果，不重发")
 

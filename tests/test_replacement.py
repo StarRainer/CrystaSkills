@@ -54,7 +54,7 @@ class Replacement(unittest.TestCase):
             cmd = ("storage", "upload", name, "models/v2/" + name)
             before = call(*cmd)
             self.assertTrue(before["dry_run"])
-            result = call(*cmd, "--apply", OWNER)
+            result = call(*cmd, "--apply", OWNER, before["preview_id"])
             self.assertTrue(result["uploaded"] and result["verified"])
             self.assertEqual(result["sha256"], hashlib.sha256(data).hexdigest())
         delete = call("bot", "delete", OLD)

@@ -32,7 +32,7 @@ python -X utf8 .agents/skills/botzone/scripts/storage.py verify test.txt demo/te
 
 ## 建目录、上传、复制、移动和重命名
 
-以下命令只预览。核对账号、源、目标、文件指纹和将要创建的目录。只有用户已明确授权本次远端操作时，才在原命令末尾加 `--apply ACCOUNT_ID`，填入已核实的账号 ID。账号不符时停止。
+以下命令只预览。核对账号、源、目标、文件指纹和将要创建的目录。只有用户已明确授权本次远端操作时，上传在原命令末尾加 `--apply ACCOUNT_ID PREVIEW_ID`，其余命令加 `--apply ACCOUNT_ID`。账号不符时停止。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/storage.py mkdir demo/archive
@@ -42,7 +42,7 @@ python -X utf8 .agents/skills/botzone/scripts/storage.py move demo/test.txt demo
 python -X utf8 .agents/skills/botzone/scripts/storage.py rename demo/test.txt final.txt
 ```
 
-- `upload 本地文件 远端文件` 按需创建父目录。已存在且同内容的文件会复用，内容冲突即停止。上传后自动回读校验。
+- `upload 本地文件 远端文件` 按需创建父目录。已存在且同内容的文件会复用，内容冲突即停止。上传后自动回读校验。`preview_id` 绑定账号、完整远端路径、文件 SHA-256 和复用状态。内容、路径或复用状态变了须重新预览。编号相同不能证明未上传，上传中断时先只读核验。
 - `copy` 和 `move` 的两个参数都是远端完整路径，先源后目标。`rename` 的第二个参数只填同级新名称。支持文件和整目录，包含空子目录。拒绝覆盖、合并目录或将目录移入自身。
 - 复制通过本机读取和上传，需要足够空间容纳完整副本。移动和重命名会在目标回读通过且源未变后逐项删除源。操作期间避免其他程序写入两端。中断可能留下部分副本或尚未移除的源文件，先查两端目录和内容，勿直接重试。
 

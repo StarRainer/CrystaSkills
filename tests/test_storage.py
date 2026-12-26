@@ -49,6 +49,32 @@ class AccountStorage(unittest.TestCase):
     def upload(self, *args):
         return self.invoke("upload", self.local, self.remote, *args)
 
+    def execute_upload(self, *, reuse=False):
+        token = command.upload_id(MID, self.remote, storage.metadata(self.local.read_bytes()), reuse)
+        return self.upload("--apply", MID, token)
+
+    def test_changed_content_or_destination_aborts_before_mkdir(self):
+        self.client.html.return_value = listing()
+        token = self.upload()["preview_id"]
+        self.local.write_bytes(b"HELLO")
+        with self.assertRaisesRegex(ValueError, "重新预览"):
+            self.upload("--apply", MID, token)
+        self.local.write_bytes(self.data)
+        self.remote = "demo/other.txt"
+        with self.assertRaisesRegex(ValueError, "重新预览"):
+            self.upload("--apply", MID, token)
+        self.client.fetch.assert_not_called()
+
+    def test_conflict_after_preview_is_not_an_unknown_submission(self):
+        self.remote = "test.txt"
+        self.client.html.side_effect = [listing(), listing(), listing(files=[self.remote])]
+        token = self.upload()["preview_id"]
+        with self.assertRaises(ValueError) as caught:
+            self.upload("--apply", MID, token)
+        self.assertEqual(caught.exception.details["error_code"], "DESTINATION_CHANGED")
+        self.assertFalse(caught.exception.details["uploaded"])
+        self.client.fetch.assert_not_called()
+
     def test_repeated_apply_never_replaces_the_account(self):
         with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
             cli(command, "delete", self.remote, "--apply", MID, "--apply", "f" * 24)
@@ -67,7 +93,7 @@ class AccountStorage(unittest.TestCase):
         exists = listing("demo", files=["test.txt"])
         self.client.html.side_effect = [listing(), listing(), listing("demo"), exists, exists]
         self.client.fetch.side_effect = [SUCCESS, SUCCESS] + [(self.data, {})] * 3
-        uploaded = self.upload("--apply", MID)
+        uploaded = self.upload("--apply", MID, plan["preview_id"])
         self.assertTrue(uploaded["verified"] and uploaded["uploaded"])
         self.assertFalse(plan["uploaded"] or plan["reused"] or uploaded["reused"])
         mkdir, send, read = self.client.fetch.call_args_list
@@ -95,7 +121,7 @@ class AccountStorage(unittest.TestCase):
         for args in (("usage",), ("list",), ("mkdir", "demo", "--apply", MID),
                      ("download", self.remote, self.out),
                      ("verify", self.local, self.remote),
-                     ("upload", self.local, self.remote, "--apply", MID),
+                     ("upload", self.local, self.remote, "--apply", MID, "unused"),
                      ("delete", "file", "--apply", MID),
                      ("copy", "file", "b", "--apply", MID),
                      ("move", "file", "b", "--apply", MID),
@@ -130,7 +156,7 @@ class AccountStorage(unittest.TestCase):
         self.local.write_bytes(raw)
         self.client.html.return_value = listing()
         self.client.fetch.side_effect = [SUCCESS, (raw, {})]
-        self.assertTrue(self.upload("--apply", MID)["verified"])
+        self.assertTrue(self.execute_upload()["verified"])
         write, read = self.client.fetch.call_args_list
         self.assertIn(b'name="path"\r\n\r\n\r\n', write.kwargs["data"])
         self.assertIn(self.remote.encode(), write.kwargs["data"])
@@ -144,18 +170,18 @@ class AccountStorage(unittest.TestCase):
                       [listing(folders=["demo"]), listing("demo"), listing("demo", files=["test.txt"])]):
             self.client.html.side_effect = pages
             with self.subTest(pages=pages), self.assertRaises(ValueError):
-                self.upload("--apply", MID)
+                self.execute_upload()
         self.client.fetch.assert_not_called()
 
     def test_identical_file_is_reused_and_different_content_never_overwrites(self):
         self.remote = "test.txt"
         self.client.html.return_value = listing(files=[self.remote], available=0)
         self.client.fetch.side_effect = [(self.data, {}), (b"other", {}), (b"other", {})]
-        result = self.upload("--apply", MID)
+        result = self.execute_upload(reuse=True)
         self.assertTrue(result["reused"] and result["verified"])
         self.assertEqual(result["bytes_required"], 0)
         with self.assertRaises(ValueError):
-            self.upload("--apply", MID)
+            self.execute_upload(reuse=True)
         with self.assertRaises(ValueError):
             self.invoke("verify", self.local, self.remote)
         self.assertTrue(all("data" not in c.kwargs for c in self.client.fetch.call_args_list))
@@ -165,16 +191,16 @@ class AccountStorage(unittest.TestCase):
         self.client.html.return_value = listing()
         self.client.fetch.side_effect = [SUCCESS, (b"other", {}), Uncertain()]
         with self.assertRaisesRegex(ValueError, "回读"):
-            self.upload("--apply", MID)
+            self.execute_upload()
         with self.assertRaises(Uncertain):
-            self.upload("--apply", MID)
+            self.execute_upload()
         self.assertEqual(self.client.fetch.call_count, 3)
 
     def test_receipt_distinguishes_reuse_preview_and_lost_response(self):
         self.remote = "test.txt"
         self.client.html.return_value = listing(files=[self.remote])
         self.client.fetch.return_value = (self.data, {})
-        for args in ((), ("--apply", MID)):
+        for args in ((), ("--apply", MID, self.upload()["preview_id"])):
             result = self.upload(*args)
             self.assertTrue(result["reused"] and result["verified"])
             self.assertFalse(result["uploaded"])
@@ -184,7 +210,7 @@ class AccountStorage(unittest.TestCase):
         self.client.html.return_value = listing()
         self.client.fetch.side_effect = Uncertain("timeout")
         with self.assertRaises(Uncertain) as failure:
-            self.upload("--apply", MID)
+            self.execute_upload()
         details = failure.exception.details
         self.assertIsNone(details["uploaded"])
         self.assertFalse(details["verified"])
@@ -235,6 +261,14 @@ class AccountStorage(unittest.TestCase):
         for bad in ("other", "../x", "/path", "x\\y", "x%2Fy"):
             with self.assertRaises(ValueError):
                 storage.listing(self.client, bad)
+
+    def test_each_nonempty_chunk_response_must_succeed(self):
+        for raw in (b'<pre>{"success":false}</pre>', b'\xef\xbb\xbf{"success":false}', b"<html>bad</html>"):
+            self.client.fetch.reset_mock()
+            self.client.fetch.return_value = (raw, {})
+            with patch.object(storage, "CHUNK", 4), self.assertRaises(ValueError):
+                storage.send_file(self.client, "demo", "file.bin", b"123456789")
+            self.client.fetch.assert_called_once()
 
     def test_chunk_protocol(self):
         self.client.fetch.side_effect = [(b"", {}), SUCCESS]

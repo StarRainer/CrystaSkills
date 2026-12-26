@@ -113,7 +113,7 @@ def send_file(client, directory, name, data):
                       resumableIdentifier=identifier, resumableFilename=name,
                       resumableRelativePath=name, resumableTotalChunks=chunks)
         raw, _ = client.fetch("/userfile/uploadfile", **multipart(fields, "file", name, block))
-        if last or raw.lstrip().startswith(b"{"):
+        if last or raw.strip():
             result(raw)
 
 
@@ -144,10 +144,14 @@ def create_directories(client, paths):
         post(client, "/userfile/newfolder", dict(path="/" + parent if parent else "", name=name))
 
 
-def upload_new(client, directory, name, data):
+def check_destination(client, directory, name, size):
     current = listing(client, directory)
     if name in current["entries"]:
         raise ValueError("文件状态已变化，请重新预览")
-    if len(data) > current["available_bytes"]:
+    if size > current["available_bytes"]:
         raise ValueError("存储空间不足，不会自动删除文件")
+
+
+def upload_new(client, directory, name, data):
+    check_destination(client, directory, name, len(data))
     send_file(client, directory, name, data)

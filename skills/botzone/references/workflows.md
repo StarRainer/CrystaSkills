@@ -22,7 +22,7 @@
 在提交源码或删除旧 Bot **之前** 完成以下步骤。旧版仍可能引用共享存储里的文件，使用新的路径，保留旧资源。
 
 1. 逐个预览，例如 `storage.py upload model.bin models/v2/model.bin` 和 `storage.py upload config.json models/v2/config.json`。对照项目给出的路径和摘要。程序路径 `data/models/v2/model.bin` 对应存储路径 `models/v2/model.bin`。
-2. 用户同意后分别追加 `--apply ACCOUNT_ID`。按[存储回执](storage.md)核对同一账号、完整路径、字节数、SHA-256、实际上传或复用及远端核验。已有有效回执时无需立即重复下载。
+2. 用户同意后分别追加 `--apply ACCOUNT_ID PREVIEW_ID`，每个文件使用自己的预览编号。按[存储回执](storage.md)核对同一账号、完整路径、字节数、SHA-256、实际上传或复用及远端核验。已有有效回执时无需立即重复下载。
 3. 任一文件存在冲突、账号不符或结果未知，先停止后续操作。用 `storage.py verify 本地文件 远端路径` 核实，不能覆盖旧文件或盲目重传。
 
 ## 删除后同名重建

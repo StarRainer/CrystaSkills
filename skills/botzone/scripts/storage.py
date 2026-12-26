@@ -6,12 +6,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _botzone import object_id, run, storage, storage_ops
+from _botzone import run, storage, storage_ops
 from _botzone.storage import metadata
 from _botzone.errors import Problem, error_info
 from _botzone.forms import Rejected
 from _botzone.session import Session, Uncertain
-from _botzone.writes import Once
+from _botzone.writes import apply_option
 
 
 def arguments():
@@ -44,7 +44,7 @@ def arguments():
         elif action == "delete":
             cmd.add_argument("confirmation", nargs="?", help="非空目录预览返回的确认码")
         if action in ("mkdir", "upload", "move", "copy", "rename", "delete"):
-            cmd.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="核对已授权的账号后执行")
+            apply_option(cmd, bind=action == "upload")
     args = parser.parse_args()
     if args.action == "delete" and args.confirmation and not args.apply:
         parser.error("确认码仅用于授权删除，请同时指定 --apply ACCOUNT_ID")
@@ -69,7 +69,20 @@ def mkdir(client, remote, apply):
     return dict(remote=remote, new_directories=missing, dry_run=not apply)
 
 
-def upload(client, local, remote, apply, account):
+def upload_id(account, remote, info, reused):
+    # Bind the bytes and intended destination without retaining a second copy of the file.
+    fields = (account, remote, info["sha256"], str(reused))
+    return "upload-" + hashlib.sha256("\0".join(fields).encode()).hexdigest()[:32]
+
+
+def upload(client, local, remote, apply, account, preview_id):
+    def checked_id(info, reused):
+        token = upload_id(account, remote, info, reused)
+        if apply and preview_id != token:
+            raise Problem("上传内容、账号、目标或复用状态已变化，请重新预览", error_code="PREVIEW_MISMATCH",
+                          action="upload", account_id=account, remote=remote, uploaded=False, verified=False)
+        return token
+
     directory, _, name = remote.rpartition("/")
     root, entries, missing = storage.directory_plan(client, directory)
     if entries.get(name) == "folder":
@@ -78,7 +91,7 @@ def upload(client, local, remote, apply, account):
         info = metadata(storage.file_bytes(client, remote, root["capacity"]))
         if not matches(local, info):
             raise ValueError("远端同名文件内容不同，禁止覆盖")
-        return dict(remote=remote, **info, new_directories=[], bytes_required=0,
+        return dict(remote=remote, **info, preview_id=checked_id(info, True), new_directories=[], bytes_required=0,
                     reused=True, uploaded=False, dry_run=not apply, verified=True, verification="remote_sha256")
 
     size = local.stat().st_size
@@ -89,25 +102,36 @@ def upload(client, local, remote, apply, account):
     if len(data) != size:
         raise ValueError("读取期间本地文件大小发生变化，请重新预览")
     info = metadata(data)
+    token = checked_id(info, False)
     if apply:
         stage = "mkdir"
         try:
             storage.create_directories(client, missing)
+            stage = "preflight"
+            storage.check_destination(client, directory, name, size)
             stage = "upload"
-            storage.upload_new(client, directory, name, data)
+            storage.send_file(client, directory, name, data)
             del data
             stage = "verify"
             if metadata(storage.file_bytes(client, remote, size)) != info:
                 raise Problem("回读摘要不一致", error_code="UPLOAD_MISMATCH")
-        except Rejected:
+        except Rejected as exc:
+            exc.details.update(action="upload", account_id=account, author_id=account, remote=remote,
+                               **info, phase=stage, dry_run=False, uploaded=False, reused=False, verified=False,
+                               verification="unverified")
             raise
         except (OSError, ValueError) as exc:
+            if stage == "preflight":
+                details = error_info(exc) if isinstance(exc, Problem) else {"error_code": "DESTINATION_CHANGED"}
+                raise Problem("未发送文件，请检查目录和目标文件状态", phase=stage, action="upload", remote=remote,
+                              account_id=account, author_id=account, dry_run=False, uploaded=False, reused=False,
+                              verified=False, verification="unverified", **info, **details) from None
             raise Uncertain("上传或回读未核实，请先核对目录和文件摘要，勿重发",
                             action="upload", account_id=account, author_id=account, phase=stage,
                             remote=remote, **info, **error_info(exc), dry_run=False,
                             uploaded=False if stage == "mkdir" else None, reused=None, verified=False,
                             verification="unverified", next_command=["storage.py", "verify", str(local), remote]) from None
-    return dict(remote=remote, **info, new_directories=missing, bytes_required=size,
+    return dict(remote=remote, **info, preview_id=token, new_directories=missing, bytes_required=size,
                 reused=False, uploaded=apply, dry_run=not apply, verified=apply,
                 verification="remote_sha256" if apply else "local_only")
 
@@ -149,7 +173,7 @@ def main():
     elif args.action == "mkdir":
         result = mkdir(client, args.remote, apply)
     elif args.action == "upload":
-        result = upload(client, args.local, args.remote, apply, author_id)
+        result = upload(client, args.local, args.remote, apply, author_id, getattr(args, "preview_id", None))
     elif args.action in ("download", "verify"):
         result = read_file(client, args)
     elif args.action == "delete":

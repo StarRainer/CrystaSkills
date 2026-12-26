@@ -19,7 +19,7 @@
 
 ## 安装与升级
 
-**执行参数兼容性变更**　`bot.py create`、`publish`、`repair` 以及 `ladder.py join`、`leave`、`challenge` 的执行参数为 `--apply ACCOUNT_ID PREVIEW_ID`。旧版只有账号的执行命令需要重新预览。若提交可能已经发出，先用 `bot.py pending` 和 `--reconcile` 核实，不能重新提交。其他模块保持各自的确认方式。
+**执行参数兼容性变更**　`bot.py create`、`publish`、`repair`、`storage.py upload` 以及 `ladder.py join`、`leave`、`challenge` 的执行参数为 `--apply ACCOUNT_ID PREVIEW_ID`。旧版只有账号的执行命令需要重新预览。若提交可能已经发出，先用 `bot.py pending` 和 `--reconcile` 核实，不能重新提交。其他模块保持各自的确认方式。
 
 使用 Python 3.9+，运行脚本只需标准库。各项目自行合并源码、编译和测试。创建和更新 Bot 直接使用单个源码文件。模型等资源交给存储模块单独管理。从本仓库根目录执行以下命令。
 
