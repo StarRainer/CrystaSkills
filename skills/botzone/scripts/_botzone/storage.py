@@ -1,31 +1,14 @@
-"""Account file operations shared by standalone storage and versioned releases."""
+"""Account storage listing, upload and download primitives."""
 
 import hashlib
 import re
 import secrets
 from html.parser import HTMLParser
-from pathlib import Path
 from urllib.parse import quote, unquote
 
-from .forms import mode, multipart, post, result
-from . import object_id
+from .forms import multipart, post, result
 
 CHUNK = 1024 * 1024
-
-
-def arguments(sub):
-    actions = sub.add_parser("storage", help="管理账号存储").add_subparsers(dest="operation", required=True)
-    for operation in ("usage", "list", "verify", "download", "upload"):
-        command = actions.add_parser(operation)
-        command.add_argument("--author-id", type=object_id, required=True)
-        if operation == "list":
-            command.add_argument("--path", default="", help="相对存储根目录的路径，如 demo/v2")
-        elif operation != "usage":
-            command.add_argument("folder", type=Path, help="已打包目录")
-        if operation == "upload":
-            mode(command)
-        if operation == "download":
-            command.add_argument("--out", type=Path, required=True, help="新建独立回读目录")
 
 
 class Listing(HTMLParser):
@@ -105,12 +88,6 @@ def metadata(data):
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def checked(raw, item):
-    if len(raw) != item["bytes"] or hashlib.sha256(raw).hexdigest() != item["sha256"]:
-        raise ValueError("存储内容与清单不一致，禁止覆盖，请换用新资源版本目录")
-    return raw
-
-
 def file_bytes(client, path, limit, *, download=False):
     data, headers = client.fetch("/userfiles/" + quote(remote_path(path)), limit=limit)
     length = headers.get("Content-Length")
@@ -121,25 +98,6 @@ def file_bytes(client, path, limit, *, download=False):
             and "attachment" not in headers.get("Content-Disposition", "").lower()):
         raise ValueError("返回了网页，请核对文件路径和登录状态")
     return data
-
-
-def fetch(client, item):
-    path = item["path"].removeprefix("data/")
-    return checked(file_bytes(client, path, item["bytes"]), item)
-
-
-def readback(client, manifest, out=None):
-    items = manifest.get("storage")
-    if not items:
-        raise ValueError("此提交包没有存储资源")
-    files = [(Path(item["path"]).name, fetch(client, item)) for item in items]
-    if out is not None:
-        out.mkdir(parents=True, exist_ok=False)
-        for name, data in files:
-            with (out / name).open("xb") as f:
-                f.write(data)
-    return dict(downloads_match=True, download_status="complete", content_matches=True,
-                files_verified=[name for name, _ in files])
 
 
 def send_file(client, directory, name, data):
@@ -193,30 +151,3 @@ def upload_new(client, directory, name, data):
     if len(data) > current["available_bytes"]:
         raise ValueError("存储空间不足，不会自动删除文件")
     send_file(client, directory, name, data)
-
-
-def upload(client, folder, manifest, apply):
-    items = manifest.get("storage")
-    if not items:
-        raise ValueError("此提交包没有存储资源")
-    directory = items[0]["path"].removeprefix("data/").rpartition("/")[0]
-    root, entries, create = directory_plan(client, directory)
-    pending = {}
-    for item in items:
-        name = Path(item["path"]).name
-        if name not in entries:
-            pending[name] = checked((folder / item["path"]).read_bytes(), item)
-        elif entries[name] == "file":
-            fetch(client, item)
-        else:
-            raise ValueError("存储文件与已有目录冲突")
-    needed = sum(map(len, pending.values()))
-    if needed > root["available_bytes"]:
-        raise ValueError("存储空间不足，不会自动删除文件")
-    plan = dict(directory=directory, new_files=list(pending), bytes_required=needed, dry_run=not apply)
-    if apply:
-        create_directories(client, create)
-        for name, data in pending.items():
-            upload_new(client, directory, name, data)
-        plan.update(readback(client, manifest))
-    return plan

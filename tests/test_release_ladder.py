@@ -1,15 +1,14 @@
-"""Offline end-to-end checks for release evidence and ladder monitoring."""
+"""Offline end-to-end checks for version metadata and ladder monitoring."""
 
 import json
 import unittest
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from test_botzone import BOT, GAME, MID, VER, cli, deploy, item, matches, skill
+from test_botzone import BOT, GAME, MID, VER, cli, item, matches, skill
 from _botzone import RankingPage, get, ladder, leaderboard, matchlist, versions
 
 ladder_cli = skill("ladder")
@@ -36,64 +35,6 @@ def replay():
     p = dict(seat=0, actions=3, name="[Author]Demo", verdicts={"OK": 3}, max_ms=700,
              player_id=None, account_id=OWNER, score=2)
     return dict(players=[p, dict(p, seat=1, score=0)])
-
-
-class ReleaseTests(unittest.TestCase):
-    def test_legacy_smoke(self):
-        old = dict(persistent=True, simple_io=True, project=True, description="♪", checks="compiled+opening")
-        self.assertFalse(deploy.preflight(old)["ready_to_submit"])
-        self.assertFalse(deploy.preflight(dict(old, project=False, checks="compiled"))["ready_to_submit"])
-        old["checks"] = "compiled+persistent"
-        self.assertTrue(deploy.preflight(old)["ready_to_submit"])
-        old["storage"] = ["asset"]
-        self.assertFalse(deploy.preflight(old)["ready_to_submit"])
-
-    def test_inherit_pinned_metadata_and_block_drift(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            src, old, new = root / "src.py", root / "v0", root / "v1"
-            src.write_text("print(1)", encoding="utf8")
-            cli(deploy, "prepare", "--source", src, "--checked", "--language", "py36", "--name", "Demo", "--description", "♪",
-                "--simple-io", "--game", "Amazons", "--out", old)
-            args = ["prepare", "--source", src, "--checked", "--from-release", old, "--out", new]
-            with self.assertRaises(ValueError):
-                cli(deploy, *args)
-            cli(deploy, "record", old, "--bot-id", BOT, "--version", 0, "--version-id", VER)
-            for extra in (["--bot-id", OTHER], ["--visibility", "public"], ["--description", "wrong"]):
-                with self.assertRaises(ValueError):
-                    cli(deploy, *args, *extra)
-            result = cli(deploy, *args)
-            self.assertEqual((result["bot_id"], result["base_version_id"], result["description"],
-                              result["visibility"]), (BOT, VER, "♪", "private"))
-            remote = current(persistent=False, latest_extension="py36")
-            with patch.object(deploy, "public_bot", return_value=remote):
-                self.assertTrue(cli(deploy, "audit", new, "--author-id", OWNER)["ready_for_update"])
-                remote["version_id"] = OTHER
-                self.assertFalse(cli(deploy, "audit", new, "--author-id", OWNER)["ready_for_update"])
-            with self.assertRaises(ValueError):
-                cli(deploy, "record", new, "--bot-id", BOT, "--version", 1, "--version-id", VER)
-
-    def test_numbered_config_and_pending(self):
-        with TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            other = folder / "other"
-            other.mkdir()
-            (folder / "search.cfg").write_bytes(b"abc")
-            manifest = dict(storage=deploy.describe_assets({"search.cfg": b"abc"}))
-            for name in ("search (2).cfg", "search.cfg.part"):
-                (other / name).write_bytes(b"abc")
-                result = deploy.verify_downloads(folder, other, manifest, {"search.cfg": name})
-                self.assertEqual(result["downloads_match"], name.endswith(".cfg"))
-            with self.assertRaises(ValueError):
-                deploy.verify_downloads(folder, other, manifest, {"search.cfg": "../search.cfg"})
-            (other / "search.cfg.part").unlink()
-            (other / "search.cfg").write_bytes(b"abc")
-            with self.assertRaises(ValueError):
-                deploy.verify_downloads(folder, other, manifest, {})
-            (other / "search (2).cfg").unlink()
-            (other / "search (1).cfg.crdownload").write_bytes(b"x")
-            with self.assertRaises(ValueError):
-                deploy.verify_downloads(folder, other, manifest, {})
 
 
 class PublicTests(unittest.TestCase):
@@ -155,24 +96,6 @@ class PublicTests(unittest.TestCase):
         self.assertTrue(result["malformed_identity"])
         self.assertTrue(result["judge_error"])
 
-    def test_update_visibility_and_description(self):
-        args = SimpleNamespace(folder=None, author_id=OWNER, selftest=None)
-        settings = dict(current(), visibility="unchanged", language="rs", download_status="complete",
-                        ready_to_submit=True, game="amazons", description="updated")
-        with patch.object(deploy, "release_status", return_value={"created": False}), \
-                patch.object(deploy, "public_bot", return_value=current()):
-            result = deploy.audit(args, settings)
-            self.assertFalse(result["ready_for_update"])
-            self.assertIn("visibility_unpinned", result["conflicts"])
-            self.assertIn("base_version_missing", result["conflicts"])
-            settings.update(visibility="private", base_version_id=VER)
-            result = deploy.audit(args, settings)
-            self.assertTrue(result["ready_for_update"])
-            self.assertTrue(result["description_change"])
-            self.assertEqual((result["phase"], result["downloads"]), ("before_update", "complete"))
-            settings.update(visibility="public")
-            self.assertFalse(deploy.audit(args, settings)["ready_for_update"])
-
     def test_selfplay_not_two_results(self):
         player = f"""<div class="matchresult"><a href="/game/ranklist/{GAME}/{BOT}"></a>
             <span class="botname">Demo</span><span class="version">0</span><span class="score">1</span></div>"""
@@ -181,33 +104,6 @@ class PublicTests(unittest.TestCase):
             info = cli(matches, "list", "--bot", BOT)
             self.assertEqual(info["two_player_results"], [])
             self.assertEqual(info["selfplay_count"], 1)
-
-    def test_audit_requires_both_seats_and_clean_actions(self):
-        record = dict(created=True, bot_id=BOT, version=0, version_id=VER)
-        settings = dict(current(), visibility="private", language="rs", download_status="complete",
-                        ready_to_submit=True)
-        args = SimpleNamespace(folder=None, author_id=OWNER, selftest=MID, pages=1, before=None)
-        data, proof = row(True), replay()
-        with patch.object(deploy, "release_status", return_value=record), \
-                patch.object(deploy, "public_bot", return_value=current()), \
-                patch.object(deploy, "for_version", return_value={"matches": [data]}), \
-                patch.object(matchlist, "analyze", return_value=proof), patch.object(matchlist, "page"):
-            result = deploy.audit(args, settings)
-            self.assertEqual(result["runtime"], "passed")
-            self.assertFalse(result["ready_for_update"])
-            self.assertEqual(result["compilation_evidence"], "inferred_from_play")
-            proof["judge_error"] = True
-            self.assertEqual(deploy.audit(args, settings)["runtime"], "failed")
-            proof["judge_error"] = False
-            proof["players"][1]["verdicts"] = {"TLE": 1}
-            self.assertEqual(deploy.audit(args, settings)["runtime"], "failed")
-            data["players"][1]["version"] = 2
-            with self.assertRaises(ValueError):
-                deploy.audit(args, settings)
-            args.selftest = None
-            args.author_id = OTHER
-            self.assertIn("author_id", deploy.audit(args, settings)["conflicts"])
-
 
 class LadderTests(unittest.TestCase):
     def test_watch_resume_dedup_and_manual_classification(self):

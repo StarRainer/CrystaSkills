@@ -47,7 +47,7 @@ def find_version(info, query):
     raise ValueError(f"未找到版本 {query!r}")
 
 
-def public_bot(bot_id):
+def public_bot(bot_id, *, include_history=False):
     """Only expose the fields explicitly selected by parse_versions."""
     if not re.fullmatch(ID, bot_id):
         raise ValueError("需要完整 Bot ID")
@@ -57,5 +57,7 @@ def public_bot(bot_id):
             or any(type(info[k]) is not bool for k in ("ranked", "simple_io", "persistent", "open_source"))
             or type(info["score"]) not in (int, float) or not math.isfinite(info["score"])):
         raise ValueError("Bot 元数据不完整或已删除，无法核实线上状态")
+    if include_history:
+        info["history"] = [(v["version_id"], v["disabled"]) for v in info["versions"]]
     latest = info.pop("versions")[-1]
     return dict(info, version=latest["version"], version_id=latest["version_id"], disabled=latest["disabled"])

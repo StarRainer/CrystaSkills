@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, quote
 
-from test_botzone import MID, cli, deploy, skill
+from test_botzone import MID, cli, skill
 from _botzone import forms, storage
 from _botzone.session import Session, Uncertain
 
@@ -177,23 +177,6 @@ class AccountStorage(unittest.TestCase):
             self.invoke("download", self.remote, self.local)
         self.assertEqual(self.local.read_bytes(), self.data)
 
-    def test_existing_release_commands_still_verify_the_manifest(self):
-        asset = "data/demo/test.txt"
-        source = b"fn main() {}"
-        (self.root / "demo.rs").write_bytes(source)
-        deploy.write_assets(self.root, {asset: self.data})
-        deploy.write_json(self.root / "build.json", dict(
-            artifact="demo.rs", language="rs", game="DemoGame", checked=True, simple_io=True, persistent=False,
-            bytes=len(source), sha256=deploy.digest(source), storage=deploy.describe_assets({asset: self.data})))
-        release = self.root / "release"
-        cli(deploy, "prepare", "--bundle", self.root, "--name", "Demo", "--out", release)
-        self.client.fetch.return_value = (self.data, {})
-        with patch.object(deploy, "Session", return_value=self.client):
-            result = cli(deploy, "storage", "verify", release, "--author-id", MID)
-        self.assertTrue(result["downloads_match"])
-        self.client.require.assert_called_once_with(MID)
-        self.client.fetch.assert_called_once_with("/userfiles/demo/test.txt", limit=len(self.data))
-
     def test_paths_and_explicit_write_flag(self):
         for bad in ("", ".", "..", "/a", "a/", "a//b", "a/../b", "a\\b", "%2e", "C:/x", "a?b", "a#b",
                     'a"b', "a\nb"):
@@ -209,3 +192,26 @@ class AccountStorage(unittest.TestCase):
                 self.upload(*options)
         self.client.identity.assert_not_called()
         self.client.require.assert_not_called()
+
+    def test_listing_requires_real_path_and_quota(self):
+        self.client.html.return_value = """
+        <a href="/userfiles"><span class="glyphicon-folder-open"></span></a>
+        <input name="path" value="/amazons"><span id="lblFolderSize">4</span><span id="lblMaxSize">80</span>
+        <a href="/userfiles/amazons/demo"><span class="glyphicon glyphicon-folder-open"></span></a>
+        <a href="/userfiles/amazons/demo.bin"><span class="glyphicon glyphicon-file"></span></a>"""
+        value = storage.listing(self.client, "amazons")
+        self.assertEqual(value["available_bytes"], 76)
+        self.assertEqual(value["entries"], {"demo": "folder", "demo.bin": "file"})
+        for bad in ("other", "../x", "/path", "x\\y", "x%2Fy"):
+            with self.assertRaises(ValueError):
+                storage.listing(self.client, bad)
+
+    def test_chunk_protocol(self):
+        self.client.fetch.side_effect = [(b"", {}), SUCCESS]
+        with patch.object(storage, "CHUNK", 4):
+            storage.send_file(self.client, "amazons/demo", "model.bin", b"123456789")
+        first, last = self.client.fetch.call_args_list
+        self.assertIn(b'1234\r\n', first.kwargs["data"])
+        self.assertIn(b'56789\r\n', last.kwargs["data"])
+        self.assertIn(b'name="resumableChunkNumber"\r\n\r\n2', last.kwargs["data"])
+        self.assertIn(b'name="path"\r\n\r\n/amazons/demo', last.kwargs["data"])
