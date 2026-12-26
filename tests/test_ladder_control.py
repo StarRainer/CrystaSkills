@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from cli_helpers import BOT, GAME, MID, VER, cli, skill
-from _botzone import ladder_control as control, ladder_state, session
+from cli_helpers import BOT, GAME, MID, VER, cli, isolated_profile, skill
+from _botzone import ladder_control as control, ladder_state
 from _botzone.forms import Rejected
 from _botzone.session import Uncertain
 
@@ -30,9 +30,7 @@ class LadderControl(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
-        ctx = patch.object(session, "location", return_value=self.base / "session")
-        ctx.start()
-        self.addCleanup(ctx.stop)
+        self.enterContext(isolated_profile(self.base))
         ctx = patch.object(ladder_state, "directory", return_value=self.base)
         ctx.start()
         self.addCleanup(ctx.stop)

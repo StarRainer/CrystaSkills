@@ -47,6 +47,19 @@ def interactive():
         return False
 
 
+def profile_redirected():
+    """Recognize the Windows host's temporary profile marker without probing other profiles."""
+    return os.name == "nt" and "#!sandbox." in os.environ.get("LOCALAPPDATA", "").lower()
+
+
+def require_persistent_profile():
+    if profile_redirected():
+        raise Problem("Windows redirected the application data directory. Use the original persistent profile "
+                      "through the host's approval flow. Verify prior operations before signing in or retrying.",
+                      error_code="WINDOWS_PROFILE_REDIRECTED", phase="environment",
+                      profile_redirected=True, persistent_profile_required=True)
+
+
 def location():
     if os.name == "nt":
         return Path(os.environ["LOCALAPPDATA"]) / "CrystaSkills" / "botzone.dpapi"
@@ -92,6 +105,8 @@ def check_secret_directory(folder):
 
 
 def account_directory(scope, account):
+    # An external cookie cannot restore the original locks, previews or pending records.
+    require_persistent_profile()
     # parents=True would create the state root with the user's default group permissions.
     root = location().parent
     for folder in (root, root / scope, root / scope / account):
@@ -144,6 +159,7 @@ def read_secret(path):
 def credentials():
     if "BOTZONE_COOKIE" in os.environ:
         return check_cookie(os.environ["BOTZONE_COOKIE"].strip())
+    require_persistent_profile()
     try:
         return check_cookie(read_secret(location()).decode("ascii"))
     except (OSError, ValueError):

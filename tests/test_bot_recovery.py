@@ -7,9 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from cli_helpers import cli, skill
+from cli_helpers import cli, isolated_profile, skill
 from bot_site import BOT, GAME, OTHER, OWNER, VERSION, Site
-from _botzone import ladder_state, session, writes
+from _botzone import session, writes
 from _botzone.session import Uncertain
 
 bot_cli = skill("bot")
@@ -27,9 +27,8 @@ class Recovery(unittest.TestCase):
         self.file = self.base / "player.rs"
         self.site = Site()
         self.file.write_bytes(self.site.source)
-        for mock in (patch.object(session, "location", return_value=self.base / "state" / "session"),
-                     patch.object(ladder_state, "temporary_profile", return_value=False),
-                     patch.dict(os.environ, {"BOTZONE_COOKIE": "offline=demo"}),
+        self.enterContext(isolated_profile(self.base / "state"))
+        for mock in (patch.dict(os.environ, {"BOTZONE_COOKIE": "offline=demo"}),
                      patch("urllib.request.OpenerDirector.open", side_effect=self.site.open),
                      patch("socket.socket.connect", side_effect=AssertionError("offline only")),
                      patch("time.sleep")):
@@ -101,10 +100,11 @@ class Recovery(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.bot("edit", BOT, "description", "new")
         self.site.versions = []
-        with patch.object(ladder_state, "temporary_profile", return_value=True):
+        with patch.object(session, "profile_redirected", return_value=True):
             for cmd in (self.create, ("check", *self.create[1:])):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(session.Problem) as error:
                     self.bot(*cmd)
+                self.assertEqual(error.exception.details["error_code"], "WINDOWS_PROFILE_REDIRECTED")
         self.assertFalse(self.site.posts)
 
     def test_explicit_description_cannot_hide_a_concurrent_change(self):

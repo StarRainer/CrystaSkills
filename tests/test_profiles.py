@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
-from cli_helpers import BOT, GAME, cli, skill
+from cli_helpers import BOT, GAME, cli, isolated_profile, skill
 from _botzone import profiles, session
 from _botzone.forms import Rejected
 
@@ -48,8 +48,8 @@ class Profiles(unittest.TestCase):
         self.client.fetch.return_value = (b'{"success":true}', {})
         self.page = Mock(return_value=card())
         self.images = Mock(return_value=(png(1, 1), {}))
-        for ctx in (patch.object(session, "location", return_value=self.folder / "session"),
-                    patch.object(session, "Session", return_value=self.client),
+        self.enterContext(isolated_profile(self.folder))
+        for ctx in (patch.object(session, "Session", return_value=self.client),
                     patch.object(profiles, "page", self.page), patch.object(profiles, "get", self.images)):
             ctx.start()
             self.addCleanup(ctx.stop)

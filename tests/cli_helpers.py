@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+from contextlib import contextmanager
 from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +13,14 @@ BOT = "a" * 24
 GAME = "b" * 24
 VER = "c" * 24
 MID = "d" * 24
+
+
+@contextmanager
+def isolated_profile(folder):
+    """Keep offline session files and profile detection independent of the host running the tests."""
+    with patch("_botzone.session.location", return_value=folder / "session"), \
+            patch("_botzone.session.profile_redirected", return_value=False):
+        yield
 
 
 def skill(name):

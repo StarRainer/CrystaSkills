@@ -27,7 +27,7 @@
 
 **1. 在终端确认 Python 能运行。** 需要 Python 3.12 或更高版本，运行时只用标准库。Linux 和 macOS 可试 `python3 --version`，Windows 可试 `py -3.12 --version` 或 `python --version`。下文的 `python3` 都换成你刚验证过的命令。
 
-如果只跳出应用商店或找不到命令，可以在 PowerShell 中用完整路径检查版本，例如 `& "E:\Program Files\Python312\python.exe" --version`。请换成实际安装路径。尚未安装时可从 [Python 官网](https://www.python.org/downloads/) 获取。
+如果 Windows 打开应用商店、找不到命令或提示无法访问文件，先按[PowerShell 解释器检查](skills/botzone/references/usage.md#windows-与-codex)试试已有的 Python 和 Codex 自带的运行环境。都不可用时再从 [Python 官网](https://www.python.org/downloads/) 安装。
 
 **2. 取得 CrystaSkills。** 如果已经下载，直接进入包含 `install.py` 的目录。首次下载可在终端运行以下命令，也可以在 GitHub 选择 **Code → Download ZIP**，解压后进入该目录。
 

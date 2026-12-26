@@ -23,7 +23,7 @@ def arguments():
                                  "Passwords are never saved.")
     sub = cli.add_subparsers(dest="action", required=True)
     sub.add_parser("login", help="Sign in and save the verified session")
-    sub.add_parser("status", help="Check local session settings offline")
+    sub.add_parser("status", help="Check local session settings and profile redirection offline")
     sub.add_parser("whoami", help="Verify the signed-in account online")
     sub.add_parser("logout", help="Remove the local session without affecting other clients")
     return cli.parse_args()
@@ -32,10 +32,16 @@ def arguments():
 def main():
     action = arguments().action
     external = "BOTZONE_COOKIE" in os.environ
+    if action == "status":
+        return dict(saved=session.location().is_file(), external=external, authenticated=None,
+                    profile_redirected=session.profile_redirected())
+    if action == "whoami":
+        return Session().identity()
+
+    session.require_persistent_profile()
     if action == "logout":
         session.location().unlink(missing_ok=True)
-    if action in ("status", "logout"):
-        return {"saved": session.location().is_file(), "external": external, "authenticated": None}
+        return dict(saved=session.location().is_file(), external=external, authenticated=None)
     if action == "login":
         if external:
             raise ValueError("BOTZONE_COOKIE takes precedence. Unset it in this terminal before signing in.")
@@ -51,7 +57,6 @@ def main():
         if not email or not password:
             raise AuthRequired()
         return login(email, password)
-    return Session().identity()
 
 
 if __name__ == "__main__":

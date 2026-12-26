@@ -31,7 +31,7 @@ def main():
     with patch("socket.socket.connect", side_effect=AssertionError("offline only")), \
             patch("urllib.request.OpenerDirector.open", side_effect=site.open), patch("time.sleep"), \
             patch("_botzone.session.location", return_value=work / "session"), \
-            patch("_botzone.ladder_state.temporary_profile", return_value=False):
+            patch("_botzone.session.profile_redirected", return_value=False):
         try:
             runpy.run_path(str(script), run_name="__main__")
         finally:

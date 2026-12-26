@@ -9,8 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from cli_helpers import BOT, GAME, MID, VER, cli, headers, skill
-from _botzone import bot_recovery, forms, ladder_state, publish, session
+from cli_helpers import BOT, GAME, MID, VER, cli, headers, isolated_profile, skill
+from _botzone import bot_recovery, forms, publish, session
 from _botzone.session import Uncertain
 
 bot_cli = skill("bot")
@@ -53,9 +53,8 @@ class PublishTests(unittest.TestCase):
         self.client.html.return_value = FORM
         self.client.identity.return_value = {"account_id": MID}
         self.client.require.return_value = FORM
-        self.stub(session, "location", return_value=self.root / "state" / "session")
+        self.enterContext(isolated_profile(self.root / "state"))
         self.stub(session, "Session", return_value=self.client)
-        self.stub(ladder_state, "temporary_profile", return_value=False)
         self.live = self.stub(publish, "public_bot", return_value=LIVE)
         self.stub(bot_recovery, "public_bot", side_effect=self.live)
 

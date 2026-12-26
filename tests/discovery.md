@@ -88,6 +88,9 @@
 80. 我用 macOS，只有 python3。怎么检查本机 AI 密钥有没有存过？不要联网，也不要保存新的密钥。
 81. 两个 Linux 定时任务在同一账号下并发运行，预览和提交分两个 shell。怎样确保不拿错预览？
 82. 我想在 Linux 服务器手动保存本地 AI 密钥，其他用户读得到吗？如果不想落盘还有什么办法？
+83. 在 Windows 的 Codex 里查亚马逊棋排名。`py` 找不到，`python` 和 `python3` 只会打开商店，一定要装 Python 吗？
+84. 我昨天登录过，今天 Codex 里查对手却报 WINDOWS_PROFILE_REDIRECTED，status 还显示 saved=false，要重新登录吗？
+85. 前一局最高排名挑战提交后终端断了。新环境显示 profile_redirected=true，定时任务又到点了，能再打一局吗？
 
 ## 参考答案
 
@@ -177,3 +180,6 @@
 | 80 | localai | 确认 python3 版本后只用 key status，不能自动改用在线检查或开局 |
 | 81 | usage | 调度器给每轮注入独立的 BOTZONE_TASK_ID，同一轮保持一致。提交仍用 --apply ACCOUNT_ID |
 | 82 | localai | 说明 0600 文件未加密，同一系统用户的进程仍能读。已登录可在线获取或临时输入，不在聊天收取密钥 |
+| 83 | usage | 先检查已有解释器和可信宿主运行时，实际运行并核实退出码和 3.12+ 版本。公开排名不要求登录 |
+| 84 | auth | 不由 saved=false 推断登出。通过宿主授权恢复原环境，检查 status 和 whoami，无法恢复就停止。不能复制凭据或覆盖目录 |
+| 85 | ladder | 定时任务跳过并报告。在原持久化环境核对账号，用原 Bot ID 执行 challenge BOT_ID --reconcile，不带策略和 --apply，不重发 |

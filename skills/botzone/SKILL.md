@@ -11,6 +11,8 @@ Bot 是放在 Botzone 上参赛的程序。查游戏、公开排名或回放可�
 
 从安装了 Skill 的项目根目录运行脚本。路径、Python 版本和各类编号见[运行环境与 ID](references/usage.md)。先读符合当前任务的指南。
 
+Windows 找不到 Python，或已登录却看不到会话时，先看 [Windows 与 Codex](references/usage.md#windows-与-codex)。若 `auth.py status` 返回 `profile_redirected=true`，先恢复原用户环境，别急着重新登录。
+
 | 用户要做什么 | 从这里开始 |
 | --- | --- |
 | 找游戏、查人数、规则、交互格式、样例或游戏裁判源码 | [游戏资料](references/game.md) |
