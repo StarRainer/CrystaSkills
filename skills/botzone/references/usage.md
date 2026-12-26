@@ -9,7 +9,7 @@
 | `VERSION_ID` | 某一版的复制 ID。榜单条目用 `copy_id`，单个 Bot 在榜版用 `ranked_version_id`，最新提交用 `version_id` |
 | `MATCH_ID` | 回放网址中 `/match/` 后的 ID。`MATCH_ID_2` 代表另一局 |
 
-以上 ID 均为 24 位小写十六进制字符串。数字版本号 `version` 从 0 开始。例如查 v3 的对局用 `list --version 3`，核对某次发版用该版的复制 ID。
+以上 ID 均为 24 位小写十六进制字符串。数字版本号 `version` 从 0 开始。例如查 v3 的对局用 `matches.py list bot BOT_ID --version 3`，核对某次发版用该版的复制 ID。
 
 ## Windows 找不到 Python
 

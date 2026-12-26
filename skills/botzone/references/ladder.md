@@ -24,7 +24,7 @@ python -X utf8 .agents/skills/botzone/scripts/ladder.py status BOT_ID
 
 - 直接填游戏中文名、英文名或 ID。若提示多个候选，先核对完整游戏名再查询。`board` 默认前 10 名，也可同时给出起止名次，包含两端。报告游戏、查询时间、名次和实际返回数量。查前百中的开源选手，先取 1 到 100 名，再筛 `open_source=true`。未知值保留。每行的 `copy_id` 对应在榜版本。
 - `status` 显示参赛状态 `ranked`、名次 `rank` 和积分 `score`。未上榜时名次为空。`latest_on_ladder` 表示最新提交是否在榜。若为旧版参赛，分别报告 `version` 和 `ranked_version`。核对某次发版时，将回执与 `ranked_version_id` 对照，必要时查 [Bot 版本](bot.md)。两种版本的复制 ID 和版本号由脚本核实。
-- 查在榜版战绩，给[公开对局列表](matches.md)的 `list --version` 传数字 `ranked_version`。给[本机对战](localai.md)选人时提供 `bot_id`，线上对手使用最新提交。
+- 查在榜版战绩，给[公开对局列表](matches.md)的 `list bot BOT_ID --version` 传数字 `ranked_version`。给[本机对战](localai.md)选人时提供 `bot_id`，线上对手使用最新提交。
 
 问“排在我的 Bot 前一名的是谁”先查 `status`。假如自己排第 31 名，就只查第 30 名。
 
@@ -108,7 +108,7 @@ python -X utf8 .agents/skills/botzone/scripts/ladder.py history BOT_ID
 
 只查本人管理页列出的近期天梯对局。按 `matches` 中的日期、双方选手、版本、比分和回放链接展示，`seat` 和 `result` 从本人角度给出。只有链接或无法判定的赛果保留未知。平台展示数量有限，缺席不能证明某局未计分。
 
-普通历史对局、指定回放、逐手超时和汇总交给[对局模块](matches.md)。旧版积分记录用 `matches.py report --ladder 目录` 离线读取。
+普通历史对局、指定回放、逐手超时和下载交给[对局数据](matches.md)。
 
 ## 异常恢复
 

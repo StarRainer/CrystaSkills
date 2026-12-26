@@ -9,7 +9,8 @@ LEGACY = ("ranking", "ladder", "matches", "localai", "history", "deploy")
 COMMANDS = ("auth", "storage", "ladder", "matches", "localai", "bot")
 RETIRED = ("scripts/history.py", "scripts/deploy.py", "references/history.md",
            "references/deploy.md", "references/publish.md", "scripts/ranking.py",
-           "scripts/doctor.py", "scripts/ladder.ps1", "references/ranking.md", "references/doctor.md")
+           "scripts/doctor.py", "scripts/ladder.ps1", "references/ranking.md", "references/doctor.md",
+           "scripts/_botzone/report.py", "scripts/_botzone/series.py", "scripts/_botzone/ladder.py")
 
 
 def local(path):

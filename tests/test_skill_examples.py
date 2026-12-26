@@ -74,7 +74,14 @@ class SkillExamples(unittest.TestCase):
         self.assertTrue(all(not hasattr(a, "version_id") for a in examples))
         for action in ("opponents", "challenge"):
             self.assertTrue({"highest", IDS["BOT_ID_2"]} <= {a.choice for a in examples if a.action == action})
-        self.assertTrue(any(a.action == "report" and a.ladder for a in self.commands["matches.py"]))
+
+    def test_match_examples_cover_data_access(self):
+        examples = self.commands["matches.py"]
+        self.assertEqual({a.action for a in examples}, {"list", "detail", "download"})
+        self.assertEqual({a.scope for a in examples if a.action == "list"}, {None, "game", "bot"})
+        self.assertTrue(any(a.action == "list" and a.scope == "bot" and a.version == 0 for a in examples))
+        self.assertTrue(any(a.action == "list" and a.before for a in examples))
+        self.assertEqual({len(a.ids) for a in examples if a.action == "download"}, {1, 2})
 
     def test_account_write_examples_only_preview(self):
         cases = [a for a in self.commands["ladder.py"]

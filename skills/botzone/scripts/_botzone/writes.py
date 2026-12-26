@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import os
+from contextlib import contextmanager
 
 from . import object_id, session
 
@@ -20,6 +22,23 @@ def write_options(command, *, allow_dry_run=False, reconcile_group=None):
     mode.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="核对账号与预览后提交一次")
     recovery = mode if reconcile_group is None else reconcile_group
     recovery.add_argument("--reconcile", action="store_true", help="仅回查同一操作的待确认结果，不重发")
+
+
+@contextmanager
+def exclusive(folder):
+    """OS lock released on process exit, including an interrupted console."""
+    with (folder / ".lock").open("a+b") as stream:
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise ValueError("已有其他进程正在操作此目录") from None
+        yield
 
 
 def bot_directory(account):

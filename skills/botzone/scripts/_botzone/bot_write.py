@@ -4,8 +4,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 
-from .writes import bot_directory, load_state
-from .series import exclusive
+from .writes import bot_directory, exclusive, load_state
 from .session import Uncertain
 
 

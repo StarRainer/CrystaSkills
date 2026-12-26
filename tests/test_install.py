@@ -63,7 +63,8 @@ class InstallTests(unittest.TestCase):
 
     def test_upgrade_retires_only_known_bot_files_and_keeps_backup(self):
         self.assertTrue({"scripts/ranking.py", "scripts/doctor.py", "scripts/ladder.ps1",
-                         "references/ranking.md", "references/doctor.md"} <= set(RETIRED))
+                         "references/ranking.md", "references/doctor.md", "scripts/_botzone/report.py",
+                         "scripts/_botzone/series.py", "scripts/_botzone/ladder.py"} <= set(RETIRED))
         for name in (*RETIRED, "references/local-notes.md"):
             path = self.target / name
             path.parent.mkdir(parents=True, exist_ok=True)

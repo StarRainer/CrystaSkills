@@ -1,20 +1,29 @@
 """Serialize ladder operations per account and preserve pending requests across restarts."""
 
 import json
+import os
 import re
 from contextlib import contextmanager, nullcontext
 
-from . import ID
+from . import ID, timestamp
 from .manual import temporary_profile
-from .series import exclusive
 from .session import Uncertain, location
-from .writes import bot_directory, load_state, save_state
+from .writes import bot_directory, exclusive, load_state, save_state
 
 
 def directory(account):
     if temporary_profile():
         raise ValueError("Windows 用户目录已重定向，请使用能持久保存会话和挑战记录的原环境。")
     return location().parent.resolve() / "ladder" / account
+
+
+def append(folder, event, **fields):
+    row = dict(event=event, utc=timestamp(), **fields)
+    with (folder / "events.jsonl").open("a", encoding="utf8") as stream:
+        stream.write(json.dumps(row, ensure_ascii=True, allow_nan=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    return row
 
 
 def records(folder):

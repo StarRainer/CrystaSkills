@@ -89,11 +89,11 @@ def page(path, private=False, *, timeout=20):
     return get(path, private, timeout=timeout)[0].decode("utf-8-sig")
 
 
-def run(entry):
+def run(entry, *, failed=None):
     try:
         result = entry()
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         print(f"Botzone 操作失败：{exc}", file=sys.stderr)
         return 1
-    return 0
+    return int(bool(failed and failed(result)))

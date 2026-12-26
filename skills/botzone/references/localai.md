@@ -49,7 +49,7 @@ python -X utf8 .agents/skills/botzone/scripts/localai.py play Ataxx ./ataxx json
 - 多账号或用户指定账号时先运行 `key check`，核对 `login_account`、`account_id` 和 `key_source`。账号不符合用户要求时不开局。`play` 自己也会重新核对，开局前显示账号和来源，最终结果包含相同字段。
 - 创建后终端立即显示对局链接和本机席位。首手后显示普通或常驻。结束时标准输出是一条 JSON，含 `match_id`、`url`、`seat`、`players`、`scores`、`rank`、本机决策次数 `turns` 和平均本机耗时 `average_ms`。
 - `scores` 与玩家列表顺序一致。双人比较分数得到 `win`、`loss` 或 `draw`。多人返回 `finished`，按分数从高到低给出本机名次，同分并列，不推断队伍胜负。平台中止为 `aborted`。
-- 对局信息仅在内存中使用。结束或中断后凭链接核实，或用 [matches.py replay](matches.md) 查回放。`play` 不建本地记录目录，不自动续跑。遇到问题见[中断处理](recovery.md)。
+- 对局信息仅在内存中使用。结束或中断后凭链接核实，或用 [matches.py detail](matches.md) 查回放。`play` 不建本地记录目录，不自动续跑。遇到问题见[中断处理](recovery.md)。
 
 ## 自动获取本地 AI 密钥
 
