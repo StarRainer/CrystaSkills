@@ -1,5 +1,6 @@
 """Offline local AI protocol, single-match relay, and CLI checks."""
 
+import asyncio
 import io
 import json
 from http.client import HTTPResponse
@@ -116,6 +117,36 @@ class ProtocolTests(unittest.TestCase):
                     self.assertEqual(info["error_code"], "LOCALAI_ACCESS_DENIED")
                     self.assertEqual(info["http_status"], code)
                     self.assertNotIn("mockOnly", output.getvalue())
+
+    def test_known_refusal_or_pause_survives_a_broken_response_body(self):
+        for code, delay, expected in (
+                (429, 150, "RATE_LIMITED"), (403, 60, "RATE_LIMITED"), (403, None, "LOCALAI_ACCESS_DENIED"),
+                (401, None, "LOCALAI_ACCESS_DENIED"), (503, 90, "HTTP_ERROR"), (429, 0, "RATE_LIMITED"),
+                (400, None, "REJECTED")):
+            for phase in ("create", "poll"):
+                with self.subTest(code=code, phase=phase), patch.object(api, "HTTPSConnection") as conn:
+                    socket = Mock()
+                    wait = f"Retry-After: {delay}\r\n" if delay is not None else ""
+                    head = f"HTTP/1.1 {code} Error\r\n{wait}Content-Length: 8\r\n\r\n".encode()
+                    socket.makefile.return_value = io.BytesIO(head + b"error")
+                    response = HTTPResponse(socket)
+                    response.begin()
+                    conn.return_value.getresponse.return_value = response
+                    client = api.Client(ACCOUNT, "mockOnly")
+                    with self.assertRaises(Problem) as err, patch("asyncio.sleep"):
+                        if phase == "create":
+                            client.create("Amazons", ["me", COPY])
+                        else:
+                            asyncio.run(play._next_event(client, MID, FIRST, MOVE))
+                    details = err.exception.details
+                    self.assertEqual(details["error_code"], "WRITE_UNKNOWN" if code == 503 and phase == "create"
+                                     else expected)
+                    self.assertEqual(details.get("retry_after"), delay)
+                    self.assertEqual(details["http_status"], code)
+                    self.assertEqual(details["phase"], phase)
+                    if phase == "poll":
+                        self.assertEqual(details["match_id"], MID)
+                    conn.return_value.request.assert_called_once()
 
     def test_partial_http_results_never_finish_a_game_or_start_another(self):
         full = f"0 1\n{MID} 0 2 2 10".encode()
