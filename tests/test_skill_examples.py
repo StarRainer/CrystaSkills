@@ -44,6 +44,18 @@ class SkillExamples(unittest.TestCase):
                     parse_example(skill(name), [name + ".py", *args])
                 self.assertEqual(bad.exception.code, 2)
 
+    def test_examples_respect_command_constraints_before_network_access(self):
+        bot = IDS["BOT_ID"]
+        cases = [
+            ("bot", ["edit", bot, "persistent", "typo"]),
+            ("bot", ["source", bot, "latest", "--private"]),
+            ("bot", ["check", "Ataxx", "Demo", "rs"]),
+            ("ladder", ["challenge", bot, "highest", "--wait", "120"]),
+        ]
+        for name, args in cases:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                parse_example(skill(name), [name + ".py", *args])
+
     def test_documented_arguments(self):
         for name, examples in self.commands.items():
             self.assertTrue(examples, f"Missing example for {name}")

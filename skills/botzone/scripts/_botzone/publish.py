@@ -194,12 +194,16 @@ def reconcile(args, client, path, state, html):
     return dict(bot_recovery.confirm(client, path, state, html), reconciled=True)
 
 
-def execute(args):
+def validate(args):
     if args.action == "repair" and args.confirmation and not args.apply:
         raise ValueError("公开确认码只能用于授权执行")
     if args.action == "check":
         if (args.language is not None or args.protocol is not None) and args.source is None:
             raise ValueError("完整检查请同时提供语言、交互方式和源码文件")
+
+
+def execute(args):
+    if args.action == "check":
         return preflight(session.Session(), args)
     if args.action == "pending":
         return pending(session.Session())

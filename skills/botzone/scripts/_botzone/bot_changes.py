@@ -58,8 +58,10 @@ def snapshot(html, bot_id, account, *, expect_private=False):
                 latest_disabled=live["disabled"], language=live["latest_extension"], settings=settings)
 
 
-def requested_value(args):
-    return None if args.action == "delete" else setting_value(args.field, args.value)
+def validate(args):
+    if args.confirmation is not None and not args.apply:
+        raise ValueError("确认码只能在获准执行时与 --apply 账号ID 一起使用")
+    args.value = None if args.action == "delete" else setting_value(args.field, args.value)
 
 
 def prepare(args, html, account, value):
@@ -193,9 +195,7 @@ def complete_change(client, path, state, *, html=None, submission=None):
 
 
 def execute(args):
-    value = requested_value(args)
-    if args.confirmation is not None and not args.apply:
-        raise ValueError("确认码只能在获准执行时与 --apply 账号ID 一起使用")
+    value = args.value
     client = session.Session()
     with locked_target(client, args) as (account, path, state, html):
         if args.reconcile:

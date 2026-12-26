@@ -58,7 +58,14 @@ def arguments():
             p.add_argument("directory", type=Path, help="将在此处新建以 Bot ID 命名的目录")
             p.add_argument("versions", nargs="+", help="指定一版或多版，全部导出填 all")
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.action in ("edit", "delete"):
+        bot_changes.validate(args)
+    if args.action in ("check", "repair"):
+        publish.validate(args)
+    if args.action in ("source", "diff") and args.private and not args.out:
+        raise ValueError("--private 需要指定新的本地输出文件，以免私有内容进入日志")
+    return args
 
 
 def main():
@@ -76,8 +83,6 @@ def main():
             entries = [b for b in entries if key(b["name"]) == key(args.name)]
         return {"source": url, "fetched_at": timestamp(), "bots": entries}
 
-    if args.action in ("source", "diff") and args.private and not args.out:
-        raise ValueError("--private 需要指定新的本地输出文件，以免私有内容进入日志")
     info = bots.details(args.bot_id, getattr(args, "private", False))
     if args.action == "info":
         latest = find_version(info, "latest")

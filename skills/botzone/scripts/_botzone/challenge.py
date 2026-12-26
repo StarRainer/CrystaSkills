@@ -164,7 +164,7 @@ def submit(client, args, path, original, listing):
     return follow(client, args, folder, receipt)
 
 
-def execute(args):
+def validate(args):
     if args.reconcile and (args.choice or args.apply or args.dry_run):
         raise ValueError("--reconcile 只回查原操作，不可指定目标、预览或提交。")
     if not args.reconcile and not args.choice:
@@ -172,6 +172,9 @@ def execute(args):
     if args.wait and (args.wait > 300 or not (args.apply or args.reconcile)):
         raise ValueError("--wait 仅在执行或回查时使用，最多 300 秒。")
     args.wait = args.wait or 60
+
+
+def execute(args):
     client = Session()
     with locked(client, args) as (account, listing, path, original, slot):
         args.author_id = account

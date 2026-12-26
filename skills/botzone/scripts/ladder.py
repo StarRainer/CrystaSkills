@@ -36,6 +36,7 @@ def arguments():
         if args.reconcile and (args.apply or args.dry_run):
             challenge_parser.error("--reconcile 不可与 --apply 或 --dry-run 同时使用")
         manual.parse_choice(challenge_parser, args)
+        challenge.validate(args)
     return args
 
 
