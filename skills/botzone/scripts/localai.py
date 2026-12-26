@@ -22,12 +22,12 @@ def key_target(value):
     return value if value in ("status", "check", "clear") else object_id(value)
 
 
-def commands():
+def arguments():
     parser = LocalAIParser(description="本机 AI 单局对战与密钥管理。")
     sub = parser.add_subparsers(dest="action", required=True)
     key = sub.add_parser("key", help="单独管理本机 LocalAI 密钥，不开局",
                          usage="%(prog)s [ACCOUNT_ID] | %(prog)s status | %(prog)s check | %(prog)s clear [ACCOUNT_ID]",
-                         description="key 默认手动保存。check 核对登录账号、对战账号和密钥来源，不开局。账号冲突时请明确清除目标。")
+                         description="key 默认手动保存。check 核对登录账号、对战账号和密钥来源，不开局。账号冲突时先停下核对。仅在用户要求清除时用 key clear ACCOUNT_ID。")
     key.add_argument("target", nargs="?", type=key_target, metavar="ACCOUNT_ID 或操作",
                      help="指定账号 ID，或用 status 离线查配置、check 核对对战账号、clear 清除本机副本")
     key.add_argument("account", nargs="?", type=object_id, metavar="ACCOUNT_ID", help="clear 的目标账号")
@@ -49,7 +49,7 @@ def commands():
 
 
 def main():
-    args = commands()
+    args = arguments()
     if args.action == "key":
         if args.target == "status":
             return key_status()

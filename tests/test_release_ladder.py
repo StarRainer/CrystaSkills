@@ -6,8 +6,10 @@ from io import BytesIO
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from test_botzone import BOT, GAME, MID, VER, cli, item, matches, skill
+from cli_helpers import BOT, GAME, MID, VER, cli, item, skill
 from _botzone import RankingPage, get, leaderboard, matchlist, versions
+
+matches = skill("matches")
 
 ladder_cli = skill("ladder")
 OWNER = "1" * 24

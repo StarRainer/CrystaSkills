@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from test_botzone import BOT, GAME, cli, skill
+from cli_helpers import BOT, GAME, cli, skill
 from _botzone import RateLimited
 from _botzone import session as s
 

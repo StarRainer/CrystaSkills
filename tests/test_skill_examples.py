@@ -1,34 +1,21 @@
 """Parse documented commands offline, stopping before any command handler."""
 
-import argparse
+import io
 import os
 import shlex
 import sys
 import unittest
 from unittest.mock import patch
 
-from test_botzone import ROOT, skill
+from cli_helpers import ROOT, skill
 
 IDS = {key: f"{i:024x}" for i, key in enumerate(
     ("ACCOUNT_ID", "BOT_ID", "BOT_ID_2", "BOT_ID_3", "VERSION_ID", "NEW_VERSION_ID", "MATCH_ID", "MATCH_ID_2"), 1)}
-PARSE = argparse.ArgumentParser.parse_args
-
-
-class Parsed(Exception):
-    """Return the namespace without executing the selected action."""
 
 
 def parse_example(module, argv):
-    def capture(parser):
-        raise Parsed(PARSE(parser))
-
-    with patch.object(sys, "argv", argv), patch.dict(os.environ, {}, clear=True), \
-            patch.object(argparse.ArgumentParser, "parse_args", capture):
-        try:
-            module.main()
-        except Parsed as result:
-            return result.args[0]
-        raise AssertionError("Command skipped argument parsing")
+    with patch.object(sys, "argv", argv), patch.dict(os.environ, {}, clear=True):
+        return module.arguments()
 
 
 class SkillExamples(unittest.TestCase):
@@ -48,6 +35,14 @@ class SkillExamples(unittest.TestCase):
                     raise AssertionError(f"Unknown entry point at {doc}:{number}")
                 argv = [IDS.get(token, token) for token in tokens[3:]]
                 cls.commands[name].append(parse_example(modules[name], argv))
+
+    def test_invalid_argument_combinations_fail_without_running_a_handler(self):
+        for name, args in [("ladder", ["board", "Amazons", "5"]), ("matches", ["list", "game"]),
+                           ("localai", ["play", "Demo", "demo.exe", "simple", "me", "me"])]:
+            with self.subTest(name=name), patch("sys.stderr", io.StringIO()), patch("sys.stdout", io.StringIO()):
+                with self.assertRaises(SystemExit) as bad:
+                    parse_example(skill(name), [name + ".py", *args])
+                self.assertEqual(bad.exception.code, 2)
 
     def test_documented_arguments(self):
         for name, examples in self.commands.items():

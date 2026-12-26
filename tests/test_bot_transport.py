@@ -7,7 +7,7 @@ from contextlib import redirect_stderr
 from urllib.error import HTTPError, URLError
 from unittest.mock import patch
 
-from test_botzone import BOT
+from cli_helpers import BOT
 from _botzone import RateLimited, forms, get, run, session
 from _botzone.errors import Problem
 from bot_site import Response

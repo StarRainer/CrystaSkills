@@ -9,9 +9,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from test_botzone import BOT, GAME, MID, VER, bot_cli, cli, headers
+from cli_helpers import BOT, GAME, MID, VER, cli, headers, skill
 from _botzone import bot_recovery, forms, ladder_state, publish, session
 from _botzone.session import Uncertain
+
+bot_cli = skill("bot")
 
 FORM = f"""<div id="games"></div><form id="frmCreateBot">
 <select name="game"><option value="{GAME}" data-enable-simpleio="true">Amazons</option></select>

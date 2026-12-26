@@ -10,8 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from test_botzone import BOT, GAME, MID, VER, cli, matches
+from cli_helpers import BOT, GAME, MID, VER, cli, skill
 from _botzone import RateLimited, matchdata, matchlist
+
+matches = skill("matches")
 
 FIRST, SECOND, THIRD, OTHER = (c * 24 for c in "1234")
 INFO = dict(game="Amazons", game_id=GAME, versions=[{}, {}])

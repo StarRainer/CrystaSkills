@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from test_botzone import BOT, GAME, MID, VER, cli, skill
+from cli_helpers import BOT, GAME, MID, VER, cli, skill
 from _botzone import RateLimited, challenge, ladder_state, manual, session
 from _botzone.matchlist import MatchTable
 from _botzone.forms import Rejected

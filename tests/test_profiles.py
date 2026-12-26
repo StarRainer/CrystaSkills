@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
-from test_botzone import BOT, GAME, cli, skill
+from cli_helpers import BOT, GAME, cli, skill
 from _botzone import profiles, session
 from _botzone.forms import Rejected
 

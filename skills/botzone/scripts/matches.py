@@ -19,7 +19,7 @@ class MatchParser(argparse.ArgumentParser):
         super().error(message)
 
 
-def main():
+def parsers():
     parser = MatchParser(description="查询公开对局、读取完整回放或下载 JSON。无需登录。", allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
     listing = commands.add_parser(
@@ -44,24 +44,39 @@ def main():
                     "1 表示有失败或未尝试，2 表示参数错误。非零时也请读取标准输出的 JSON。")
     download.add_argument("directory", type=Path, metavar="DIR", help="本地目录，缺失时创建")
     download.add_argument("ids", nargs="+", type=object_id, metavar="MATCH_ID", help="一个或多个对局 ID")
+    return parser, listing
+
+
+def arguments(parsers_for_command=None):
+    parser, listing = parsers_for_command or parsers()
     args = parser.parse_args()
+    if args.action != "list":
+        return args
+    if args.scope and not args.target:
+        listing.error("请指定游戏名称、游戏 ID 或 Bot ID")
+    if args.version is not None and (args.scope != "bot" or args.version < 0):
+        listing.error("--version 只适用于 list bot，版本号从 0 开始")
+    if args.scope == "bot":
+        try:
+            object_id(args.target)
+        except argparse.ArgumentTypeError as exc:
+            listing.error(str(exc))
+    return args
+
+
+def main():
+    parser, listing = parsers()
+    args = arguments((parser, listing))
     if args.action == "download":
         return matchdata.download(args.directory, args.ids, page)
     if args.action == "detail":
         return matchdata.detail(args.match_id, page)
 
-    if args.scope and not args.target:
-        listing.error("请指定游戏名称、游戏 ID 或 Bot ID")
-    if args.version is not None and (args.scope != "bot" or args.version < 0):
-        listing.error("--version 只适用于 list bot，版本号从 0 开始")
     game = bot = None
     if args.scope == "game":
         game = select_game(args.target)
     elif args.scope == "bot":
-        try:
-            bot = object_id(args.target)
-        except argparse.ArgumentTypeError as exc:
-            listing.error(str(exc))
+        bot = args.target
         game = details(bot, private=False)
         if args.version is not None and args.version >= len(game["versions"]):
             listing.error("Bot 没有这个版本")

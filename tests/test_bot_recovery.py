@@ -7,10 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from test_botzone import bot_cli, cli, ladder_cli
+from cli_helpers import cli, skill
 from bot_site import BOT, GAME, OTHER, OWNER, VERSION, Site
 from _botzone import ladder_state, session, writes
 from _botzone.session import Uncertain
+
+bot_cli = skill("bot")
+ladder_cli = skill("ladder")
 
 CREATE = "/mybots/create"
 EDIT = "/mybots/modify"

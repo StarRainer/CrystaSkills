@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from bot_site import BOT, OLD, OWNER, SOURCE, VERSION
+from bot_site import BOT, GAME, OLD, OWNER, SOURCE, VERSION
 
 
 class Replacement(unittest.TestCase):
@@ -34,7 +34,7 @@ class Replacement(unittest.TestCase):
         return json.loads(proc.stderr if failure else proc.stdout)
 
     def test_another_process_cannot_send_a_file_while_account_storage_is_locked(self):
-        from test_botzone import skill
+        from cli_helpers import skill
         storage = skill("storage")
         cmd = ("storage", "upload", "player.rs", "demo.rs")
         plan = self.invoke(*cmd)
@@ -135,7 +135,12 @@ class Replacement(unittest.TestCase):
         self.assertFalse(info["open_source"])
         self.assertEqual(receipt["version_id"], VERSION)
         join = call("ladder", "join", BOT)
-        self.assertEqual(join["version_id"], VERSION)
+        self.assertEqual((receipt["account_id"], receipt["bot_id"], receipt["game_id"]), (OWNER, BOT, GAME))
+        for key in ("account_id", "bot_id", "game_id", "version_id"):
+            self.assertEqual(join[key], receipt[key])
+        self.assertEqual(receipt["settings"], dict(simple_io=True, persistent=True, open_source=False))
+        for key, value in receipt["settings"].items():
+            self.assertEqual(join[key], value)
         lost = call("ladder", "join", BOT, "--apply", OWNER, "--accept-score-reset", failure=True)
         self.assertEqual(lost["next_command"], ["ladder.py", "join", BOT, "--reconcile"])
         self.assertTrue(call("ladder", "join", BOT, "--reconcile")["latest_on_ladder"])
@@ -145,6 +150,9 @@ class Replacement(unittest.TestCase):
         self.assertEqual(calls[-2], ["GET", "/mybots/detail/" + BOT])
         self.assertTrue(calls[-1][1].startswith("/game/ranklist/"))
         result = call("ladder", "status", BOT)
+        self.assertEqual(result["author_id"], receipt["account_id"])
+        for key in ("bot_id", "game_id", "version_id"):
+            self.assertEqual(result[key], receipt[key])
         self.assertEqual(result["ranked_version_id"], receipt["version_id"])
         self.assertFalse(call("bot", "pending")["operations"])
         fixture = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))

@@ -9,7 +9,7 @@ from _botzone import object_id, profiles, run, session
 from _botzone.writes import apply_option
 
 
-def main():
+def arguments():
     parser = argparse.ArgumentParser(description="查个人资料，修改本人全站昵称或头像。修改默认只预览。")
     sub = parser.add_subparsers(dest="action", required=True)
     info = sub.add_parser("info", help="查看本人或指定账号的公开资料")
@@ -18,7 +18,11 @@ def main():
     edit.add_argument("field", choices=("nickname", "avatar"))
     edit.add_argument("value", help="新昵称或本地正方形 PNG、JPEG 图片路径")
     apply_option(edit)
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def main():
+    args = arguments()
     if args.action == "info":
         return profiles.info(args.account or session.Session().identity()["account_id"])
     return profiles.edit(args.field, args.value, args.apply)

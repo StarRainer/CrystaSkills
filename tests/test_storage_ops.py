@@ -6,10 +6,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, quote, unquote
 
-from test_botzone import BOT, MID, cli
-from test_storage import SUCCESS, command, listing
+from cli_helpers import BOT, MID, cli, skill
+from storage_site import SUCCESS, listing
 from _botzone import storage
 from _botzone.session import Session, Uncertain
+
+command = skill("storage")
 
 
 class FileOperations(unittest.TestCase):

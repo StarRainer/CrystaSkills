@@ -10,9 +10,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
-from test_botzone import BOT, GAME, MID, VER, bot_cli, cli
+from cli_helpers import BOT, GAME, MID, VER, cli, skill
 from _botzone import bot_changes, forms, session, versions
 from _botzone.session import Uncertain
+
+bot_cli = skill("bot")
 
 OTHER = "e" * 24
 NEXT = "f" * 24

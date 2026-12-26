@@ -1,54 +1,19 @@
 """Offline behavioral tests. No live Botzone login or network calls."""
 
-import importlib.util
 import io
 import json
 import os
-import sys
 import unittest
-from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/botzone/scripts'))
+from cli_helpers import BOT, GAME, MID, VER, cli, headers, item, skill
 from _botzone import NoRedirect, bots, get, leaderboard
 from _botzone.catalog import Row, Tables, resolve
 
-ROOT = Path(__file__).resolve().parents[1]
-BOT = "a" * 24
-GAME = "b" * 24
-VER = "c" * 24
-MID = "d" * 24
-
-
-def skill(name):
-    path = ROOT / "skills/botzone/scripts" / (name + ".py")
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-ladder_cli, bot_cli, matches = map(skill, ["ladder", "bot", "matches"])
-
-
-def cli(module, *args):
-    with patch.object(sys, "argv", ["script", *map(str, args)]):
-        return module.main()
-
-
-def item(n):
-    return Row(bot_id=f"{n:024x}", copy_id=f"{n+100:024x}",
-               cells=[str(n), "name", "author", "1000.2", "desc", "0"],
-               props=[None, "name", "author", None, None, "version"])
-
-
-def headers(ext="cpp17"):
-    h = Message()
-    h["Content-Disposition"] = "attachment; filename=" + VER + "." + ext
-    h["Content-Type"] = "application/octet-stream"
-    return h
+ladder_cli = skill("ladder")
+bot_cli = skill("bot")
 
 
 class RankingTests(unittest.TestCase):

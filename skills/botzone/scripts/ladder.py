@@ -9,7 +9,7 @@ from _botzone import challenge, ladder_control, leaderboard, manual, object_id, 
 from _botzone.session import AuthRequired, Session
 
 
-def main():
+def arguments():
     parser = argparse.ArgumentParser(description="公开查榜、本人天梯对局与参赛管理。挑战和切换默认只预览。",
                                      allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -26,18 +26,28 @@ def main():
     ladder_control.arguments(commands)
     args = parser.parse_args()
 
-    if args.action == "board":
-        if args.start is None:
-            return leaderboard.board(args.game)
-        if args.end is None or args.end < args.start:
-            board.error("请同时填写起始和截止名次，截止名次不能小于起始名次")
-        return leaderboard.board(args.game, args.start, args.end)
-    if args.action == "status":
-        return leaderboard.status(args.bot_id)
+    if args.action == "board" and args.start is not None and (args.end is None or args.end < args.start):
+        board.error("请同时填写起始和截止名次，截止名次不能小于起始名次")
     if args.action == "opponents":
         if args.bot_id and args.game is not None:
             lookup.error("请只指定本人 Bot ID 或 --game 游戏名")
         manual.parse_choice(lookup, args)
+    if args.action == "challenge":
+        if args.reconcile and (args.apply or args.dry_run):
+            challenge_parser.error("--reconcile 不可与 --apply 或 --dry-run 同时使用")
+        manual.parse_choice(challenge_parser, args)
+    return args
+
+
+def main():
+    args = arguments()
+    if args.action == "board":
+        if args.start is None:
+            return leaderboard.board(args.game)
+        return leaderboard.board(args.game, args.start, args.end)
+    if args.action == "status":
+        return leaderboard.status(args.bot_id)
+    if args.action == "opponents":
         try:
             client = Session()
         except AuthRequired:
@@ -46,9 +56,6 @@ def main():
             raise
         return manual.select(manual.roster(client, manual.target(client, args)), args)
     if args.action == "challenge":
-        if args.reconcile and (args.apply or args.dry_run):
-            challenge_parser.error("--reconcile 不可与 --apply 或 --dry-run 同时使用")
-        manual.parse_choice(challenge_parser, args)
         return challenge.execute(args)
     return ladder_control.execute(args)
 
