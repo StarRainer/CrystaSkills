@@ -1,103 +1,199 @@
 """Offline checks for Botzone's non-idempotent ladder endpoint."""
 
+import io
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from test_botzone import BOT, GAME, MID, VER, cli, skill
-from _botzone import ladder_control as control
+from _botzone import ladder_control as control, ladder_state, session
+from _botzone.forms import Rejected
 from _botzone.session import Uncertain
 
 ladder = skill("ladder")
 ITEM = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Demo</h4></a>'
-ARGS = (BOT, "--author-id", MID, "--version-id", VER)
-APPLY = ("--apply", "--accept-score-reset")
+APPLY = ("--apply", MID, "--accept-score-reset")
 
 
 def live(ranked, **changes):
-    row = dict(bot_id=BOT, game_id=GAME, author_id=MID, version_id=VER, disabled=False, ranked=ranked,
+    row = dict(bot_id=BOT, name="Demo", game="Amazons", game_id=GAME, author_id=MID,
+               version_id=VER, version=3, disabled=False, ranked=ranked, latest_on_ladder=ranked,
                rank=5 if ranked else None, score=1024, ranked_version_id=VER if ranked else None)
     return {**row, **changes}
 
 
 class LadderControl(unittest.TestCase):
     def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        ctx = patch.object(session, "location", return_value=self.base / "session")
+        ctx.start()
+        self.addCleanup(ctx.stop)
+        ctx = patch.object(ladder_state, "directory", return_value=self.base)
+        ctx.start()
+        self.addCleanup(ctx.stop)
         self.client = Mock()
         self.client.require.return_value = ITEM
+        self.client.html.return_value = ITEM
+        self.client.identity.return_value = {"account_id": MID}
         for key, val in (("Session", self.client), ("status", live(False)), ("public_bot", live(False))):
             ctx = patch.object(control, key, return_value=val)
             setattr(self, key, ctx.start())
             self.addCleanup(ctx.stop)
 
-    def test_verify_needs_no_credentials_and_reports_older_version(self):
-        self.status.return_value = live(True, ranked_version_id=GAME)
-        result = cli(ladder, "verify", BOT, "--version-id", VER)
-        self.assertTrue(result["ranked"])
-        self.assertFalse(result["on_ladder"])
+    def test_anonymous_status_and_removed_options(self):
+        with patch.object(ladder.leaderboard, "status", return_value=live(True, latest_on_ladder=False)):
+            self.assertFalse(cli(ladder, "status", BOT)["latest_on_ladder"])
+        with patch("sys.stderr", io.StringIO()):
+            for args in [("status", BOT, VER), ("join", BOT, "--apply"), ("leave", BOT, "--author-id", MID),
+                         ("join", BOT, "--version-id", VER), ("join", BOT, *APPLY, "--apply", VER),
+                         ("leave", BOT, *APPLY, "--reconcile"), ("join", BOT, *APPLY, "--dry-run")]:
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    cli(ladder, *args)
         self.Session.assert_not_called()
 
     def test_previews_and_noop_never_toggle(self):
         for action, ranked in (("join", True), ("leave", False)):
             self.status.return_value = live(ranked)
-            self.assertFalse(cli(ladder, action, *ARGS, "--apply")["changed"])
+            self.assertFalse(cli(ladder, action, BOT)["change_required"])
+            self.assertFalse(cli(ladder, action, BOT, "--apply", MID)["changed"])
             self.status.return_value = live(not ranked)
-            preview = cli(ladder, action, *ARGS)
-            self.assertTrue(preview["score_reset_risk"])
-            self.assertTrue(preview["dry_run"])
+            preview = cli(ladder, action, BOT)
+            self.assertEqual(preview["account_id"], MID)
+            self.assertTrue(preview["score_reset_risk"] and preview["dry_run"])
             with self.assertRaisesRegex(ValueError, "accept-score-reset"):
-                cli(ladder, action, *ARGS, "--apply")
+                cli(ladder, action, BOT, "--apply", MID)
+        self.client.fetch.assert_not_called()
+
+    def test_no_preview_wrong_operation_or_wrong_account(self):
+        with self.assertRaises(ValueError):
+            cli(ladder, "join", BOT, *APPLY)
+        cli(ladder, "join", BOT)
+        for args in (("leave", BOT, *APPLY), ("join", BOT, "--apply", GAME, "--accept-score-reset"),
+                     ("join", BOT, "--accept-score-reset"), ("join", GAME, *APPLY)):
+            with self.assertRaises(ValueError):
+                cli(ladder, *args)
         self.client.fetch.assert_not_called()
 
     def test_version_ownership_disabled_and_replacement(self):
         for row in (live(False, author_id=GAME), live(False, version_id=BOT), live(False, disabled=True),
-                    live(True, ranked_version_id=MID)):
+                    live(True, latest_on_ladder=False, ranked_version_id=MID)):
+            self.status.return_value = live(False)
+            cli(ladder, "join", BOT)
             self.status.return_value = row
             with self.assertRaises(ValueError):
-                cli(ladder, "join", *ARGS, *APPLY)
-        self.status.return_value = live(False)
-        self.client.require.return_value = ITEM.replace(BOT, MID)
+                cli(ladder, "join", BOT, *APPLY)
+            self.status.return_value = live(False)
+            with self.assertRaises(ValueError):
+                cli(ladder, "join", BOT, *APPLY)
+        self.client.html.return_value = ITEM.replace(BOT, MID)
         with self.assertRaises(ValueError):
-            cli(ladder, "join", *ARGS, *APPLY)
-        self.client.require.return_value += ITEM
+            cli(ladder, "join", BOT)
+        self.client.html.return_value += ITEM
         self.public_bot.return_value = live(True, bot_id=MID)
         with self.assertRaisesRegex(ValueError, "其他 Bot"):
-            cli(ladder, "join", *ARGS, *APPLY)
+            cli(ladder, "join", BOT)
+        self.client.fetch.assert_not_called()
+
+    def test_overlapping_previews_cannot_rebind_version(self):
+        cli(ladder, "join", BOT)
+        self.status.return_value = live(False, version=4, version_id=GAME)
+        with self.assertRaisesRegex(ValueError, "预览已失效"):
+            cli(ladder, "join", BOT)
+        with self.assertRaises(ValueError):
+            cli(ladder, "join", BOT, *APPLY)
+        cli(ladder, "join", BOT)
+        self.status.return_value = live(False)
+        with self.assertRaisesRegex(ValueError, "预览已失效"):
+            cli(ladder, "leave", BOT)
+        with self.assertRaises(ValueError):
+            cli(ladder, "join", BOT, *APPLY)
+        self.client.fetch.assert_not_called()
+
+    def test_conflicting_bot_write_blocks_ladder_change(self):
+        cli(ladder, "join", BOT)
+        folder = ladder_state.bot_directory(MID)
+        with ladder_state.exclusive(folder), self.assertRaises(ValueError):
+            cli(ladder, "join", BOT, *APPLY)
+        control.save_state(folder / (BOT + ".json"), dict(account_id=MID, action="publish", bot_id=BOT), True)
+        with self.assertRaisesRegex(Uncertain, "bot.py"):
+            cli(ladder, "join", BOT, *APPLY)
+        self.client.fetch.assert_not_called()
+
+    def test_private_game_or_version_drift_stops_apply(self):
+        for listing in (ITEM.replace(GAME, VER), ITEM.replace("</a>", '<span itemprop="version">4</span></a>')):
+            cli(ladder, "join", BOT)
+            self.client.require.return_value = listing
+            with self.assertRaises(ValueError):
+                cli(ladder, "join", BOT, *APPLY)
         self.client.fetch.assert_not_called()
 
     def test_state_change_before_post(self):
+        cli(ladder, "join", BOT)
         self.status.side_effect = [live(False), live(True)]
-        with self.assertRaisesRegex(ValueError, "状态已变化"):
-            cli(ladder, "join", *ARGS, *APPLY)
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            cli(ladder, "join", BOT, *APPLY)
         self.client.fetch.assert_not_called()
 
     def test_post_once_and_read_back_each_direction(self):
         for action, desired in (("join", True), ("leave", False)):
-            self.status.side_effect = [live(not desired), live(not desired), live(desired)]
+            self.status.side_effect = [live(not desired)] * 3 + [live(desired)]
             self.client.fetch.return_value = (json.dumps(dict(success=True, bot=live(desired))).encode(), {})
-            value = cli(ladder, action, *ARGS, *APPLY)
-            self.assertEqual(value["on_ladder"], desired)
+            cli(ladder, action, BOT)
+            value = cli(ladder, action, BOT, *APPLY)
+            self.assertEqual(value["ranked"], desired)
             self.assertTrue(value["changed"])
+            with self.assertRaises(ValueError):
+                cli(ladder, action, BOT, *APPLY)
             self.client.fetch.assert_called_once_with("/mybots/rankbot", data=("botid=" + BOT).encode())
             self.client.fetch.reset_mock()
 
     def test_timeout_or_stale_readback_never_retries(self):
         for response in (Uncertain(), (b'{"success":true,"bot":{"ranked":true}}', {})):
+            self.status.return_value = live(False)
+            cli(ladder, "join", BOT)
             self.client.fetch.side_effect = [response]
-            with self.assertRaisesRegex(Uncertain, "verify"):
-                cli(ladder, "join", *ARGS, *APPLY)
+            with self.assertRaisesRegex(Uncertain, "reconcile"):
+                cli(ladder, "join", BOT, *APPLY)
+            for args in [("join", BOT, *APPLY), ("leave", BOT), ("join", BOT, "--reconcile"),
+                         ("leave", BOT, "--reconcile")]:
+                with self.assertRaises(Uncertain):
+                    cli(ladder, *args)
+            self.status.return_value = live(True)
+            self.assertTrue(cli(ladder, "join", BOT, "--reconcile")["reconciled"])
             self.client.fetch.assert_called_once()
             self.client.fetch.reset_mock()
 
+    def test_explicit_rejection_and_simultaneous_join(self):
+        def simultaneous(*args, **kwargs):
+            with self.assertRaises(ValueError):
+                cli(ladder, "join", BOT, *APPLY)
+            return b'{"success":false}', {}
+
+        self.client.fetch.side_effect = simultaneous
+        cli(ladder, "join", BOT)
+        with self.assertRaises(Rejected):
+            cli(ladder, "join", BOT, *APPLY)
+        self.client.fetch.assert_called_once()
+        self.assertTrue(cli(ladder, "join", BOT)["dry_run"])
+
     def test_history_only_returns_verified_links(self):
-        args = ("history", BOT, "--author-id", MID)
+        args = ("history", BOT)
         data = dict(success=True, bot=dict(_id=BOT, user=dict(_id=MID)))
         row = f'<tr><td>private</td><td><a href="/match/{GAME}">link</a></td></tr>'
-        for table in (None, "<tr>broken</tr>", row.replace("/match/", "https://example.invalid/match/")):
+        for table in (None, "<tr>broken</tr>", row.replace("/match/", "https://example.invalid/match/"),
+                      row.replace("link", f'<a href="/match/{VER}">second</a>')):
             self.client.fetch.return_value = (json.dumps(dict(data, table=table)).encode(), {})
             with self.assertRaises(ValueError):
                 cli(ladder, *args)
         self.client.fetch.return_value = (json.dumps(dict(data, table=row * 2)).encode(), {})
         result = cli(ladder, *args)
         self.assertEqual(result["match_ids"], [GAME])
+        self.assertIsNone(result["matches"][0]["result"])
         self.assertNotIn("private", json.dumps(result))
-        self.client.require.assert_called_with(MID)
+        self.client.identity.return_value = dict(account_id=VER)
+        with self.assertRaises(ValueError):
+            cli(ladder, *args)

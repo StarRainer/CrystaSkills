@@ -16,8 +16,9 @@ def score(text):
 
 
 class MatchTable(HTMLParser):
-    def __init__(self):
+    def __init__(self, *, ladder=False):
         super().__init__()
+        self.ladder = ladder
         self.rows = []
         self.row = self.player = self.field = self.cursor = None
         self.cells = []
@@ -31,6 +32,8 @@ class MatchTable(HTMLParser):
             if m:
                 self.cursor = m[1]
         if tag == "tr":
+            if self.ladder and self.row is not None:
+                raise ValueError("天梯对局表结构异常")
             self.cells = []
             self.row = {"players": []}
             self.player = None
@@ -40,7 +43,10 @@ class MatchTable(HTMLParser):
         if tag == "td":
             self.cells.append("")
         if tag == "a" and re.fullmatch(rf"/match/{ID}", href):
-            self.row["match_id"] = href.split("/")[-1]
+            mid = href.split("/")[-1]
+            if self.ladder and self.row.get("match_id", mid) != mid:
+                raise ValueError("同一行有多个天梯对局链接")
+            self.row["match_id"] = mid
         if tag == "div" and "matchresult" in css:
             self.player = {"name": "", "author": "", "score": "", "version": "", "bot_id": None}
             self.row["players"].append(self.player)
@@ -55,10 +61,21 @@ class MatchTable(HTMLParser):
         elif "smallusername" in css:
             self.field = (tag, "author")
         if tag == "a":
-            match = re.fullmatch(rf"/game/ranklist/{ID}/({ID})", href)
+            match = re.fullmatch(rf"/game/ranklist/({ID})/({ID})", href)
             favorite = re.search(rf"AddFavoriteBot\([^,]*,\s*['\"]({ID})['\"]", a.get("onclick") or "")
-            if match or favorite:
-                self.player["bot_id"] = (match or favorite)[1]
+            if self.ladder:
+                author = re.fullmatch(rf"/account/({ID})", href)
+                if author and self.player.setdefault("author_id", author[1]) != author[1]:
+                    raise ValueError("同席账号不一致")
+                if match and self.row.setdefault("game_id", match[1]) != match[1]:
+                    raise ValueError("天梯对局游戏不一致")
+            for bid in (match[2] if match else None, favorite[1] if favorite else None):
+                if bid:
+                    if self.ladder and self.player["bot_id"] not in (None, bid):
+                        raise ValueError("同席 Bot ID 不一致")
+                    self.player["bot_id"] = bid
+                    if not self.ladder:
+                        break
 
     def handle_data(self, text):
         if self.row is None:
@@ -73,7 +90,13 @@ class MatchTable(HTMLParser):
             self.field = None
         if tag != "tr" or self.row is None:
             return
-        if "match_id" in self.row:
+        if self.ladder and "match_id" not in self.row:
+            raise ValueError("无法核实天梯对局链接")
+        if self.ladder and not self.row["players"]:
+            # Older tables may expose only a link. Do not infer a result or expose arbitrary cell text.
+            self.row.update(date=None, status=None, source=SITE + "/match/" + self.row["match_id"])
+            self.rows.append(self.row)
+        elif "match_id" in self.row:
             if len(self.cells) < 3 or not self.row["players"]:
                 raise ValueError("无法识别对局表格")
             for slot, player in enumerate(self.row["players"]):
@@ -83,8 +106,10 @@ class MatchTable(HTMLParser):
                 version = player["version"].strip()
                 player["version"] = int(version) if version.isdecimal() else None
                 player["score"] = score(player["score"].strip())
-            self.row.update(date=self.cells[0].strip(), game=self.cells[1].strip(),
-                            status=self.cells[2].strip(), source=SITE + "/match/" + self.row["match_id"])
+            self.row.update(date=self.cells[0].strip(), status=self.cells[2].strip(),
+                            source=SITE + "/match/" + self.row["match_id"])
+            if not self.ladder:
+                self.row["game"] = self.cells[1].strip()
             self.rows.append(self.row)
         self.row = self.player = self.field = None
 

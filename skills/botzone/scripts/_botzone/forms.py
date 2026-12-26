@@ -13,12 +13,6 @@ class Rejected(ValueError):
     """The platform returned an explicit negative acknowledgement."""
 
 
-def mode(parser):
-    options = parser.add_mutually_exclusive_group()
-    options.add_argument("--dry-run", action="store_true", help="只读预览（默认）")
-    options.add_argument("--apply", action="store_true", help="确认已授权并执行一次")
-
-
 def multipart(fields, field, name, contents):
     if field != "file" and not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
         raise ValueError("无效的文件名")

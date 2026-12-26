@@ -1,5 +1,6 @@
 """Synthetic rank forms and match receipts. No account or network access."""
 
+import io
 import json
 import unittest
 from pathlib import Path
@@ -7,19 +8,17 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from test_botzone import BOT, GAME, MID, VER, cli, skill
-from _botzone import RateLimited, challenge, manual
+from _botzone import RateLimited, challenge, ladder_state, manual, session
+from _botzone.matchlist import MatchTable
 from _botzone.forms import Rejected
 from _botzone.rankmatch import RankMatch
 from _botzone.session import AuthRequired, Uncertain
 
 ladder = skill("ladder")
-doctor = skill("doctor")
 OWNER, HIGH, LOW, RIVAL, COPY = (c * 24 for c in "12345")
-ARGS = (BOT, "--author-id", OWNER, "--version-id", VER)
-SELECT = ("--strategy", "highest")
-REQUEST = ("--request-id", "slot-1", "--wait", "1")
-APPLY = (*ARGS, *SELECT, *REQUEST, "--apply")
-CHECK = (*ARGS, *REQUEST, "--check")
+SELECT = (BOT, "highest")
+APPLY = (*SELECT, "--wait", "1", "--apply", OWNER)
+CHECK = (BOT, "--wait", "1", "--reconcile")
 LISTING = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Home</h4></a>'
 
 
@@ -107,7 +106,7 @@ class ManualCommands(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.base = Path(tmp.name)
+        self.base = Path(tmp.name).resolve()
         self.client = Mock()
         self.client.identity.return_value = dict(account_id=OWNER)
         self.client.require.return_value = LISTING
@@ -115,11 +114,13 @@ class ManualCommands(unittest.TestCase):
         self.client.html.side_effect = lambda path: LISTING if path == "/mybots" else self.roster
         self.stub(ladder, "Session", return_value=self.client)
         self.stub(challenge, "Session", return_value=self.client)
-        self.stub(challenge, "directory", return_value=self.base)
-        self.stub(manual, "public_bot", return_value=PLAYERS[BOT])
+        self.stub(ladder_state, "directory", return_value=self.base)
+        self.stub(session, "location", return_value=self.base / "session")
         self.ranking = self.stub(manual, "status", side_effect=lambda bid: PLAYERS[bid].copy())
+        self.real_recent = challenge.ladder_control.recent
         self.stub(challenge.ladder_control, "recent", return_value={"match_ids": []})
-        self.table = self.stub(challenge.ladder_control, "history_table", return_value=history())
+        self.table = Mock(return_value=history())
+        self.stub(challenge.ladder_control, "history_table", side_effect=lambda *_: (self.table(), GAME, OWNER))
         self.replay = self.stub("_botzone.matchlist", "page", return_value=replay())
         self.public = self.stub(challenge, "for_version", return_value={"matches": []})
         self.post = self.stub(challenge, "post", return_value=dict(success=True, matchid=MID))
@@ -130,99 +131,257 @@ class ManualCommands(unittest.TestCase):
         self.addCleanup(context.stop)
         return context.start()
 
+    def submit(self):
+        self.assertTrue(cli(ladder, "challenge", *SELECT)["ready"])
+        return cli(ladder, "challenge", *APPLY)
+
     def test_lookup_and_selection_never_add_outside_players(self):
         self.stub(manual, "select_game", return_value={"game_id": GAME})
         info = cli(ladder, "opponents", "--game", "亚马逊棋")
         self.assertEqual(info["kind"], "manual_opponents")
         self.assertEqual(len(info["candidates"]), 2)
-        self.ranking.assert_not_called()
+        self.ranking.assert_called_once_with(BOT)
         for strategy, expected in [("highest", HIGH), ("above", HIGH), ("lowest", LOW), ("below", LOW)]:
-            selected = cli(ladder, "opponents", BOT, "--strategy", strategy)["selected"]
+            selected = cli(ladder, "opponents", BOT, strategy)["selected"]
             self.assertEqual(selected["bot_id"], expected)
-        self.assertEqual(cli(ladder, "opponents", BOT, "--opponent", MID)["reason"], "opponent_unavailable")
+        self.assertEqual(cli(ladder, "opponents", BOT, MID)["reason"], "opponent_unavailable")
+        self.assertEqual(cli(ladder, "opponents")["bot"]["bot_id"], BOT)
         self.post.assert_not_called()
 
-    def test_tie_uses_rank_and_never_silently_skips_a_stale_choice(self):
+    def test_ambiguous_account_or_invalid_version(self):
+        other = LISTING.replace(BOT, MID).replace("Home", "Other")
+        self.stub(manual, "select_game", return_value={"game_id": GAME})
+        self.client.html.side_effect = [LISTING + LISTING, LISTING + other]
+        with self.assertRaisesRegex(ValueError, "重复"):
+            cli(ladder, "opponents", BOT)
+        with self.assertRaisesRegex(ValueError, "Other.*" + MID):
+            cli(ladder, "opponents", "--game", "Amazons")
+        self.client.html.side_effect = lambda path: LISTING if path == "/mybots" else self.roster
+        with patch.dict(PLAYERS, {BOT: dict(PLAYERS[BOT], ranked_version_id=GAME)}):
+            for args in [("opponents", BOT), ("opponents", *SELECT), ("challenge", *SELECT)]:
+                with self.assertRaises(ValueError):
+                    cli(ladder, *args)
+        self.post.assert_not_called()
+
+    def test_tie_and_eligibility_checks(self):
         with patch.dict(PLAYERS, {LOW: player(LOW, 36, 1100)}):
             self.roster = form(row(HIGH), row(LOW))
-            self.assertEqual(cli(ladder, "opponents", BOT, *SELECT)["selected"]["bot_id"], LOW)
+            self.assertEqual(cli(ladder, "opponents", *SELECT)["selected"]["bot_id"], LOW)
+        with self.assertRaises(ValueError):
+            cli(ladder, "challenge", *SELECT)
+        self.roster = form(row(LOW), quota="3 / 3")
+        self.assertFalse(cli(ladder, "challenge", *SELECT)["ready"])
+        self.roster = form(row(LOW))
+        self.assertFalse(cli(ladder, "challenge", BOT, HIGH)["ready"])
+        self.post.assert_not_called()
+
+    def test_adjacent_ranks_use_form_precision_and_reject_conflicts(self):
+        for strategy, bid, rank, score in (("above", LOW, 59, 1000.004), ("below", HIGH, 61, 999.996)):
+            with patch.dict(PLAYERS, {BOT: player(BOT, 60, score), bid: player(bid, rank, score)}):
+                self.roster = form(row(LOW), row(HIGH))
+                self.assertEqual(cli(ladder, "challenge", BOT, strategy)["selected"]["bot_id"], bid)
+        with patch.dict(PLAYERS, {LOW: player(LOW, 37, 1100)}):
+            self.roster = form(row(LOW), row(HIGH))
+            with self.assertRaisesRegex(ValueError, "名次冲突"):
+                cli(ladder, "challenge", *SELECT)
+        self.post.assert_not_called()
+
+    def test_listing_version_changed_after_preview(self):
+        cli(ladder, "challenge", *SELECT)
+        self.client.require.return_value = LISTING.replace("</a>", '<span itemprop="version">1</span></a>')
         with self.assertRaises(ValueError):
             cli(ladder, "challenge", *APPLY)
         self.post.assert_not_called()
 
-    def test_preview_and_validation_never_submit(self):
-        self.assertTrue(cli(ladder, "challenge", *ARGS, *SELECT)["dry_run"])
-        for args in [(*ARGS, *SELECT, "--apply"), (*ARGS, *REQUEST, "--apply"),
-                     (BOT, "--author-id", MID, "--version-id", VER, *SELECT),
-                     (BOT, "--author-id", OWNER, "--version-id", MID, *SELECT)]:
+    def test_bad_flags_and_repeated_options_stop_before_session(self):
+        with patch("sys.stderr", io.StringIO()):
+            for args in [(*APPLY, "--apply", MID), (*APPLY, "--wait", "2"), (*APPLY, "--reconcile"),
+                         (*APPLY, "--request-id", "other"), (*SELECT, "--strategy", "lowest"),
+                         (*SELECT, "--opponent", LOW), (*SELECT, "--apply"), (BOT, HIGH, LOW), (BOT, BOT)]:
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    cli(ladder, "challenge", *args)
+            for args in [(BOT, "--game", "Amazons"), (BOT, "--preflight"), (BOT, "--version-id", VER)]:
+                with self.assertRaises(SystemExit):
+                    cli(ladder, "opponents", *args)
+        for args in [(*SELECT, "--wait", "2"), (*SELECT, "--wait", "301", "--apply", OWNER)]:
             with self.assertRaises(ValueError):
                 cli(ladder, "challenge", *args)
-        self.roster = form(row(LOW), quota="3 / 3")
-        self.assertFalse(cli(ladder, "challenge", *APPLY)["ready"])
-        self.roster = form(row(LOW))
-        result = cli(ladder, "challenge", *ARGS, "--opponent", HIGH, *REQUEST, "--apply")
-        self.assertFalse(result["ready"])
+        challenge.Session.assert_not_called()
         self.post.assert_not_called()
 
-    def test_ambiguous_account_and_version_changes(self):
-        self.client.html.side_effect = [LISTING + LISTING]
+    def test_challenge_requires_target_except_read_only_recovery(self):
+        for extras in [(), ("--apply", OWNER), ("--dry-run",), ("--wait", "5"), ("",), ("unknown",),
+                       ("highest", "--reconcile"), ("--reconcile", HIGH), ("--reconcile", "--apply", OWNER),
+                       ("--dry-run", "--reconcile")]:
+            with self.subTest(extras=extras), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as e:
+                cli(ladder, "challenge", BOT, *extras)
+            self.assertEqual(e.exception.code, 2)
+        challenge.Session.assert_not_called()
+        self.post.assert_not_called()
+        self.assertFalse(list(self.base.iterdir()))
+
+    def test_challenge_help_distinguishes_required_target_and_recovery(self):
+        with patch("sys.stdout", io.StringIO()) as output, self.assertRaises(SystemExit) as exit_code:
+            cli(ladder, "challenge", "--help")
+        self.assertEqual(exit_code.exception.code, 0)
+        help_text = output.getvalue()
+        self.assertIn("challenge BOT_ID TARGET", help_text)
+        self.assertIn("challenge BOT_ID --reconcile", help_text)
+        self.assertNotIn("[TARGET]", help_text)
+        for strategy in manual.STRATEGIES:
+            self.assertIn(strategy, help_text)
+
+    def test_preview_bound_to_account_bot_choice_and_both_versions(self):
         with self.assertRaises(ValueError):
-            cli(ladder, "opponents", BOT)
-        self.client.html.side_effect = [LISTING, self.roster]
-        with patch.dict(PLAYERS, {HIGH: dict(PLAYERS[HIGH], ranked_version_id=GAME)}):
+            cli(ladder, "challenge", *APPLY)
+        for args in [(BOT, HIGH, "--apply", OWNER), (BOT, "highest", "--apply", MID), (LOW, "highest", "--apply", OWNER)]:
+            cli(ladder, "challenge", *SELECT)
+            with self.assertRaises(ValueError):
+                cli(ladder, "challenge", *args)
+        for bid in (BOT, HIGH):
+            cli(ladder, "challenge", *SELECT)
+            with patch.dict(PLAYERS, {bid: dict(PLAYERS[bid], version_id=GAME, ranked_version_id=GAME)}):
+                with self.assertRaises(ValueError):
+                    cli(ladder, "challenge", *APPLY)
             with self.assertRaises(ValueError):
                 cli(ladder, "challenge", *APPLY)
         self.post.assert_not_called()
 
-    def test_withdrawn_between_selection_and_send(self):
-        self.client.html.side_effect = [LISTING, self.roster, form(row(LOW))]
+    def test_own_status_rechecked_before_send(self):
+        cli(ladder, "challenge", BOT, "above")
+        self.ranking.side_effect = [PLAYERS[BOT], PLAYERS[HIGH], dict(PLAYERS[BOT], ranked=False)]
         with self.assertRaises(ValueError):
-            cli(ladder, "challenge", *ARGS, "--opponent", HIGH, *REQUEST, "--apply")
+            cli(ladder, "challenge", BOT, "above", "--apply", OWNER)
+        self.post.assert_not_called()
+
+    def test_withdrawn_between_selection_and_send(self):
+        cli(ladder, "challenge", BOT, HIGH)
+        self.client.html.side_effect = [self.roster, form(row(LOW))]
+        result = cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER)
+        self.assertEqual(result["event"], "not_submitted")
+        self.post.assert_not_called()
+
+    def test_repeated_runs_use_current_candidates_and_require_a_fresh_target(self):
+        self.roster = form(row(LOW))
+        first = cli(ladder, "challenge", *SELECT)
+        self.assertEqual(first["selected"]["bot_id"], LOW)
+        self.roster = form(row(LOW), row(HIGH))
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            cli(ladder, "challenge", BOT, "--apply", OWNER)
+        for action in ("opponents", "challenge"):
+            with self.subTest(action=action):
+                self.assertEqual(cli(ladder, action, *SELECT)["selected"]["bot_id"], HIGH)
+                self.assertEqual(cli(ladder, action, BOT, LOW)["selected"]["bot_id"], LOW)
         self.post.assert_not_called()
 
     def test_strategy_reselects_from_current_form(self):
-        self.client.html.side_effect = [LISTING, form(row(LOW)), self.roster]
+        cli(ladder, "challenge", *SELECT)
+        self.client.html.side_effect = [form(row(LOW)), self.roster]
         result = cli(ladder, "challenge", *APPLY)
         self.assertEqual(result["event"], "verified")
         self.assertEqual(result["opponent"]["bot_id"], HIGH)
         self.post.assert_called_once()
 
     def test_receipt_replay_and_restart(self):
+        plan = cli(ladder, "challenge", *SELECT)
+        self.assertTrue(plan["dry_run"] and plan["ready"])
+        self.assertNotIn("request_id", plan)
+        self.post.assert_not_called()
+        saved = ladder_state.load_state(self.base / (BOT + ".json"), OWNER)["plan"]
         result = cli(ladder, "challenge", *APPLY)
         self.post.assert_called_once_with(self.client, "/game/ranklist/match/" + BOT, {BOT: "true", HIGH: "true"})
         self.assertEqual(result["event"], "verified")
         self.assertEqual((result["seat"], result["result"], result["scores"]), (1, "win", [0, 2]))
         self.assertTrue(result["ranked_confirmed"])
-        self.assertEqual(cli(ladder, "challenge", *APPLY), result)
-        self.assertEqual(cli(ladder, "challenge", *CHECK), result)
-        with self.assertRaises(ValueError):
-            cli(ladder, "challenge", *ARGS, "--opponent", LOW, *REQUEST, "--apply")
+        self.assertEqual(list(ladder_state.records(self.base)), [saved["request_id"]])
+        for args in (APPLY, CHECK):
+            with self.assertRaises(ValueError):
+                cli(ladder, "challenge", *args)
         self.assertEqual(self.post.call_count, 1)
 
     def test_unknown_receipt_fences_new_operations(self):
         self.post.side_effect = Uncertain("timeout")
-        result = cli(ladder, "challenge", *APPLY)
-        self.assertEqual(result["event"], "uncertain")
+        self.assertEqual(self.submit()["event"], "uncertain")
         challenge.ladder_control.recent.return_value = {"match_ids": [MID]}
-        self.assertEqual(cli(ladder, "challenge", *APPLY)["unconfirmed_ids"], [MID])
-        with self.assertRaises(ValueError):
-            cli(ladder, "challenge", *ARGS, *SELECT, "--apply", "--request-id", "new")
+        self.assertEqual(cli(ladder, "challenge", *CHECK)["unconfirmed_ids"], [MID])
+        for args in [APPLY, SELECT, (LOW, "--reconcile")]:
+            with self.assertRaises(Uncertain):
+                cli(ladder, "challenge", *args)
         self.assertEqual(self.post.call_count, 1)
+
+    def test_legacy_pending_only_reconciles_exact_one_for_current_account(self):
+        pending = dict(event="submitted", request_id="slot-1", bot=PLAYERS[BOT], opponent=PLAYERS[HIGH],
+                       match_id=MID, strategy="highest", submitted=True, before=[])
+        path = self.base / "events.jsonl"
+        def save(*items):
+            path.write_text("".join(json.dumps(r) + "\n" for r in items), encoding="utf8")
+        save(pending, dict(pending, request_id="slot-2", match_id=GAME))
+        with self.assertRaises(Uncertain):
+            cli(ladder, "challenge", *CHECK)
+        save(dict(pending, bot=dict(PLAYERS[BOT], author_id=RIVAL)))
+        with self.assertRaises(ValueError):
+            cli(ladder, "challenge", *CHECK)
+        save(dict(pending, before=[MID]))
+        with self.assertRaises(ValueError):
+            cli(ladder, "challenge", *CHECK)
+        for flags in (dict(submitted=False, ranked_confirmed=True), dict(finished=True), dict(submitted=False)):
+            save(dict(pending, **flags))
+            with self.assertRaisesRegex(ValueError, "状态和回执不一致"):
+                cli(ladder, "challenge", *CHECK)
+        save(pending, dict(pending, event="verified", finished=True, ranked_confirmed=True,
+                           bot=dict(PLAYERS[BOT], author_id=RIVAL)))
+        with self.assertRaises(ValueError):
+            cli(ladder, "challenge", *SELECT)
+        save(pending)
+        self.assertTrue(cli(ladder, "challenge", *CHECK)["ranked_confirmed"])
+        self.post.assert_not_called()
+
+    def test_history_and_confirmation_reject_same_ambiguous_row(self):
+        recent = self.real_recent(self.client, Mock(bot_id=BOT))
+        match, = recent["matches"]
+        self.assertEqual((match["date"], match["seat"], match["result"]), ("today", 1, "win"))
+        self.assertEqual(match["players"][0]["bot_id"], HIGH)
+        self.table.return_value = history().replace("<td>today", f'<td><a href="/match/{GAME}"></a>today')
+        with self.assertRaises(ValueError):
+            self.real_recent(self.client, Mock(bot_id=BOT))
+        self.assertIn("warning", self.submit())
+        self.assertIn("warning", cli(ladder, "challenge", *CHECK))
+        self.post.assert_called_once()
+
+    def test_conflicting_history_game_bot_and_author(self):
+        link = f'<a href="/game/ranklist/{GAME}/{HIGH}"></a>'
+        for broken in (history().replace(GAME, LOW), history().replace(link, link.replace(HIGH, LOW) + link),
+                       history().replace('class="smallusername">me', f'class="smallusername" href="/account/{RIVAL}">me')):
+            self.table.return_value = broken
+            with self.assertRaises(ValueError):
+                self.real_recent(self.client, Mock(bot_id=BOT))
+        self.table.return_value = history().replace('class="smallusername">op',
+                                                    f'class="smallusername" href="/account/{OWNER}">op')
+        self.assertIn("warning", self.submit())
+        self.post.assert_called_once()
 
     def test_malformed_receipt_is_uncertain(self):
         self.post.return_value = {"success": True, "matchid": "not-a-match"}
-        self.assertEqual(cli(ladder, "challenge", *APPLY)["event"], "uncertain")
+        self.assertEqual(self.submit()["event"], "uncertain")
         self.replay.assert_not_called()
 
     def test_rejected_request_is_not_retried(self):
         self.post.side_effect = Rejected()
-        self.assertEqual(cli(ladder, "challenge", *APPLY)["event"], "rejected")
-        self.assertFalse(cli(ladder, "challenge", *APPLY)["submitted"])
-        self.assertEqual(self.post.call_count, 1)
+        self.assertEqual(self.submit()["event"], "rejected")
+        with self.assertRaises(ValueError):
+            cli(ladder, "challenge", *APPLY)
+        self.post.assert_called_once()
+
+    def test_missing_session_and_redirected_profile(self):
+        ladder.Session.side_effect = AuthRequired()
+        self.stub(manual, "temporary_profile", return_value=True)
+        with self.assertRaisesRegex(ValueError, "重定向"):
+            cli(ladder, "opponents", BOT)
+        self.post.assert_not_called()
 
     def test_interleaved_match_and_conflicting_version(self):
         self.table.return_value = history(GAME)
-        result = cli(ladder, "challenge", *APPLY)
+        result = self.submit()
         self.assertEqual(result["event"], "submitted")
         self.assertFalse(result["ranked_confirmed"])
         self.table.return_value = history(version=9)
@@ -231,18 +390,33 @@ class ManualCommands(unittest.TestCase):
         self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "verified")
         self.assertEqual(self.post.call_count, 1)
 
+    def test_old_receipt_outside_recent_window_is_not_counted_twice(self):
+        self.assertEqual(self.submit()["event"], "verified")
+        self.assertEqual(self.submit()["event"], "uncertain")
+        self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "uncertain")
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_second_preview_after_opponent_upgrade_invalidates_first(self):
+        cli(ladder, "challenge", BOT, HIGH)
+        with patch.dict(PLAYERS, {HIGH: dict(PLAYERS[HIGH], version_id=GAME, ranked_version_id=GAME)}):
+            with self.assertRaisesRegex(ValueError, "预览已失效"):
+                cli(ladder, "challenge", BOT, HIGH)
+            with self.assertRaises(ValueError):
+                cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER)
+        self.post.assert_not_called()
+
     def test_old_receipt_never_matches(self):
         challenge.ladder_control.recent.return_value = {"match_ids": [MID]}
-        self.assertEqual(cli(ladder, "challenge", *APPLY)["event"], "uncertain")
+        self.assertEqual(self.submit()["event"], "uncertain")
         self.replay.assert_not_called()
 
     def test_public_finish_alone_does_not_confirm_ranking(self):
         self.table.return_value = ""
-        table = challenge.MatchTable()
+        table = MatchTable()
         table.feed(history())
         table.rows[0].update(status="已完成", game="Amazons", selfplay=False)
         self.public.return_value = {"matches": table.rows}
-        result = cli(ladder, "challenge", *APPLY)
+        result = self.submit()
         self.assertTrue(result["finished"])
         self.assertFalse(result["ranked_confirmed"])
         self.table.return_value = history()
@@ -252,7 +426,7 @@ class ManualCommands(unittest.TestCase):
     def test_pending_rate_limit_stops_without_requery(self):
         self.post.side_effect = RateLimited()
         with self.assertRaises(Uncertain):
-            cli(ladder, "challenge", *APPLY)
+            self.submit()
         challenge.ladder_control.recent.assert_called_once()
         self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "uncertain")
         self.post.assert_called_once()
@@ -260,35 +434,12 @@ class ManualCommands(unittest.TestCase):
     def test_request_was_recorded_before_unexpected_exit(self):
         self.post.side_effect = KeyboardInterrupt()
         with self.assertRaises(KeyboardInterrupt):
-            cli(ladder, "challenge", *APPLY)
-        self.assertEqual(cli(ladder, "challenge", *APPLY)["event"], "uncertain")
+            self.submit()
+        self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "uncertain")
         self.post.assert_called_once()
 
     def test_torn_record_blocks_submission(self):
         (self.base / "events.jsonl").write_text('{"event":', encoding="utf8")
         with self.assertRaises(ValueError):
-            cli(ladder, "challenge", *APPLY)
-        self.post.assert_not_called()
-
-    def test_missing_session_and_redirected_profile(self):
-        self.stub(doctor, "Session", side_effect=AuthRequired())
-        self.stub(doctor, "page", return_value="")
-        self.stub(manual, "temporary_profile", return_value=True)
-        self.assertEqual(cli(doctor, BOT)["checks"]["session"], "not_visible")
-        self.post.assert_not_called()
-
-    def test_preflight(self):
-        self.stub(doctor, "Session", return_value=self.client)
-        self.stub(doctor, "directory", return_value=self.base)
-        probe = self.stub(doctor, "page", return_value="")
-        self.stub(manual, "temporary_profile", return_value=False)
-        report = cli(doctor, *ARGS, *SELECT)
-        self.assertTrue(report["ready"])
-        self.assertEqual(report["candidates"], 2)
-        self.client.html.side_effect = AuthRequired()
-        self.assertEqual(cli(doctor, BOT)["checks"]["identity"], "login_expired_or_denied")
-        probe.side_effect = RateLimited()
-        self.assertEqual(cli(doctor, BOT)["checks"]["network"], "rate_limited")
-        probe.side_effect = ValueError("sensitive")
-        self.assertNotIn("sensitive", json.dumps(cli(doctor, BOT)))
+            self.submit()
         self.post.assert_not_called()

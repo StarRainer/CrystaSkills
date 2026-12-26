@@ -10,12 +10,6 @@ from dataclasses import dataclass, field
 from . import ID, timestamp
 
 
-def eligible(info, candidate, game_id, account):
-    return (info["game_id"] == game_id and info["disabled"] is False and info["ranked"] is True
-            and info["author_id"] != account and info["author_id"] == candidate["author_id"]
-            and info["version_id"] == candidate["copy_id"] and info["version"] == candidate["version"])
-
-
 def schedule(plan):
     for pair in range(1, plan["pairs"] + 1):
         for index, bot in enumerate(plan["opponents"]):

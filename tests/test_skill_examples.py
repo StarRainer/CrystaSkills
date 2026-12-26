@@ -65,18 +65,31 @@ class SkillExamples(unittest.TestCase):
             self.assertFalse(any(a.apply for a in examples))
         self.assertEqual({a.protocol for a in commands if a.action == "create"}, {"simple", "json"})
 
+    def test_ladder_examples_cover_public_and_private_queries(self):
+        examples = self.commands["ladder.py"]
+        self.assertEqual({a.action for a in examples},
+                         {"board", "status", "opponents", "challenge", "join", "leave", "history"})
+        self.assertTrue({(None, None), (1, 100), (26, 40), (30, 30)}
+                        <= {(a.start, a.end) for a in examples if a.action == "board"})
+        self.assertTrue(all(not hasattr(a, "version_id") for a in examples))
+        for action in ("opponents", "challenge"):
+            self.assertTrue({"highest", IDS["BOT_ID_2"]} <= {a.choice for a in examples if a.action == action})
+        self.assertTrue(any(a.action == "report" and a.ladder for a in self.commands["matches.py"]))
+
     def test_account_write_examples_only_preview(self):
         cases = [a for a in self.commands["ladder.py"]
-                 if a.action in ("join", "leave", "challenge") and not getattr(a, "check", False)]
+                 if a.action in ("join", "leave", "challenge")]
         self.assertEqual({a.action for a in cases}, {"join", "leave", "challenge"})
         examples = self.commands["storage.py"]
         self.assertEqual({a.action for a in examples},
                          {"usage", "list", "mkdir", "upload", "download", "verify", "copy", "move", "rename", "delete"})
         self.assertFalse(any(getattr(a, "apply", None) for a in examples))
         for args in cases:
-            self.assertTrue(args.author_id and args.dry_run and not args.apply)
-            if args.action in ("join", "leave"):
-                self.assertTrue(args.version_id and not args.accept_score_reset)
+            self.assertFalse(args.apply or args.dry_run or getattr(args, "accept_score_reset", False))
+            if args.action == "challenge":
+                self.assertEqual(args.choice is None, args.reconcile)
+        for action in ("join", "leave", "challenge"):
+            self.assertEqual({a.reconcile for a in cases if a.action == action}, {True, False})
 
     def test_single_matches_have_explicit_protocol_and_ordered_seats(self):
         commands = self.commands["localai.py"]

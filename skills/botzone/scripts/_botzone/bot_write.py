@@ -1,43 +1,12 @@
 """Coordinate previews and pending writes across all Bot management operations."""
 
-import argparse
 import hashlib
 import json
 from contextlib import contextmanager
 
-from . import object_id, session
+from .writes import bot_directory, load_state
 from .series import exclusive
 from .session import Uncertain
-
-
-class ApplyOnce(argparse.Action):
-    def __call__(self, parser, namespace, values, option_string=None):
-        if getattr(namespace, self.dest) is not None:
-            parser.error("--apply 只能指定一次")
-        setattr(namespace, self.dest, values)
-
-
-def write_options(command):
-    mode = command.add_mutually_exclusive_group()
-    mode.add_argument("--apply", action=ApplyOnce, type=object_id, metavar="ACCOUNT_ID", help="核对账号与预览后提交一次")
-    mode.add_argument("--reconcile", action="store_true", help="仅回查同一操作的待确认结果，不重发")
-
-
-def save_state(path, plan, pending, response_id=None):
-    # One replaceable preview or unresolved request per target, never store source.
-    data = json.dumps(dict(pending=pending, plan=plan, response_id=response_id), ensure_ascii=False).encode()
-    session.save_protected(path, data)
-
-
-def load_state(path, account):
-    if path.is_symlink():
-        raise ValueError("本地提交记录路径异常")
-    if not path.exists():
-        return None
-    state = json.loads(session.protect(path.read_bytes(), decrypt=True))
-    if type(state["pending"]) is not bool or state["plan"]["account_id"] != account:
-        raise ValueError("本地提交记录与当前账号不符")
-    return state
 
 
 def creation_key(game, name):
@@ -61,9 +30,7 @@ def locked_target(client, args):
     html = None if args.apply else client.html("/mybots")
     account = args.apply or client.identity(html)["account_id"]
     key = creation_key(args.game, args.name) if args.action == "create" else args.bot_id
-    # Resolve redirected Windows profile paths before replacing files on the same volume.
-    folder = session.location().parent.resolve() / "bot" / account
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder = bot_directory(account)
     path = folder / (key + ".json")
     with exclusive(folder):
         state = load_state(path, account)

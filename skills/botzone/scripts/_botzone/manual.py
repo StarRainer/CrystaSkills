@@ -1,14 +1,15 @@
 """Only the authenticated manual form can establish challenge eligibility."""
 
+import argparse
 import os
 
-from .bots import inventory
+from .bots import check_listing, inventory
 from . import SITE, object_id, timestamp
 from .catalog import select_game
 from .ladder import require_active
 from .leaderboard import status
 from .rankmatch import RankMatch
-from .versions import public_bot
+from .writes import Once
 
 STRATEGIES = ("highest", "lowest", "above", "below")
 
@@ -17,44 +18,58 @@ def temporary_profile():
     return os.name == "nt" and "#!sandbox." in os.environ.get("LOCALAPPDATA", "").lower()
 
 
-def arguments(cmd, *, challenge=False):
-    if challenge:
-        cmd.add_argument("bot_id", type=object_id)
-    else:
-        who = cmd.add_mutually_exclusive_group()
-        who.add_argument("bot_id", type=object_id, nargs="?")
-        who.add_argument("--game", help="仅限本人该游戏只有一个 Bot")
-    cmd.add_argument("--author-id", type=object_id, required=challenge)
-    cmd.add_argument("--version-id", type=object_id, required=challenge, help="锁定本人在榜版本的复制 ID")
-    selection = cmd.add_mutually_exclusive_group()
-    selection.add_argument("--strategy", choices=STRATEGIES, help="在本次可挑战名单内选人")
-    selection.add_argument("--opponent", type=object_id, help="指定可挑战 Bot ID，不替换")
+def add_choice(group):
+    group.add_argument("choice", nargs="?", metavar="TARGET",
+                       help="对手 Bot ID，或 " + "、".join(STRATEGIES))
 
 
-def target(client, args, listing=None):
+def arguments(cmd):
+    cmd.add_argument("bot_id", type=object_id, nargs="?", metavar="BOT_ID", help="省略时需能唯一确定本人 Bot")
+    cmd.add_argument("--game", action=Once, help="仅限本人该游戏只有一个 Bot")
+    add_choice(cmd)
+
+
+def parse_choice(parser, args):
+    choice = args.choice
+    args.strategy = choice if choice in STRATEGIES else None
+    args.opponent = None
+    if choice and not args.strategy:
+        try:
+            args.opponent = object_id(choice)
+        except argparse.ArgumentTypeError:
+            parser.error("请提供对手 Bot ID 或 highest、lowest、above、below")
+    if choice == "" or (args.opponent and args.opponent == args.bot_id):
+        parser.error("请指定有效的其他 Bot 或策略")
+
+
+def target(client, args, listing=None, account=None):
     if listing is None:
         listing = client.html("/mybots")
-    account = client.identity(listing)["account_id"]
-    if args.author_id and account != args.author_id:
-        raise ValueError("登录账号与目标不符。")
+    if account is None:
+        account = client.identity(listing)["account_id"]
     bots = inventory(listing)
     if args.bot_id:
         found = [b for b in bots if b["bot_id"] == args.bot_id]
-    elif args.game:
+    elif args.game is not None:
         game = select_game(args.game)
         found = [b for b in bots if b["game_id"] == game["game_id"]]
     else:
         found = bots
-    if len(found) != 1:
-        raise ValueError("无法唯一确定本人 Bot，请用 bot.py list 核对后指定 Bot ID。")
+    if not found:
+        raise ValueError("没有匹配的本人 Bot，请用 bot.py list 核对。")
+    if len({b["bot_id"] for b in found}) != len(found):
+        raise ValueError("本人列表出现重复 Bot ID，已停止")
+    if len(found) > 1:
+        options = "、".join(f"{b['name']!r} ({b['bot_id']})" for b in found[:10])
+        raise ValueError("请指定本人 Bot ID，匹配项（最多十个）：" + options)
     bot = found[0]
-    me = public_bot(bot["bot_id"])
-    if (me["author_id"] != account or me["game_id"] != bot["game_id"]
-            or me["disabled"] is not False or me["ranked"] is not True
-            or args.version_id and me["version_id"] != args.version_id):
-        raise ValueError("本人 Bot 的账号、游戏、参赛状态或版本不符。")
+    me = status(bot["bot_id"])
+    if me["author_id"] != account or me["game_id"] != bot["game_id"] or me["bot_id"] != bot["bot_id"]:
+        raise ValueError("本人 Bot 的账号或游戏不符。")
+    check_listing(bots, me)
+    require_active(me, None)
     return {k: me[k] for k in ("author_id", "bot_id", "game_id", "game", "version_id",
-                               "name", "author", "version", "score")}
+                               "name", "author", "version", "score", "rank")}
 
 
 def form_path(me):
@@ -71,7 +86,7 @@ def roster(client, me):
 def ranked(row, game_id):
     info = status(row["bot_id"])
     require_active(info, row.get("version_id"))
-    if (info["game_id"] != game_id or any(info[k] != row[k] for k in ("author_id", "version", "name", "author"))
+    if (info["game_id"] != game_id or any(info[k] != row[k] for k in ("bot_id", "author_id", "version", "name", "author"))
             or abs(info["score"] - row["score"]) > 0.00501):
         raise ValueError("候选与排名信息已变化，无法核实当前名次，请刷新候选。")
     return dict(row, rank=info["rank"], version_id=info["version_id"], score=info["score"])
@@ -83,18 +98,26 @@ def choose(result, strategy, opponent):
     rows = result["candidates"]
     if not rows:
         return None
+    seen = {me["rank"]}
+
+    def candidate(row):
+        item = ranked(row, me["game_id"])
+        if item["rank"] in seen:
+            raise ValueError("候选名次冲突，请重新查询")
+        seen.add(item["rank"])
+        return item
+
     if opponent:
         item = next((r for r in rows if r["bot_id"] == opponent), None)
-        return ranked(item, me["game_id"]) if item else None
+        return candidate(item) if item else None
     adjacent = strategy in ("above", "below")
-    if adjacent and "rank" not in me:
-        me.update(ranked(me, me["game_id"]))
     # Only scores tied at the selection boundary require a rank lookup.
     for score in sorted({r["score"] for r in rows}, reverse=strategy in ("highest", "below")):
-        if ((strategy == "above" and score < me["score"])
-                or (strategy == "below" and score > me["score"])):
+        # The form rounds to two decimals, so resolve the boundary by rank.
+        if ((strategy == "above" and score < me["score"] - 0.00501)
+                or (strategy == "below" and score > me["score"] + 0.00501)):
             continue
-        group = [ranked(r, me["game_id"]) for r in rows if r["score"] == score]
+        group = [candidate(r) for r in rows if r["score"] == score]
         if adjacent:
             if strategy == "above":
                 group = [r for r in group if r["rank"] < me["rank"]]
