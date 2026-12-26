@@ -36,9 +36,10 @@
 | --- | --- |
 | `status` | `preview` 仅预览，`pending` 证据不足，`partial` 有已确认的差异，`conflict` 发生冲突，`verified` 全部核实，`rejected` 平台明确拒绝 |
 | `phase`、`error_code` | 当前阶段和稳定的错误类别。字段缺失或值为 null 表示没有证据，不能推断成功或失败 |
-| `CONNECTION_FAILED`、`READ_TIMEOUT`、`HTTP_ERROR` | 查看请求阶段和是否已有写入。只读查询允许有限退避。写入结果不明时只回查 |
+| `CONNECTION_FAILED`、`READ_TIMEOUT`、`INCOMPLETE_RESPONSE`、`HTTP_ERROR` | 查看请求阶段和是否已有写入。只读查询允许有限退避。写入结果不明时只回查 |
 | `AUTH_REQUIRED`、`RATE_LIMITED` | 恢复原账号或等待限流结束 |
 | `WRITE_UNKNOWN`、`PENDING_OPERATION` | 写入可能已发生，先核实原操作。`cause_code` 表示底层网络原因，`retry_after` 为平台给出的等待秒数 |
 | `REJECTED` | 仅明确拒绝的那次请求未被接受。先核实已完成的步骤，解决原因后重新预览 |
+| `PREVIEW_MISMATCH`、`DESTINATION_CHANGED` | 文件或目标已变动，未发送文件，先重新核对路径、内容和预览 |
 | `SETTINGS_MISMATCH`、`LISTING_MISMATCH` | 核对差异和修复资格。列表与详情冲突时先等待数据一致 |
 | `SOURCE_MISMATCH`、`TARGET_CONFLICT`、`VISIBILITY_CONFLICT` | 不允许自动修复，必须核对原提交和账号 |

@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from . import SITE, forms, get, page, session, writes
+from .errors import error_info
 
 
 class Person(HTMLParser):
@@ -142,6 +143,7 @@ def submit(client, plan, data):
     field, target = plan["field"], plan["after"]
     client.require(account)
     acknowledged = True
+    failure = {}
     try:
         if field == "nickname":
             forms.post(client, "/config/changenick", {"nick": target})
@@ -150,9 +152,10 @@ def submit(client, plan, data):
             upload = forms.multipart({}, "avatar", "avatar." + ext, data,
                                      content_type="image/png" if ext == "png" else "image/jpeg")
             forms.result(client.fetch("/config/changeavatar", **upload)[0])
-    except (session.Uncertain, OSError):
+    except (session.Uncertain, OSError) as exc:
         # The request may have succeeded. Only read back, never resubmit.
         acknowledged = False
+        failure = error_info(exc)
 
     receipt = dict(plan, dry_run=False, changed=True, acknowledged=acknowledged)
     try:
@@ -166,9 +169,11 @@ def submit(client, plan, data):
             # A changed image alone is insufficient evidence after a lost response.
             if acknowledged and current != plan["before"]:
                 return dict(receipt, verification="avatar_changed", remote_sha256=current)
-    except (ValueError, OSError):
-        pass
-    raise session.Uncertain(f"提交结果待核实，请用 profile.py info {account} 查看资料及头像，勿自动重试。")
+    except (ValueError, OSError) as exc:
+        failure.update(error_info(exc))
+    raise session.Uncertain(f"提交结果待核实，请用 profile.py info {account} 查看资料及头像，勿自动重试。",
+                            action="edit", account_id=account, phase="verify", acknowledged=acknowledged,
+                            next_command=["profile.py", "info", account], **failure)
 
 
 def edit(field, value, apply):

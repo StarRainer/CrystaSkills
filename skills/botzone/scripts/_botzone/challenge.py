@@ -7,7 +7,7 @@ import time
 from . import ID, RateLimited, SITE, object_id, positive
 from . import ladder_control, manual
 from .forms import Rejected, post
-from .errors import error_info
+from .errors import Problem, error_info
 from .ladder_state import append, locked, records, save_preview
 from .matchlist import for_version, match_status, result_for, verify_replay
 from .session import AuthRequired, Session, Uncertain
@@ -148,12 +148,15 @@ def submit(client, args, path, original, listing):
     except (RateLimited, AuthRequired) as exc:
         raise Uncertain("请暂停请求，恢复后用 --reconcile 核对，勿重发。", **error_info(exc),
                         next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"]) from None
-    except (OSError, ValueError, KeyError, TypeError):
-        return follow(client, args, folder, record)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        result = follow(client, args, folder, record)
+        if "error_code" not in result:
+            result.update(phase="submit", **error_info(exc))
+        return result
     mid = reply.get("matchid")
     if (not isinstance(mid, str) or not re.fullmatch(ID, mid) or mid in before
             or any(r.get("match_id") == mid for r in journal.values())):
-        return follow(client, args, folder, record)
+        return dict(follow(client, args, folder, record), receipt_invalid=True)
     receipt = transition(folder, record, "submitted", submitted=True, match_id=mid,
                          source=SITE + "/match/" + mid, ranked_confirmed=False)
     return follow(client, args, folder, receipt)
@@ -184,10 +187,13 @@ def execute(args):
                 result["preview_id"] = save_preview(path, plan, original)
             return dict(result, account_id=account, kind="manual_challenge", dry_run=True,
                         submitted=False, ready=bool(chosen))
+        result = {k: v for k, v in result.items() if k not in ("before", "request_id")}
+        result.update(action="challenge", account_id=account, bot_id=args.bot_id)
         if result.get("event") in ("uncertain", "submitted"):
             result.setdefault("error_code", "WRITE_UNKNOWN")
             result.setdefault("phase", "verify")
             result.update(status="pending", next_command=["ladder.py", "challenge", args.bot_id, "--reconcile"])
-        elif result.get("event") == "rejected":
-            result.update(status="rejected", error_code="REJECTED", phase="submit")
-        return {k: v for k, v in result.items() if k not in ("before", "request_id")}
+            raise Uncertain("挑战结果待确认，稍后仅用 --reconcile 核验，勿重发。", **result)
+        if result.get("event") == "rejected":
+            raise Problem("平台明确拒绝了本次挑战。", status="rejected", error_code="REJECTED", phase="submit", **result)
+        return result

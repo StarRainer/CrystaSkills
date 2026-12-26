@@ -122,5 +122,5 @@ python -X utf8 .agents/skills/botzone/scripts/ladder.py join BOT_ID --reconcile
 python -X utf8 .agents/skills/botzone/scripts/ladder.py leave BOT_ID --reconcile
 ```
 
-- `rejected` 或平台明确拒绝时报告拒绝。`not_submitted` 表示本次未发出。没有回执时，新出现的对局也可能来自自动匹配，不得凭 `history` 推断挑战成功。无法唯一确认时保留记录，暂停该账号后续操作。遇到限流先停。
+- 挑战回执为 `submitted` 且还未核实计分时，或出现 `uncertain`、`rejected` 时，命令以非零状态退出，详情见标准错误中的 JSON。明确拒绝时报告拒绝。`not_submitted` 表示本次未发出。没有回执时，新出现的对局也可能来自自动匹配，不得凭 `history` 推断挑战成功。无法唯一确认时保留记录，暂停该账号后续操作。遇到限流先停。
 - 会话不可见时检查[登录状态](auth.md)、系统用户及 Windows 目录重定向。账号锁与操作记录位于本机会话目录的 `ladder/ACCOUNT_ID/` 下。不要通过换环境、清空记录、循环执行或创建定时任务重试。同一账号避免跨设备并发操作，平台可能在最后一次核实与实际提交之间发生变化。

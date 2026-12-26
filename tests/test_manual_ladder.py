@@ -11,6 +11,7 @@ from test_botzone import BOT, GAME, MID, VER, cli, skill
 from _botzone import RateLimited, challenge, ladder_state, manual, session
 from _botzone.matchlist import MatchTable
 from _botzone.forms import Rejected
+from _botzone.errors import Problem
 from _botzone.rankmatch import RankMatch
 from _botzone.session import AuthRequired, Uncertain
 
@@ -300,11 +301,38 @@ class ManualCommands(unittest.TestCase):
                 cli(ladder, "challenge", *args)
         self.assertEqual(self.post.call_count, 1)
 
+    def failure(self, operation, *args):
+        with self.assertRaises(Problem) as failed:
+            operation(*args)
+        return failed.exception.details
+
+    def test_failed_challenge_uses_stderr_and_nonzero_exit(self):
+        def run():
+            with patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
+                self.assertEqual(ladder.run(self.submit), 1)
+                self.assertEqual(out.getvalue(), "")
+                return json.loads(err.getvalue())
+
+        self.post.side_effect = Rejected()
+        self.assertEqual(run()["error_code"], "REJECTED")
+        self.post.side_effect = Uncertain("private", cause_code="READ_TIMEOUT")
+        info = run()
+        self.assertEqual((info["cause_code"], info["phase"]), ("READ_TIMEOUT", "submit"))
+        self.assertEqual(info["next_command"], ["ladder.py", "challenge", BOT, "--reconcile"])
+        self.assertNotIn("private", str(info))
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_limited_challenge_verification_preserves_wait(self):
+        self.table.side_effect = RateLimited(after=27)
+        result = self.failure(self.submit)
+        self.assertEqual((result["error_code"], result["phase"], result["retry_after"]), ("RATE_LIMITED", "verify", 27))
+        self.post.assert_called_once()
+
     def test_unknown_receipt_fences_new_operations(self):
         self.post.side_effect = Uncertain("timeout")
-        self.assertEqual(self.submit()["event"], "uncertain")
+        self.assertEqual(self.failure(self.submit)["event"], "uncertain")
         challenge.ladder_control.recent.return_value = {"match_ids": [MID]}
-        self.assertEqual(cli(ladder, "challenge", *CHECK)["unconfirmed_ids"], [MID])
+        self.assertEqual(self.failure(cli, ladder, "challenge", *CHECK)["unconfirmed_ids"], [MID])
         for args in [APPLY, SELECT, (LOW, "--reconcile")]:
             with self.assertRaises(Uncertain):
                 cli(ladder, "challenge", *args)
@@ -345,8 +373,8 @@ class ManualCommands(unittest.TestCase):
         self.table.return_value = history().replace("<td>today", f'<td><a href="/match/{GAME}"></a>today')
         with self.assertRaises(ValueError):
             self.real_recent(self.client, Mock(bot_id=BOT))
-        self.assertIn("warning", self.submit())
-        self.assertIn("warning", cli(ladder, "challenge", *CHECK))
+        self.assertIn("warning", self.failure(self.submit))
+        self.assertIn("warning", self.failure(cli, ladder, "challenge", *CHECK))
         self.post.assert_called_once()
 
     def test_conflicting_history_game_bot_and_author(self):
@@ -358,17 +386,17 @@ class ManualCommands(unittest.TestCase):
                 self.real_recent(self.client, Mock(bot_id=BOT))
         self.table.return_value = history().replace('class="smallusername">op',
                                                     f'class="smallusername" href="/account/{OWNER}">op')
-        self.assertIn("warning", self.submit())
+        self.assertIn("warning", self.failure(self.submit))
         self.post.assert_called_once()
 
     def test_malformed_receipt_is_uncertain(self):
         self.post.return_value = {"success": True, "matchid": "not-a-match"}
-        self.assertEqual(self.submit()["event"], "uncertain")
+        self.assertEqual(self.failure(self.submit)["event"], "uncertain")
         self.replay.assert_not_called()
 
     def test_rejected_request_is_not_retried(self):
         self.post.side_effect = Rejected()
-        self.assertEqual(self.submit()["event"], "rejected")
+        self.assertEqual(self.failure(self.submit)["event"], "rejected")
         with self.assertRaises(ValueError):
             cli(ladder, "challenge", *APPLY)
         self.post.assert_called_once()
@@ -382,19 +410,19 @@ class ManualCommands(unittest.TestCase):
 
     def test_interleaved_match_and_conflicting_version(self):
         self.table.return_value = history(GAME)
-        result = self.submit()
+        result = self.failure(self.submit)
         self.assertEqual(result["event"], "submitted")
         self.assertFalse(result["ranked_confirmed"])
         self.table.return_value = history(version=9)
-        self.assertIn("warning", cli(ladder, "challenge", *CHECK))
+        self.assertIn("warning", self.failure(cli, ladder, "challenge", *CHECK))
         self.table.return_value = history()
         self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "verified")
         self.assertEqual(self.post.call_count, 1)
 
     def test_old_receipt_outside_recent_window_is_not_counted_twice(self):
         self.assertEqual(self.submit()["event"], "verified")
-        self.assertEqual(self.submit()["event"], "uncertain")
-        self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "uncertain")
+        self.assertEqual(self.failure(self.submit)["event"], "uncertain")
+        self.assertEqual(self.failure(cli, ladder, "challenge", *CHECK)["event"], "uncertain")
         self.assertEqual(self.post.call_count, 2)
 
     def test_second_preview_after_opponent_upgrade_invalidates_first(self):
@@ -408,7 +436,7 @@ class ManualCommands(unittest.TestCase):
 
     def test_old_receipt_never_matches(self):
         challenge.ladder_control.recent.return_value = {"match_ids": [MID]}
-        self.assertEqual(self.submit()["event"], "uncertain")
+        self.assertEqual(self.failure(self.submit)["event"], "uncertain")
         self.replay.assert_not_called()
 
     def test_public_finish_alone_does_not_confirm_ranking(self):
@@ -417,7 +445,7 @@ class ManualCommands(unittest.TestCase):
         table.feed(history())
         table.rows[0].update(status="已完成", game="Amazons", selfplay=False)
         self.public.return_value = {"matches": table.rows}
-        result = self.submit()
+        result = self.failure(self.submit)
         self.assertTrue(result["finished"])
         self.assertFalse(result["ranked_confirmed"])
         self.table.return_value = history()
@@ -429,14 +457,14 @@ class ManualCommands(unittest.TestCase):
         with self.assertRaises(Uncertain):
             self.submit()
         challenge.ladder_control.recent.assert_called_once()
-        self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "uncertain")
+        self.assertEqual(self.failure(cli, ladder, "challenge", *CHECK)["event"], "uncertain")
         self.post.assert_called_once()
 
     def test_request_was_recorded_before_unexpected_exit(self):
         self.post.side_effect = KeyboardInterrupt()
         with self.assertRaises(KeyboardInterrupt):
             self.submit()
-        self.assertEqual(cli(ladder, "challenge", *CHECK)["event"], "uncertain")
+        self.assertEqual(self.failure(cli, ladder, "challenge", *CHECK)["event"], "uncertain")
         self.post.assert_called_once()
 
     def test_torn_record_blocks_submission(self):

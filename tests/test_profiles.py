@@ -160,6 +160,18 @@ class Profiles(unittest.TestCase):
         self.images.side_effect = [(png(1, 1), {}), (png(3, 3), {})]
         self.assertEqual(cli(profile, *args, "--apply", BOT)["verification"], "avatar_changed")
 
+    def test_limited_verification_keeps_phase_and_delay(self):
+        from _botzone import RateLimited
+        args = ("edit", "nickname", "NewName")
+        cli(profile, *args)
+        self.page.side_effect = [card(), RateLimited(after=25)]
+        with self.assertRaises(session.Uncertain) as failed:
+            cli(profile, *args, "--apply", BOT)
+        info = failed.exception.details
+        self.assertEqual((info["error_code"], info["phase"], info["retry_after"]), ("RATE_LIMITED", "verify", 25))
+        self.assertEqual(info["next_command"], ["profile.py", "info", BOT])
+        self.client.fetch.assert_called_once()
+
     def test_unconfirmed_writes_never_retry(self):
         for field, value in (("nickname", "Updated"), ("avatar", self.avatar)):
             args = ("edit", field, value)
