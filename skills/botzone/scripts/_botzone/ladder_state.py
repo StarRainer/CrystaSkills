@@ -10,7 +10,7 @@ from .manual import temporary_profile
 from . import previews, session
 from .session import Uncertain
 from .bots import inventory
-from .writes import bot_directory, ensure_available, exclusive, load_state
+from .writes import JOURNAL_FORMAT, bot_directory, ensure_available, exclusive, has_settings, invalid_pending, load_state
 
 
 def directory(account):
@@ -22,14 +22,14 @@ def directory(account):
 def append(folder, event, **fields):
     row = dict(event=event, utc=timestamp(), **fields)
     with (folder / "events.jsonl").open("a", encoding="utf8") as stream:
-        stream.write(json.dumps(row, ensure_ascii=True, allow_nan=False) + "\n")
+        stream.write(json.dumps(dict(row, format=JOURNAL_FORMAT), ensure_ascii=True, allow_nan=False) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
     return row
 
 
 def records(folder):
-    """Read both legacy user-assigned and automatically generated request IDs."""
+    """Validate challenge transitions and prevent receipt reuse."""
     path = folder / "events.jsonl"
     latest = {}
     receipts = {}
@@ -40,7 +40,7 @@ def records(folder):
             for line in log:
                 entry = json.loads(line)
                 key = entry["request_id"]
-                if (not line.endswith("\n") or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key)
+                if (not line.endswith("\n") or not isinstance(key, str) or not key
                         or entry["event"] not in ("sending", "submitted", "verified", "rejected")):
                     raise ValueError("挑战记录异常，请手动核对，勿重复开局。")
                 event = entry["event"]
@@ -70,7 +70,11 @@ def unresolved(folder, account):
     pending = []
     for entry in records(folder).values():
         if entry["event"] in ("sending", "submitted"):
+            if entry.pop("format", None) != JOURNAL_FORMAT or not re.fullmatch(r"[0-9a-f]{32}", entry["request_id"]):
+                raise invalid_pending()
             bot = entry["bot"]
+            if not has_settings(bot):
+                raise invalid_pending()
             if (bot["author_id"] != account or not re.fullmatch(ID, bot["bot_id"])
                     or not re.fullmatch(ID, bot["version_id"])
                     or entry["event"] == "submitted" and not re.fullmatch(ID, entry["match_id"])):
@@ -79,8 +83,8 @@ def unresolved(folder, account):
     switch = load_state(folder / "switch.json", account)
     if switch:
         plan = switch["plan"]
-        if not switch["pending"] or plan["action"] not in ("join", "leave"):
-            raise ValueError("天梯切换记录异常")
+        if plan.get("action") not in ("join", "leave") or not has_settings(plan):
+            raise invalid_pending()
         pending.append((plan["action"], plan["bot_id"], plan))
     if len(pending) > 1:
         raise Uncertain("有多条未核实的天梯操作，无法唯一确定，请手动核对，勿重发。")

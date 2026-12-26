@@ -35,6 +35,8 @@ def locked(client, args, account):
         for path in sorted(folder.glob("*.json")):
             state = writes.load_state(path, account)
             plan = state["plan"]
+            if plan.get("action") != "upload" or plan.keys() != {"action", "account_id", "remote", "bytes", "sha256"}:
+                raise writes.invalid_pending()
             plans.append(plan)
             if plan["remote"] == getattr(args, "remote", None):
                 if record is not None:

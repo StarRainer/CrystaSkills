@@ -13,7 +13,7 @@ from .leaderboard import status
 from .matchlist import MatchTable, result_for
 from .session import Session, Uncertain
 from .versions import public_bot
-from .writes import save_state, write_options
+from .writes import save_pending, write_options
 
 
 def arguments(commands):
@@ -22,7 +22,7 @@ def arguments(commands):
                                   description=label + ("，仅限当前账号" if action == "history" else "，默认预览，切换可能清零积分"))
         cmd.add_argument("bot_id", type=object_id, metavar="BOT_ID")
         if action != "history":
-            write_options(cmd, allow_dry_run=True)
+            write_options(cmd)
             cmd.add_argument("--accept-score-reset", action="store_true", help="执行切换时确认接受积分可能被清零")
 
 
@@ -101,9 +101,9 @@ def inspect(listing, args):
             if other["game_id"] == info["game_id"] and other["bot_id"] != args.bot_id:
                 if public_bot(other["bot_id"])["ranked"]:
                     raise ValueError("同游戏已有本人其他 Bot 在榜，请先核实目标与退榜授权")
-    fields = ("bot_id", "game_id", "game", "name", "version_id", "version", "ranked", "ranked_version_id")
+    fields = ("bot_id", "game_id", "game", "name", "version_id", "version", "ranked", "ranked_version_id",
+              "simple_io", "persistent", "open_source")
     plan = dict(action=args.action, account_id=args.author_id, **{k: info[k] for k in fields})
-    plan.update({k: info[k] for k in ("simple_io", "persistent", "open_source") if k in info})
     return plan, dict(plan, rank=info["rank"], score=info["score"], latest_on_ladder=info["latest_on_ladder"])
 
 
@@ -111,9 +111,8 @@ def confirm(listing, args, plan, pending):
     if plan.get("conflict"):
         raise Uncertain("切换回执与目标冲突，请人工核对，勿重发", error_code="TARGET_CONFLICT", status="conflict")
     current, result = inspect(listing, args)
-    if (current["ranked"] != (args.action == "join") or
-            any(current[k] != plan[k] for k in ("account_id", "bot_id", "game_id", "version_id", "version")) or
-            any(k in plan and current.get(k) != plan[k] for k in ("simple_io", "persistent", "open_source"))):
+    fields = ("account_id", "bot_id", "game_id", "version_id", "version", "simple_io", "persistent", "open_source")
+    if current["ranked"] != (args.action == "join") or any(current[k] != plan[k] for k in fields):
         raise Uncertain("无法确认原版本的天梯状态，保留记录，勿重复切换。")
     pending.unlink()
     return dict(result, dry_run=False, changed=True, reconciled=args.reconcile)
@@ -145,12 +144,12 @@ def execute(args):
         if inspect(client.require(account), args)[0] != plan:
             raise ValueError("上榜状态或目标已变化，停止切换，请重新核对")
         previews.invalidate(path)
-        save_state(pending, plan, True)
+        save_pending(pending, plan)
         phase = "submit"
         try:
             reply = post(client, "/mybots/rankbot", {"botid": args.bot_id})
             if receipt(reply, plan).get("receipt_conflict"):
-                save_state(pending, dict(plan, conflict=True), True)
+                save_pending(pending, dict(plan, conflict=True))
                 raise Uncertain("回执与目标不符", status="conflict", error_code="TARGET_CONFLICT")
             if reply["bot"]["ranked"] is not desired:
                 raise ValueError

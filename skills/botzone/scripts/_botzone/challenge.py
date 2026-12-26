@@ -26,7 +26,7 @@ def arguments(commands):
     # Only recovery can omit the target. It must not select a new opponent.
     target = cmd.add_mutually_exclusive_group(required=True)
     manual.add_choice(target)
-    write_options(cmd, allow_dry_run=True, reconcile_group=target)
+    write_options(cmd, reconcile_group=target)
     cmd.add_argument("--wait", type=positive, action=Once, metavar="SECONDS", help="执行或回查时等待秒数，默认 60，最多 300")
     return cmd
 
@@ -42,7 +42,7 @@ def binding(args, result):
     me = result["bot"]
     return dict(action=args.action, account_id=me["author_id"], bot_id=me["bot_id"], game_id=me["game_id"],
                 version_id=me["version_id"], version=me["version"], choice=args.choice,
-                **{k: me[k] for k in ("simple_io", "persistent", "open_source") if k in me})
+                simple_io=me["simple_io"], persistent=me["persistent"], open_source=me["open_source"])
 
 
 def verify(client, args, record):
@@ -165,10 +165,6 @@ def submit(client, args, path, original, listing):
 
 
 def validate(args):
-    if args.reconcile and (args.choice or args.apply or args.dry_run):
-        raise ValueError("--reconcile 只回查原操作，不可指定目标、预览或提交。")
-    if not args.reconcile and not args.choice:
-        raise ValueError("请指定对手 Bot ID 或策略。")
     if args.wait and (args.wait > 300 or not (args.apply or args.reconcile)):
         raise ValueError("--wait 仅在执行或回查时使用，最多 300 秒。")
     args.wait = args.wait or 60

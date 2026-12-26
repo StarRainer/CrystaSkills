@@ -85,7 +85,7 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py create Ataxx Demo cpp17 sim
 python -X utf8 .agents/skills/botzone/scripts/bot.py publish BOT_ID player.cpp --reconcile
 ```
 
-预览和待确认信息保存在本机账号状态目录，不含源码。核实提交成功后自动清除。无法确认时保留待确认信息，核对 `list`、`versions` 和[我的 Bot](https://www.botzone.org.cn/mybots)，不要换账号、清空记录或重复提交。旧版发布目录中的待确认记录需要按原 Bot 和版本人工核实。
+预览和待确认信息保存在本机账号状态目录，不含源码。核实提交成功后自动清除。无法确认时保留待确认信息，核对 `list`、`versions` 和[我的 Bot](https://www.botzone.org.cn/mybots)，不要换账号、清空记录或重复提交。
 
 ## 待确认操作和定向修复
 

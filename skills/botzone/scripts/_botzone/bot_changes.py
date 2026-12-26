@@ -9,7 +9,7 @@ from . import object_id, previews, session, versions
 from .bots import check_listing, inventory
 from .bot_write import check_target, check_visibility, locked_target, record_problem, recovery_command
 from .errors import error_info
-from .writes import persist, save_state, write_options
+from .writes import persist, save_pending, write_options
 from .forms import Rejected, bot_switches, post
 from .bot_receipt import conflict, receipt
 from .bot_forms import FIELDS, Controls, matching, setting_value
@@ -121,8 +121,6 @@ def verify(client, plan, html=None):
                             status="conflict", phase="verify", error_code="TARGET_CONFLICT")
         return dict(removed_from_list=True, deleted=True)
     actual = snapshot(html, plan["bot_id"], plan["account_id"], expect_private=not plan["after"]["open_source"])
-    if "version_ids" not in plan:  # Pending edits saved by older installations.
-        actual.pop("version_ids", None)
     expected = {k: plan[k] for k in actual}
     expected["settings"] = plan["after"]
     if actual != expected:
@@ -228,6 +226,6 @@ def execute(args):
                 raise ValueError("提交前目标或设置已变化，请重新预览")
             check_confirmation(saved, args.confirmation)
         previews.invalidate(path)
-        submitted = save_state(path, plan, True, status="pending", phase="submit")
+        submitted = save_pending(path, plan, status="pending", phase="submit")
         evidence = complete_change(client, path, submitted, submission=(endpoint, fields))
         return dict(action=args.action, bot_id=args.bot_id, account_id=account, dry_run=False, changed=True, **evidence)

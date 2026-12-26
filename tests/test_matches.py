@@ -229,10 +229,6 @@ class MatchTests(unittest.TestCase):
                     self.assertEqual((result["failed"], result["skipped"]), (1, 0))
                     self.assertEqual(result["failures"][0]["stage"], "existing")
                     self.assertEqual(path.read_bytes(), original)
-            # Older downloads did not include the public table's original status text.
-            del data["raw_status"]
-            path.write_text(json.dumps(data), encoding="utf8")
-            self.assertEqual(cli(matches, "download", tmp, MID)["skipped_ids"], [MID])
         self.page.assert_not_called()
 
     def test_invalid_local_data_cannot_break_the_batch_receipt(self):

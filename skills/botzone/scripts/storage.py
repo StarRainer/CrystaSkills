@@ -31,7 +31,7 @@ def arguments():
     ):
         cmd = commands.add_parser(action, help=help_text, description=help_text, allow_abbrev=False)
         if action == "list":
-            cmd.add_argument("path", nargs="?", default="", help="省略时列出根目录")
+            cmd.add_argument("remote", nargs="?", default="", help="省略时列出根目录")
         if action in ("upload", "verify"):
             cmd.add_argument("local", type=Path, help="本地文件")
         if action not in ("usage", "list"):
@@ -103,14 +103,14 @@ def upload(client, local, remote, apply, account, record, slot):
     plan = dict(remote=remote, reused=False, new_directories=missing, **info)
     slot.check(plan, apply, compatible=shared_parents)
     if apply:
+        journal = dict(action="upload", account_id=account, remote=remote, **info)
         stage = "mkdir"
         try:
             storage.create_directories(client, missing)
             stage = "preflight"
             storage.check_destination(client, directory, name, size)
-            journal = dict(action="upload", account_id=account, author_id=account, remote=remote, **info)
             stage = "record"
-            writes.save_state(record, journal, True)
+            writes.save_pending(record, journal)
             stage = "upload"
             storage.send_file(client, directory, name, data)
             del data
@@ -121,9 +121,8 @@ def upload(client, local, remote, apply, account, record, slot):
         except Rejected as exc:
             if stage == "upload":
                 record.unlink()
-            exc.details.update(action="upload", account_id=account, author_id=account, remote=remote,
-                               **info, phase=stage, dry_run=False, uploaded=False, reused=False, verified=False,
-                               verification="unverified")
+            exc.details.update(**journal, phase=stage, dry_run=False, uploaded=False, reused=False,
+                               verified=False, verification="unverified")
             raise
         except (OSError, ValueError) as exc:
             if stage == "record":
@@ -132,12 +131,10 @@ def upload(client, local, remote, apply, account, record, slot):
                               verified=False, verification="unverified", **journal) from None
             if stage == "preflight":
                 details = error_info(exc) if isinstance(exc, Problem) else {"error_code": "DESTINATION_CHANGED"}
-                raise Problem("未发送文件，请检查目录和目标文件状态", phase=stage, action="upload", remote=remote,
-                              account_id=account, author_id=account, dry_run=False, uploaded=False, reused=False,
-                              verified=False, verification="unverified", **info, **details) from None
+                raise Problem("未发送文件，请检查目录和目标文件状态", phase=stage, dry_run=False, uploaded=False,
+                              reused=False, verified=False, verification="unverified", **journal, **details) from None
             raise Uncertain("上传或回读未核实，请先核对目录和文件摘要，勿重发",
-                            action="upload", account_id=account, author_id=account, phase=stage,
-                            remote=remote, **info, **error_info(exc), dry_run=False,
+                            phase=stage, **journal, **error_info(exc), dry_run=False,
                             uploaded=False if stage == "mkdir" else None, reused=None, verified=False,
                             verification="unverified", next_command=["storage.py", "verify", str(local), remote]) from None
     return dict(plan, bytes_required=size, uploaded=apply, dry_run=not apply, verified=apply,
@@ -168,29 +165,29 @@ def main():
     if args.action == "download" and (args.out.exists() or args.out.is_symlink()):
         raise ValueError("下载目标已存在，请指定新文件")
     client = Session()
-    author_id = getattr(args, "apply", None)
-    apply = author_id is not None
+    account = getattr(args, "apply", None)
+    apply = account is not None
     if not apply:
-        author_id = client.identity()["account_id"]
-    with storage_state.locked(client, args, author_id) as (record, plans):
-        return execute(client, args, author_id, apply, record, plans)
+        account = client.identity()["account_id"]
+    with storage_state.locked(client, args, account) as (record, plans):
+        return execute(client, args, account, apply, record, plans)
 
 
-def execute(client, args, author_id, apply, record, plans):
+def execute(client, args, account, apply, record, plans):
     if args.action in ("mkdir", "upload", "copy", "move", "rename", "delete"):
         source = previews.local_path(args.local) if args.action == "upload" else None
-        slot = previews.Preview(record, author_id, args.action, args.remote, getattr(args, "target", None), source)
+        slot = previews.Preview(record, account, args.action, args.remote, getattr(args, "target", None), source)
         if not apply:
             slot.begin()
     if args.action in ("usage", "list"):
-        result = storage.listing(client, getattr(args, "path", ""))
+        result = storage.listing(client, getattr(args, "remote", ""))
         if args.action == "usage":
             result.pop("entries")
             result["pending_uploads"] = plans
     elif args.action == "mkdir":
         result = mkdir(client, args.remote, apply, slot)
     elif args.action == "upload":
-        result = upload(client, args.local, args.remote, apply, author_id, record, slot)
+        result = upload(client, args.local, args.remote, apply, account, record, slot)
     elif args.action in ("download", "verify"):
         result = read_file(client, args)
         if args.action == "verify":
@@ -203,9 +200,7 @@ def execute(client, args, author_id, apply, record, plans):
     if args.action in ("mkdir", "delete", "copy", "move", "rename"):
         result.setdefault("verified", apply)
         result["verification"] = ("tree" if apply else "plan")
-    if args.action in ("usage", "list"):
-        result["remote"] = result["path"]
-    return dict(action=args.action, account_id=author_id, author_id=author_id, **result)
+    return dict(action=args.action, account_id=account, **result)
 
 
 if __name__ == "__main__":

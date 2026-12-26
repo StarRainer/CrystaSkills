@@ -44,14 +44,12 @@ class Preview:
         self.path = path.with_suffix(".pv")
         self.account = account
         self.owner = caller()
-        self.request = fingerprint(action, *arguments)
+        self.request = fingerprint(writes.JOURNAL_FORMAT, action, *arguments)
         self.previous = None
-        saved = writes.load_state(self.path, account)
+        saved = writes.load_state(self.path, account, pending=False)
         now = time.time()
         self.rows = []
         if saved:
-            if saved["pending"]:
-                raise ValueError("本地预览记录异常")
             for row in saved["plan"]["entries"]:
                 if now < row["expires"] <= now + LIFETIME:
                     self.rows.append(row)

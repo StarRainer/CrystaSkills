@@ -19,7 +19,8 @@ APPLY = ("--apply", MID, "--accept-score-reset")
 
 def live(ranked, **changes):
     row = dict(bot_id=BOT, name="Demo", game="Amazons", game_id=GAME, author_id=MID,
-               version_id=VER, version=3, disabled=False, ranked=ranked, latest_on_ladder=ranked,
+               version_id=VER, version=3, disabled=False, simple_io=True, persistent=False, open_source=False,
+               ranked=ranked, latest_on_ladder=ranked,
                rank=5 if ranked else None, score=1024, ranked_version_id=VER if ranked else None)
     return {**row, **changes}
 
@@ -50,7 +51,7 @@ class LadderControl(unittest.TestCase):
         with patch("sys.stderr", io.StringIO()):
             for args in [("status", BOT, VER), ("join", BOT, "--apply"), ("leave", BOT, "--author-id", MID),
                          ("join", BOT, "--version-id", VER), ("join", BOT, *APPLY, "--apply", VER),
-                         ("leave", BOT, *APPLY, "--reconcile"), ("join", BOT, *APPLY, "--dry-run")]:
+                         ("leave", BOT, *APPLY, "--reconcile"), ("join", BOT, "--dry-run"), ("leave", BOT, "--dry-run")]:
                 with self.subTest(args=args), self.assertRaises(SystemExit):
                     cli(ladder, *args)
         self.Session.assert_not_called()
@@ -118,7 +119,9 @@ class LadderControl(unittest.TestCase):
         folder = ladder_state.bot_directory(MID)
         with ladder_state.exclusive(folder), self.assertRaises(ValueError):
             cli(ladder, "join", BOT, *APPLY)
-        control.save_state(folder / (BOT + ".json"), dict(account_id=MID, action="publish", bot_id=BOT), True)
+        plan = dict(live(False), account_id=MID, action="publish", description="Demo", language="rs",
+                    base_version_id=VER, expected_version=4, sha256="a" * 64, bytes=100)
+        control.save_pending(folder / (BOT + ".json"), plan, operation_id="release-" + VER)
         with self.assertRaisesRegex(Uncertain, "bot.py"):
             cli(ladder, "join", BOT, *APPLY)
         self.client.fetch.assert_not_called()
@@ -136,6 +139,20 @@ class LadderControl(unittest.TestCase):
         self.status.side_effect = [live(False), live(True)]
         with self.assertRaisesRegex(ValueError, "已变化"):
             cli(ladder, "join", BOT, *APPLY)
+        self.client.fetch.assert_not_called()
+
+    def test_unrecognized_switch_never_confirms_or_toggles(self):
+        path = self.base / "switch.json"
+        plan = dict(live(False), account_id=MID, action="join")
+        del plan["open_source"]
+        control.save_pending(path, plan)
+        original = path.read_bytes()
+        self.status.return_value = live(True, open_source=True)
+        for args in (("--reconcile",), APPLY):
+            with self.assertRaises(Uncertain) as error:
+                cli(ladder, "join", BOT, *args)
+            self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+            self.assertEqual(path.read_bytes(), original)
         self.client.fetch.assert_not_called()
 
     def test_post_once_and_read_back_each_direction(self):

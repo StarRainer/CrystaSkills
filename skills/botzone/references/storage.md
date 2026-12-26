@@ -1,6 +1,6 @@
 # Botzone 账号存储
 
-账号存储由同一账号的 Bot 共享。直接操作文件用 `storage.py`，无需 Bot ID、项目源码或发布清单。查询和预览沿用[当前会话](auth.md)，用结果中的 `account_id` 核对账号，兼容字段 `author_id` 与它相同。路径从存储根目录算起，例如 Bot 使用的 `data/models/v1.bin` 对应远端 `models/v1.bin`。
+账号存储由同一账号的 Bot 共享。直接操作文件用 `storage.py`，无需 Bot ID、项目源码或发布清单。查询和预览沿用[当前会话](auth.md)，用结果中的 `account_id` 核对账号。路径从存储根目录算起，例如 Bot 使用的 `data/models/v1.bin` 对应远端 `models/v1.bin`。
 
 ## 查询、下载和校验
 

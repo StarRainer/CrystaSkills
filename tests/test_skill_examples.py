@@ -114,7 +114,7 @@ class SkillExamples(unittest.TestCase):
                          {"usage", "list", "mkdir", "upload", "download", "verify", "copy", "move", "rename", "delete"})
         self.assertFalse(any(getattr(a, "apply", None) for a in examples))
         for args in cases:
-            self.assertFalse(args.apply or args.dry_run or getattr(args, "accept_score_reset", False))
+            self.assertFalse(args.apply or getattr(args, "accept_score_reset", False))
             if args.action == "challenge":
                 self.assertEqual(args.choice is None, args.reconcile)
         for action in ("join", "leave", "challenge"):

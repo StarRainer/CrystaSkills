@@ -10,10 +10,10 @@ def identifier(value):
 
 
 def conflict(state):
-    """Report the most specific contradiction, including legacy conflict markers."""
+    """Report visibility conflicts before less specific contradictions."""
     if state.get("visibility_conflict"):
         return "VISIBILITY_CONFLICT", "警告：回执显示源码公开，请立即人工核实"
-    if state.get("receipt_conflict") or state.get("response_id") == "conflict":
+    if state.get("receipt_conflict"):
         return "TARGET_CONFLICT", "平台回执与目标冲突，请人工核实"
     return None
 

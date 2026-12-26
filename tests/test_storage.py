@@ -170,11 +170,11 @@ class AccountStorage(unittest.TestCase):
             self.assertEqual(result["sha256"], hashlib.sha256(self.data).hexdigest())
             self.assertEqual(result["account_id"], MID)
             self.assertEqual(result["remote"], self.remote)
+            self.assertNotIn("author_id", result)
         self.assertEqual(self.out.read_bytes(), self.data)
         self.assertEqual(set(self.root.iterdir()), {self.out, self.local})
         self.client.require.assert_called_once_with(MID)
         self.assertEqual(self.client.identity.call_count, 3)
-        self.assertEqual(plan["author_id"], MID)
 
     def test_all_operations_pin_account_before_access(self):
         self.client.require.side_effect = self.client.identity.side_effect = ValueError("wrong account")
@@ -197,7 +197,13 @@ class AccountStorage(unittest.TestCase):
         usage = self.invoke("usage")
         self.assertNotIn("entries", usage)
         self.assertEqual(usage["available_bytes"], 47)
-        self.assertEqual(self.invoke("list")["entries"], {"demo": "folder"})
+        root = self.invoke("list")
+        self.assertEqual(root["entries"], {"demo": "folder"})
+        for result in (usage, root):
+            self.assertEqual(result["remote"], "")
+            self.assertEqual(result["account_id"], MID)
+            self.assertNotIn("path", result)
+            self.assertNotIn("author_id", result)
         self.client.html.side_effect = [listing(folders=["demo"]), listing("demo")] * 3
         self.assertEqual(self.invoke("mkdir", "demo/new")["new_directories"], ["demo/new"])
         self.invoke("mkdir", "demo")
@@ -266,10 +272,24 @@ class AccountStorage(unittest.TestCase):
     def test_unsafe_local_state_stops_before_upload(self):
         self.remote = "test.txt"
         self.client.html.return_value = listing()
-        with patch.object(command.writes, "save_state", side_effect=OSError("private")), self.assertRaises(ValueError) as e:
+        with patch.object(command.writes, "save_pending", side_effect=OSError("private")), self.assertRaises(ValueError) as e:
             self.execute_upload()
         self.assertEqual(e.exception.details["error_code"], "LOCAL_IO")
         self.assertNotIn("private", str(e.exception))
+        self.client.fetch.assert_not_called()
+
+    def test_unrecognized_record_cannot_be_cleared_by_a_matching_file(self):
+        folder = command.storage_state.session.location().parent.resolve() / "storage" / MID
+        folder.mkdir(parents=True)
+        path = folder / "file.json"
+        plan = dict(action="upload", account_id=MID, remote=self.remote, bytes=len(self.data),
+                    sha256=hashlib.sha256(self.data).hexdigest())
+        command.writes.persist(path, dict(pending=True, plan=plan))
+        original = path.read_bytes()
+        with self.assertRaises(Uncertain) as error:
+            self.invoke("verify", self.local, self.remote)
+        self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+        self.assertEqual(path.read_bytes(), original)
         self.client.fetch.assert_not_called()
 
     def test_interrupted_upload_blocks_overlapping_writes_until_verified(self):
@@ -314,7 +334,8 @@ class AccountStorage(unittest.TestCase):
             self.assertTrue(result["reused"] and result["verified"])
             self.assertFalse(result["uploaded"])
             self.assertEqual(result["dry_run"], not args)
-            self.assertEqual(result["account_id"], result["author_id"])
+            self.assertEqual(result["account_id"], MID)
+            self.assertNotIn("author_id", result)
             self.assertEqual(result["verification"], "remote_sha256")
         self.client.html.return_value = listing()
         self.client.fetch.side_effect = Uncertain("timeout")
@@ -322,6 +343,8 @@ class AccountStorage(unittest.TestCase):
             self.execute_upload()
         details = failure.exception.details
         self.assertIsNone(details["uploaded"])
+        self.assertEqual(details["account_id"], MID)
+        self.assertNotIn("author_id", details)
         self.assertFalse(details["verified"])
         self.assertEqual(details["sha256"], result["sha256"])
         self.assertEqual(details["next_command"], ["storage.py", "verify", str(self.local), self.remote])

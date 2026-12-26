@@ -349,15 +349,57 @@ class Recovery(unittest.TestCase):
         self.assertEqual(failure.exception.details["error_code"], "TARGET_CONFLICT")
         self.assertEqual(len(self.site.posts), 1)
 
-    def test_lost_create_response_and_old_format_reconcile(self):
-        self.partial()
+    def test_unknown_create_record_never_invents_an_id_or_authorizes_repair(self):
+        token = self.partial()
         path, record = next(writes.pending_bots(writes.bot_directory(OWNER), OWNER))
-        writes.save_state(path, record["plan"], True, BOT)
-        token = self.pending()[0]["operation_id"]
-        self.assertTrue(token.startswith("legacy-"))
-        self.bot("repair", token)
-        self.bot("repair", token, "--apply", OWNER)
-        self.assertFalse(self.pending())
+        del record["operation_id"]
+        writes.persist(path, record)
+        original = path.read_bytes()
+        for action in (("pending",), ("repair", token), (*self.create, "--reconcile"), ("delete", BOT)):
+            with self.subTest(action=action), self.assertRaises(Uncertain) as error:
+                self.bot(*action)
+            self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+        with self.assertRaises(Uncertain):
+            cli(ladder_cli, "join", BOT)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_operation_id_alone_does_not_authorize_recovery(self):
+        token = self.partial()
+        path, state = next(writes.pending_bots(writes.bot_directory(OWNER), OWNER))
+        invalid_states = [dict(state, repair_status="unknown"), {k: v for k, v in state.items() if k != "format"}]
+        for missing in ("sha256", "bot_id", "open_source"):
+            invalid_states.append(dict(state, plan={k: v for k, v in state["plan"].items() if k != missing}))
+        for invalid in invalid_states:
+            writes.persist(path, invalid)
+            original = path.read_bytes()
+            for tail in ((), ("--apply", OWNER), ("--reconcile",)):
+                with self.assertRaises(Uncertain) as error:
+                    self.bot("repair", token, *tail)
+                self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+                self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_unrecognized_edit_record_cannot_be_confirmed_with_less_evidence(self):
+        self.site.versions = [VERSION]
+        self.site.timeout.add(EDIT)
+        args = ("edit", BOT, "persistent", "on")
+        self.interrupted(args)
+        path, record = next(writes.pending_bots(writes.bot_directory(OWNER), OWNER))
+        for change in ("version_ids", "response_id"):
+            with self.subTest(change=change):
+                bad = dict(record, plan=dict(record["plan"]))
+                if change == "version_ids":
+                    del bad["plan"][change]
+                else:
+                    bad[change] = "invalid"
+                writes.persist(path, bad)
+                original = path.read_bytes()
+                with self.assertRaises(Uncertain) as error:
+                    self.bot(*args, "--reconcile")
+                self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+                self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(len(self.site.posts), 1)
 
     def test_changed_repair_evidence_revokes_peer_preview_even_after_reversion(self):
         token = self.partial()

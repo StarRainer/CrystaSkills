@@ -33,8 +33,8 @@ def arguments():
             lookup.error("请只指定本人 Bot ID 或 --game 游戏名")
         manual.parse_choice(lookup, args)
     if args.action == "challenge":
-        if args.reconcile and (args.apply or args.dry_run):
-            challenge_parser.error("--reconcile 不可与 --apply 或 --dry-run 同时使用")
+        if args.reconcile and args.apply:
+            challenge_parser.error("--reconcile 不可与 --apply 同时使用")
         manual.parse_choice(challenge_parser, args)
         challenge.validate(args)
     return args

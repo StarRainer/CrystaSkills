@@ -12,7 +12,7 @@ from .bot_receipt import receipt as read_receipt
 from .bot_forms import CreateForm, matching
 from .bot_write import check_ladder, check_target, locked_target, pending
 from .session import Uncertain
-from .writes import bot_directory, ensure_available, exclusive, persist, save_state, write_options
+from .writes import bot_directory, ensure_available, exclusive, persist, save_pending, write_options
 from . import bot_recovery
 from .versions import public_bot
 
@@ -233,8 +233,8 @@ def execute(args):
             raise ValueError("源码、目标、设置已变化，请重新预览")
         body = submission(plan, source)
         previews.invalidate(path)
-        state = save_state(path, plan, True, operation_id="release-" + secrets.token_hex(12),
-                           status="pending", phase="submit")
+        state = save_pending(path, plan, operation_id="release-" + secrets.token_hex(12),
+                             status="pending", phase="submit")
         try:
             data = result(client.fetch("/mybots/create", **body)[0])
             state.update(acknowledged=True, **read_receipt(data, plan))

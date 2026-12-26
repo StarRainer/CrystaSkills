@@ -37,7 +37,7 @@
 
 ## 将指定版本加入天梯
 
-先查 `ladder.py status NEW_BOT_ID`。用下表比对发布回执、上榜预览和最终查询。旧回执缺少 `game_id` 时从原预览核对。关键字段缺失或不一致就停止。
+先查 `ladder.py status NEW_BOT_ID`。用下表比对发布回执、上榜预览和最终查询。关键字段缺失或不一致就停止。
 
 | 发布或修复成功的回执 | `ladder.py status` | `ladder.py join` 预览 |
 | --- | --- | --- |

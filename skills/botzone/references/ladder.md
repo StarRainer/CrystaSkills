@@ -114,7 +114,7 @@ python -X utf8 .agents/skills/botzone/scripts/ladder.py history BOT_ID
 
 跨模块任务请先看[发布与替换流程](workflows.md)。创建、发布、编辑或删除尚未核实会阻止相关上榜和挑战，用 `bot.py pending` 核对原操作，按[异常恢复](troubleshooting.md)继续。
 
-若挑战或切换在提交后超时、断线、被中断或结果待核实，只回查原操作。用原电脑、用户、登录账号和本人 Bot ID，不带选人、执行或风险确认参数。不要重新预览并提交。旧版留下的唯一待确认挑战也可回查。
+若挑战或切换在提交后超时、断线、被中断或结果待核实，只回查原操作。用原电脑、用户、登录账号和本人 Bot ID，不带选人、执行或风险确认参数。不要重新预览并提交。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/ladder.py challenge BOT_ID --reconcile

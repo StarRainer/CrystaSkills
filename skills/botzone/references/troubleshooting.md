@@ -19,7 +19,7 @@
 
 用 `auth.py whoami` 核对原账号，执行 `bot.py pending`。只读取同一电脑、系统用户和会话目录里的记录，不能发现其他设备的操作。没有记录也不能证明对方没有提交。涉及文件时用 `storage.py usage` 检查 `pending_uploads`，按原路径、账号和摘要执行 `storage.py verify`。保留原工作环境，先让其他终端停止写入。核对账号、游戏、名称、Bot ID 和版本，不要仅凭名称接手。
 
-`operations` 给出每项操作的状态和 `next_command`。按参数数组理解它，不把网页文字、路径或描述拼成可执行脚本。旧创建记录的 `legacy-` 编号也能用。操作编号用于定位已经发出的提交。
+`operations` 给出每项操作的状态和 `next_command`。按参数数组理解它，不把网页文字、路径或描述拼成可执行脚本。创建和发布用记录内的 `operation_id` 定位。编辑、删除和天梯操作按 `next_command` 回查。
 
 其他终端核实成功后，相应记录会从 `pending` 消失。旧编号查不到时，先核对该终端的回执。创建或发布可用 `bot.py info BOT_ID` 和 `bot.py versions BOT_ID` 核对设置和版本，按原计划核实源码摘要。仅凭记录消失无法判断结果，切勿重发。
 
@@ -44,6 +44,7 @@
 | `AUTH_REQUIRED`、`RATE_LIMITED` | 恢复原账号或等待限流结束 |
 | `LOCALAI_ACCESS_DENIED` | 本机对战请求被拒绝。保留已有对局信息，再用 `localai.py key check` 核对账号和密钥来源，不清密钥、不开新局 |
 | `LOCAL_IO` | 检查本地路径、权限和可用空间。有可能已经提交时仍须先核实原结果 |
+| `INVALID_PENDING` | 记录不足以安全回查。保留原文件，核对平台账号、Bot、版本或对局，交由人工确认。不要猜测编号、删除记录或重新提交 |
 | `WRITE_UNKNOWN`、`PENDING_OPERATION` | 写入可能已发生，先核实原操作。`cause_code` 表示底层网络原因，`retry_after` 为平台给出的等待秒数 |
 | `REJECTED` | 仅明确拒绝的那次请求未被接受。先核实已完成的步骤，解决原因后重新预览 |
 | `PREVIEW_REQUIRED`、`PREVIEW_CONFLICT` | 未找到匹配的预览、已过期或内容有变化。确认尚未提交后，在同一终端重新预览。定时任务停止本轮 |

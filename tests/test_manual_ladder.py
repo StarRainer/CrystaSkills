@@ -28,6 +28,7 @@ def player(bid, rank, score):
     return dict(bot_id=bid, game_id=GAME, game="Amazons", name="Home" if own else "Other",
                 author_id=OWNER if own else RIVAL, author="me" if own else "op",
                 score=score, rank=rank, version=0, version_id=VER if own else COPY, disabled=False,
+                simple_io=True, persistent=False, open_source=False,
                 ranked=True, ranked_version=0, ranked_version_id=VER if own else COPY)
 
 
@@ -223,7 +224,7 @@ class ManualCommands(unittest.TestCase):
     def test_challenge_requires_target_except_read_only_recovery(self):
         for extras in [(), ("--apply", OWNER), ("--dry-run",), ("--wait", "5"), ("",), ("unknown",),
                        ("highest", "--reconcile"), ("--reconcile", HIGH), ("--reconcile", "--apply", OWNER),
-                       ("--dry-run", "--reconcile")]:
+                       ("highest", "--dry-run")]:
             with self.subTest(extras=extras), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as e:
                 cli(ladder, "challenge", BOT, *extras)
             self.assertEqual(e.exception.code, 2)
@@ -399,13 +400,26 @@ class ManualCommands(unittest.TestCase):
                 cli(ladder, "challenge", *args)
         self.assertEqual(self.post.call_count, 1)
 
-    def test_legacy_pending_only_reconciles_exact_one_for_current_account(self):
-        pending = dict(event="submitted", request_id="slot-1", bot=PLAYERS[BOT], opponent=PLAYERS[HIGH],
+    def test_unrecognized_challenge_stays_pending_without_resubmission(self):
+        data = dict(event="sending", request_id="a" * 32, bot=PLAYERS[BOT], opponent=PLAYERS[HIGH], before=[])
+        path = self.base / "events.jsonl"
+        path.write_text(json.dumps(data) + "\n", encoding="utf8")
+        original = path.read_bytes()
+        for args in (SELECT, APPLY, CHECK):
+            with self.subTest(args=args), self.assertRaises(Uncertain) as error:
+                cli(ladder, "challenge", *args)
+            self.assertEqual(error.exception.details["error_code"], "INVALID_PENDING")
+            self.assertEqual(path.read_bytes(), original)
+        self.post.assert_not_called()
+
+    def test_recovery_requires_one_unambiguous_receipt_for_the_current_account(self):
+        pending = dict(format=ladder_state.JOURNAL_FORMAT, event="submitted", request_id="a" * 32,
+                       bot=PLAYERS[BOT], opponent=PLAYERS[HIGH],
                        match_id=MID, strategy="highest", submitted=True, before=[])
         path = self.base / "events.jsonl"
         def save(*items):
             path.write_text("".join(json.dumps(r) + "\n" for r in items), encoding="utf8")
-        save(pending, dict(pending, request_id="slot-2", match_id=GAME))
+        save(pending, dict(pending, request_id="b" * 32, match_id=GAME))
         with self.assertRaises(Uncertain):
             cli(ladder, "challenge", *CHECK)
         save(dict(pending, bot=dict(PLAYERS[BOT], author_id=RIVAL)))

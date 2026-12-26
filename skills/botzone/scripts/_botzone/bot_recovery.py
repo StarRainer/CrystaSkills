@@ -7,7 +7,7 @@ from . import previews, timestamp
 from .bot_changes import CONFIRM_SECONDS, edit_form
 from .bot_receipt import conflict, receipt
 from .bot_forms import Controls, matching
-from .bot_write import check_target, check_visibility, operation_id, record_problem, recovery_command
+from .bot_write import check_target, check_visibility, record_problem, recovery_command
 from .bots import check_listing, download, inventory
 from .errors import error_info
 from .forms import Rejected, post
@@ -23,7 +23,7 @@ def facts(state):
     plan = state["plan"]
     fields = ("version_id", "created", "source_verified", "settings_verified", "differences",
               "previous_differences", "repairable", "repair_status", "acknowledged")
-    return dict(action=plan["action"], operation_id=operation_id(state), account_id=plan["account_id"],
+    return dict(action=plan["action"], operation_id=state["operation_id"], account_id=plan["account_id"],
                 bot_id=state.get("observed_id") or plan["bot_id"] or state.get("response_id"),
                 **{k: state[k] for k in fields if k in state})
 
@@ -45,7 +45,7 @@ def stop(path, state, code, message, *, status="conflict", repairable=False):
     if not repairable:
         previews.invalidate(path)
     record_problem(path, state, status, code, "verify", repairable=repairable)
-    command = ["bot.py", "repair", operation_id(state)] if repairable else recovery_command(state)
+    command = ["bot.py", "repair", state["operation_id"]] if repairable else recovery_command(state)
     raise Uncertain(message + "，请核对原提交记录，勿重发", error_code=code, phase="verify",
                     status=status, next_command=command, **facts(state))
 
@@ -102,8 +102,6 @@ def verify_release(client, path, state, html=None, *, repair=False):
     prior_differences = state.get("differences")
     if prior_differences:
         state["previous_differences"] = prior_differences
-    if state.pop("repair_preview", None):
-        persist(path, state)
     for key in ("created", "source_verified", "settings_verified", "differences", "repairable"):
         state.pop(key, None)
     try:

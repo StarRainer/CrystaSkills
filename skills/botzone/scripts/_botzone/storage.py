@@ -81,7 +81,7 @@ def listing(client, path="", *, check_actions=False):
     if check_actions and parser.deletable != {suffix + "/" + name for name in parser.links}:
         raise ValueError("文件列表与管理页操作不一致，已停止")
     used, capacity = parser.sizes["lblFolderSize"], parser.sizes["lblMaxSize"]
-    return dict(path=path, entries=parser.links, used=used, capacity=capacity, available_bytes=max(0, capacity - used))
+    return dict(remote=path, entries=parser.links, used=used, capacity=capacity, available_bytes=max(0, capacity - used))
 
 
 def metadata(data):
