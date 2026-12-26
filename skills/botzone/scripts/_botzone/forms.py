@@ -13,7 +13,9 @@ class Rejected(ValueError):
     """The platform returned an explicit negative acknowledgement."""
 
 
-def multipart(fields, field, name, contents):
+def multipart(fields, field, name, contents, *, content_type="application/octet-stream"):
+    if content_type not in ("application/octet-stream", "image/png", "image/jpeg"):
+        raise ValueError("无效的文件类型")
     if field != "file" and not re.fullmatch(r"[a-zA-Z0-9_.-]+", name):
         raise ValueError("无效的文件名")
     if not name or not name.isprintable() or name in (".", "..") or re.search(r'["/\\]', name):
@@ -23,7 +25,7 @@ def multipart(fields, field, name, contents):
     for key, value in fields.items():
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
     parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
-                  'Content-Type: application/octet-stream\r\n\r\n').encode())
+                  f'Content-Type: {content_type}\r\n\r\n').encode())
     parts.extend([contents, f"\r\n--{boundary}--\r\n".encode()])
     return {"data": b"".join(parts), "content_type": f"multipart/form-data; boundary={boundary}"}
 

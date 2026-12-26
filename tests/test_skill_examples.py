@@ -75,6 +75,13 @@ class SkillExamples(unittest.TestCase):
         for action in ("opponents", "challenge"):
             self.assertTrue({"highest", IDS["BOT_ID_2"]} <= {a.choice for a in examples if a.action == action})
 
+    def test_personal_profile_examples(self):
+        personal = self.commands["profile.py"]
+        self.assertEqual({a.account for a in personal if a.action == "info"}, {None, IDS["ACCOUNT_ID"]})
+        edits = [a for a in personal if a.action == "edit"]
+        self.assertEqual({a.field for a in edits}, {"nickname", "avatar"})
+        self.assertFalse(any(a.apply for a in edits))
+
     def test_match_examples_cover_data_access(self):
         examples = self.commands["matches.py"]
         self.assertEqual({a.action for a in examples}, {"list", "detail", "download"})
