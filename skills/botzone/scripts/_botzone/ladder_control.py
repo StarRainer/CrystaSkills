@@ -7,7 +7,8 @@ from .bot_receipt import receipt
 from .bots import check_listing, inventory
 from .forms import Rejected, post
 from .errors import error_info
-from .ladder_state import locked, save_preview
+from .ladder_state import compatible, locked
+from . import previews
 from .leaderboard import status
 from .matchlist import MatchTable, result_for
 from .session import Session, Uncertain
@@ -21,7 +22,7 @@ def arguments(commands):
                                   description=label + ("，仅限当前账号" if action == "history" else "，默认预览，切换可能清零积分"))
         cmd.add_argument("bot_id", type=object_id, metavar="BOT_ID")
         if action != "history":
-            write_options(cmd, allow_dry_run=True, bind=True)
+            write_options(cmd, allow_dry_run=True)
             cmd.add_argument("--accept-score-reset", action="store_true", help="执行切换时确认接受积分可能被清零")
 
 
@@ -124,7 +125,7 @@ def execute(args):
     if args.accept_score_reset and not args.apply:
         raise ValueError("积分风险确认只能与 --apply 账号ID 同时使用")
     client = Session()
-    with locked(client, args) as (account, listing, path, original):
+    with locked(client, args) as (account, listing, path, original, slot):
         args.author_id = account
         pending = path.parent / "switch.json"
         if args.reconcile:
@@ -135,7 +136,7 @@ def execute(args):
         if args.apply and original != plan:
             raise ValueError("预览的目标、版本或状态已变化，停止切换，请重新预览")
         if not args.apply:
-            result["preview_id"] = save_preview(path, plan, original)
+            slot.save(plan, compatible=compatible)
         if not args.apply or not change:
             return dict(result, dry_run=not args.apply, change_required=change, changed=False, score_reset_risk=change)
         if not args.accept_score_reset:
@@ -143,6 +144,7 @@ def execute(args):
         # Botzone offers only a toggle. Never retry an unresolved submission.
         if inspect(client.require(account), args)[0] != plan:
             raise ValueError("上榜状态或目标已变化，停止切换，请重新核对")
+        previews.invalidate(path)
         save_state(pending, plan, True)
         phase = "submit"
         try:

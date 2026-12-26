@@ -5,7 +5,7 @@ import json
 import secrets
 import time
 
-from . import object_id, session, versions
+from . import object_id, previews, session, versions
 from .bots import check_listing, inventory
 from .bot_write import check_target, locked_target, recovery_command
 from .errors import error_info
@@ -141,12 +141,12 @@ def verify(client, plan, html=None):
     return dict(settings=actual["settings"])
 
 
-def preview(path, plan):
+def preview(slot, plan):
     saved = dict(plan)
     if plan["confirmation_required"]:
         prefix = "delete" if plan["action"] == "delete" else "public"
         saved.update(confirmation=prefix + "-" + secrets.token_hex(8), expires_at=int(time.time()) + CONFIRM_SECONDS)
-    save_state(path, saved, False)
+    slot.save(saved)
     return dict(saved, dry_run=True, changed=False)
 
 
@@ -176,25 +176,19 @@ def execute(args):
             path.unlink()
             return dict(action=args.action, bot_id=args.bot_id, account_id=account, reconciled=True, **evidence)
 
+        slot = previews.Preview(path, account, args.action, getattr(args, "field", None), value)
         if not args.apply:
+            slot.begin()
             plan = prepare(args, html, account, value)
             check_target(path.parent, plan)
-            return preview(path, plan)
-        if not state or state["plan"]["action"] != args.action:
-            raise ValueError("请先预览本次操作")
-        try:
-            plan = prepare(args, html, account, value)
-            check_target(path.parent, plan)
-            saved = {k: v for k, v in state["plan"].items() if k not in ("confirmation", "expires_at")}
-            if saved != plan:
-                raise ValueError("预览目标、版本或设置已变化，请重新预览")
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
-            # An observed change invalidates the preview even if the server later reverts.
-            path.unlink()
-            raise
-        check_confirmation(state["plan"], args.confirmation)
+            return preview(slot, plan)
+        saved = slot.take(args.confirmation)
+        plan = prepare(args, html, account, value)
+        check_target(path.parent, plan)
+        if previews.stable(saved) != plan:
+            raise ValueError("预览目标、版本或设置已变化，请重新预览")
+        check_confirmation(saved, args.confirmation)
         if not plan["change_required"]:
-            path.unlink()
             return dict(plan, dry_run=False, changed=False)
         if args.action == "edit":
             endpoint, fields = "/mybots/modify", edit_form(plan)
@@ -202,14 +196,11 @@ def execute(args):
             endpoint, fields = "/mybots/delete", {"botid": args.bot_id}
         # Check again just before a destructive or public submission.
         if plan["confirmation_required"]:
-            try:
-                latest = prepare(args, client.require(account), account, value)
-                if latest != plan:
-                    raise ValueError("提交前目标或设置已变化，请重新预览")
-                check_confirmation(state["plan"], args.confirmation)
-            except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
-                path.unlink()
-                raise
+            latest = prepare(args, client.require(account), account, value)
+            if latest != plan:
+                raise ValueError("提交前目标或设置已变化，请重新预览")
+            check_confirmation(saved, args.confirmation)
+        previews.invalidate(path)
         submitted = save_state(path, plan, True)
         phase = "submit"
         try:

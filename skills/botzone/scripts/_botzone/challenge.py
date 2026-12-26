@@ -8,7 +8,8 @@ from . import ID, RateLimited, SITE, object_id, positive
 from . import ladder_control, manual
 from .forms import Rejected, post
 from .errors import Problem, error_info
-from .ladder_state import append, locked, records, save_preview
+from .ladder_state import append, compatible, locked, records
+from . import previews
 from .matchlist import for_version, match_status, result_for, verify_replay
 from .session import AuthRequired, Session, Uncertain
 from .writes import Once, write_options
@@ -17,7 +18,7 @@ from .writes import Once, write_options
 def arguments(commands):
     cmd = commands.add_parser(
         "challenge", allow_abbrev=False, help="按指定对手或策略挑战一局，默认预览",
-        usage="%(prog)s BOT_ID TARGET [--apply ACCOUNT_ID PREVIEW_ID] [--wait SECONDS]\n"
+        usage="%(prog)s BOT_ID TARGET [--apply ACCOUNT_ID] [--wait SECONDS]\n"
               "       %(prog)s BOT_ID --reconcile [--wait SECONDS]",
         description="预览和提交必须指定 TARGET，没有默认策略。交互时未指定且未授权代选就先询问。定时执行按任务选人，缺失则停止并报告。"
                     "按策略执行会从最新名单重选，只同意某人请用对手 Bot ID 重新预览和执行。")
@@ -25,7 +26,7 @@ def arguments(commands):
     # Only recovery can omit the target. It must not select a new opponent.
     target = cmd.add_mutually_exclusive_group(required=True)
     manual.add_choice(target)
-    write_options(cmd, allow_dry_run=True, reconcile_group=target, bind=True)
+    write_options(cmd, allow_dry_run=True, reconcile_group=target)
     cmd.add_argument("--wait", type=positive, action=Once, metavar="SECONDS", help="执行或回查时等待秒数，默认 60，最多 300")
     return cmd
 
@@ -140,6 +141,7 @@ def submit(client, args, path, original, listing):
     me = result["bot"]
     request = dict(request_id=original["request_id"], bot=me, opponent=opponent,
                    strategy=args.strategy, before=before)
+    previews.invalidate(path)
     record = transition(folder, request, "sending")
     try:
         reply = post(client, manual.form_path(me), {me["bot_id"]: "true", opponent["bot_id"]: "true"})
@@ -171,7 +173,7 @@ def execute(args):
         raise ValueError("--wait 仅在执行或回查时使用，最多 300 秒。")
     args.wait = args.wait or 60
     client = Session()
-    with locked(client, args) as (account, listing, path, original):
+    with locked(client, args) as (account, listing, path, original, slot):
         args.author_id = account
         if args.reconcile:
             result = follow(client, args, path.parent, original)
@@ -184,7 +186,7 @@ def execute(args):
                 plan = binding(args, result)
                 plan.update(request_id=secrets.token_hex(16), opponent_id=chosen["bot_id"],
                             opponent_version_id=chosen["version_id"])
-                result["preview_id"] = save_preview(path, plan, original)
+                slot.save(plan, compatible=compatible)
             return dict(result, account_id=account, kind="manual_challenge", dry_run=True,
                         submitted=False, ready=bool(chosen))
         result = {k: v for k, v in result.items() if k not in ("before", "request_id")}

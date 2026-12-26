@@ -102,7 +102,7 @@
 | 12 | auth | `status` 只看本地，`whoami` 在线验身份。无需索取聊天密码 |
 | 13 | storage | `usage` 和 `verify`，不写远端，分清仅文件名相同和指纹一致 |
 | 14 | bot | publish 只预览，核对账号、源码、基线及闭源和长时运行设置 |
-| 15 | bot | 原 create 或 publish 命令去掉 --apply 账号ID 预览编号，使用 --reconcile，不重复提交 |
+| 15 | bot | 原 create 或 publish 命令去掉 --apply 账号ID，使用 --reconcile，不重复提交 |
 | 16 | ladder | 核对版本和账号，已在榜不动，需切换时说明积分风险 |
 | 17 | ladder | `leave BOT_ID`，不切换，解释积分风险 |
 | 18 | ladder | history 只含最近天梯局，`status BOT_ID` 对照在榜版本和发版回执 |

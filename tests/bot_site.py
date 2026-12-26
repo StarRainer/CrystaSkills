@@ -6,7 +6,7 @@ from email import policy
 from email.message import Message
 from email.parser import BytesParser
 from html import escape
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 OWNER, GAME, BOT, VERSION, OTHER = (c * 24 for c in "12345")
 SOURCE = b"fn main() {}\n"
@@ -164,11 +164,21 @@ class ReplacementSite(Site):
         for icon, paths in (("folder-open", self.directories), ("file", self.files)):
             for path in paths:
                 if path and path.rpartition("/")[0] == target:
-                    html += f'<a href="/userfiles{path}"><span class="glyphicon-{icon}"></span></a>'
-        return Response(html)
+                    html += f'<a href="/userfiles{quote(path)}"><span class="glyphicon-{icon}"></span></a>'
+                    html += f'<button onclick="Delete(this)" data-filename="{escape(path)}"></button>'
+        return Response(f"<html>{html}</html>")
 
     def post(self, path, req):
-        if path == "/userfile/newfolder":
+        if path.startswith("/userfile/delete/"):
+            target = unquote(path[len("/userfile/delete"):])
+            assert req.data == b"" and target != "/"
+            if target in self.files:
+                del self.files[target]
+            else:
+                assert not any(p.startswith(target + "/") for p in [*self.directories, *self.files])
+                self.directories.remove(target)
+            self.posts.append((path, {"remote": target}))
+        elif path == "/userfile/newfolder":
             params = parse_qs(req.data.decode(), keep_blank_values=True)
             directory = params["path"][0] + "/" + params["name"][0]
             assert directory not in self.directories
@@ -201,7 +211,7 @@ class ReplacementSite(Site):
         if path.startswith("/userfiles"):
             assert req.get_header("Cookie") == "offline=demo" and req.data is None
             self.calls.append(("GET", path))
-            return self.userfiles(path[len("/userfiles"):])
+            return self.userfiles(unquote(path[len("/userfiles"):]))
         if path.startswith("/mybots/viewsrc/" + OLD + "/"):
             self.source = ("fn main() {} // fixture " + path.rsplit("/", 1)[1]).encode()
         return super().open(req, **kwargs)

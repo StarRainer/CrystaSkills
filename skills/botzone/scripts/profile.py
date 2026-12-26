@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _botzone import object_id, profiles, run, session
-from _botzone.writes import Once
+from _botzone.writes import apply_option
 
 
 def main():
@@ -17,7 +17,7 @@ def main():
     edit = sub.add_parser("edit", help="预览或提交一项个人资料修改", allow_abbrev=False)
     edit.add_argument("field", choices=("nickname", "avatar"))
     edit.add_argument("value", help="新昵称或本地正方形 PNG、JPEG 图片路径")
-    edit.add_argument("--apply", action=Once, type=object_id, metavar="ACCOUNT_ID", help="核对预览及账号后提交一次")
+    apply_option(edit)
     args = parser.parse_args()
     if args.action == "info":
         return profiles.info(args.account or session.Session().identity()["account_id"])

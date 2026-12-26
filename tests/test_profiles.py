@@ -83,6 +83,31 @@ class Profiles(unittest.TestCase):
                 cli(profile, "edit", "nickname", name)
         self.client.identity.assert_not_called()
 
+    def test_identity_check_cannot_admit_a_late_preview(self):
+        args = ("edit", "nickname", "First")
+
+        def account_check():
+            self.client.identity.side_effect = None
+            with self.assertRaisesRegex(ValueError, "其他进程"):
+                cli(profile, *args)
+            return {"account_id": BOT}
+
+        self.client.identity.side_effect = account_check
+        with self.assertRaisesRegex(ValueError, "先预览"):
+            cli(profile, *args, "--apply", BOT)
+        self.client.fetch.assert_not_called()
+
+    def test_another_task_cannot_borrow_or_replace_a_nickname_change(self):
+        args = ("edit", "nickname", "First")
+        self.assertNotIn("preview_id", cli(profile, *args))
+        with patch.dict("os.environ", CODEX_THREAD_ID="background"):
+            with self.assertRaisesRegex(ValueError, "先预览"):
+                cli(profile, *args, "--apply", BOT)
+            cli(profile, "edit", "nickname", "Other")
+        self.page.side_effect = [card(), card(name="First")]
+        self.assertTrue(cli(profile, *args, "--apply", BOT)["changed"])
+        self.client.fetch.assert_called_once()
+
     def test_nickname_posts_one_field_once_and_verifies(self):
         args = ("edit", "nickname", "月光_42")
         with self.assertRaisesRegex(ValueError, "先预览"):

@@ -3,15 +3,14 @@
 import json
 import os
 import re
-from secrets import token_hex
 from contextlib import contextmanager
 
 from . import ID, timestamp
 from .manual import temporary_profile
-from . import session
+from . import previews, session
 from .session import Uncertain
 from .bots import inventory
-from .writes import bot_directory, ensure_available, exclusive, load_state, save_state
+from .writes import bot_directory, ensure_available, exclusive, load_state
 
 
 def directory(account):
@@ -88,63 +87,58 @@ def unresolved(folder, account):
     return pending[0] if pending else None
 
 
-def save_preview(path, plan, previous):
-    # Two windows must not silently rebind the same command to a newer version.
-    if previous:
-        changed = any(previous[k] != plan[k] for k in ("version_id", "version", "game_id"))
-        if previous.get("opponent_id") == plan.get("opponent_id"):
-            changed |= previous.get("opponent_version_id") != plan.get("opponent_version_id")
-        if changed:
-            raise ValueError("两次预览间版本或游戏已变化，原预览已失效，请核对后重新预览")
-    preview_id = "ladder-" + token_hex(12)
-    save_state(path, plan, False, preview_id=preview_id)
-    return preview_id
+def compatible(previous, current):
+    # An authorized strategy follows the current roster. Never rebind a known
+    # participant to a new version, even if the next preview changes the action.
+    if any(previous.get(k) != current.get(k) for k in
+           ("version_id", "version", "game_id", "simple_io", "persistent", "open_source")):
+        return False
+    return (previous.get("opponent_id") != current.get("opponent_id")
+            or previous.get("opponent_version_id") == current.get("opponent_version_id"))
 
 
 @contextmanager
-def stable_bot(account, bot_id, listing, reconcile):
+def stable_bot(client, account, args, listing):
     # Also serialize recovery, which may complete a switch or a challenge.
     folder = bot_directory(account)
     with exclusive(folder):
-        if not reconcile:
+        if args.apply:
+            listing = client.require(account)
+        if not args.reconcile:
+            bot_id = args.bot_id
             rows = [row for row in inventory(listing) if row["bot_id"] == bot_id]
             row = rows[0] if len(rows) == 1 else {}
             ensure_available(folder, account, bot_id, row.get("game_id"), row.get("name"))
-        yield
+        yield listing
 
 
 @contextmanager
 def locked(client, args):
     """Keep the lock through the last read, submission and receipt handling."""
-    if args.apply:
-        account = args.apply
-        listing = client.require(account)
-    else:
+    account = args.apply
+    listing = None
+    if not account:
         listing = client.html("/mybots")
         account = client.identity(listing)["account_id"]
     folder = directory(account)
     folder.mkdir(exist_ok=True, mode=0o700, parents=True)
-    with exclusive(folder), stable_bot(account, args.bot_id, listing, args.reconcile):
+    with exclusive(folder), stable_bot(client, account, args, listing) as listing:
         pending = unresolved(folder, account)
         path = folder / (args.bot_id + ".json")
+        slot = None
         if pending:
             action, bot_id, original = pending
             if not args.reconcile or (args.action, args.bot_id) != (action, bot_id):
-                raise Uncertain(f"有待核实的天梯操作，请用 {action} {bot_id} --reconcile 回查，勿重发。")
+                raise Uncertain(f"有待核实的天梯操作，请用 {action} {bot_id} --reconcile 回查，勿重发。",
+                                error_code="PENDING_OPERATION", phase="preflight",
+                                next_command=["ladder.py", action, bot_id, "--reconcile"])
         elif args.reconcile:
             raise ValueError("当前账号和 Bot 没有待核实的操作，请核对原电脑、会话与目标。")
-        elif args.apply:
-            state = load_state(path, account)
-            if (not state or state["pending"] or state["plan"]["bot_id"] != args.bot_id
-                    or state["plan"]["action"] != args.action):
-                raise ValueError("请先预览同一账号、Bot 和操作")
-            if state.get("preview_id") != args.preview_id:
-                raise ValueError("天梯预览编号不匹配，请重新核对本次账号、版本和操作")
-            original = state["plan"]
-            # A preview is single-use, even if revalidation fails or the process exits.
-            path.unlink()
         else:
-            state = load_state(path, account)
-            original = state["plan"] if state else None
-            path.unlink(missing_ok=True)
-        yield account, listing, path, original
+            slot = previews.Preview(path, account, args.action, getattr(args, "choice", None))
+            if args.apply:
+                original = slot.take()
+            else:
+                slot.begin(replace_all=True)
+                original = None
+        yield account, listing, path, original, slot

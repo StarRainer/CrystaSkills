@@ -3,7 +3,7 @@
 import secrets
 import time
 
-from . import timestamp
+from . import previews, timestamp
 from .bot_changes import CONFIRM_SECONDS, edit_form
 from .bot_receipt import receipt
 from .bot_forms import Controls, matching
@@ -32,6 +32,7 @@ def uncertain(path, state, cause, phase):
     """Keep transport failures distinct from an explicit rejection of a write."""
     details = error_info(cause)
     code = details["error_code"]
+    previews.invalidate(path)
     state.update(status="pending", error_code=code, phase=phase, repairable=False)
     persist(path, state)
     message = "提交尚未核实，请用 --reconcile 回查，勿重复提交"
@@ -42,6 +43,8 @@ def uncertain(path, state, cause, phase):
 
 
 def stop(path, state, code, message, *, status="conflict", repairable=False):
+    if not repairable:
+        previews.invalidate(path)
     state.update(status=status, error_code=code, phase="verify", repairable=repairable)
     persist(path, state)
     command = ["bot.py", "repair", operation_id(state)] if repairable else recovery_command(state)
@@ -93,6 +96,7 @@ def observe(client, html, path, state):
 
 
 def confirm(client, path, state, html=None, *, repair=False):
+    prior_differences = state.get("differences")
     if state.pop("repair_preview", None):
         persist(path, state)
     for key in ("created", "source_verified", "settings_verified", "differences", "repairable"):
@@ -112,15 +116,21 @@ def confirm(client, path, state, html=None, *, repair=False):
         safe = (plan["action"] == "create" and set(state["differences"]) <= RUNTIME
                 and state.get("repair_status") not in ("sending", "submitted")
                 and live["disabled"] is False and not live["ranked"])
+        if prior_differences != state["differences"]:
+            previews.invalidate(path)
         if not repair or not safe:
             stop(path, state, "SETTINGS_MISMATCH", "Bot 和源码已核实，线上设置与计划不符",
                  status="partial", repairable=safe)
+        # Preserve the fresh evidence even if a stale authorization stops the next step.
+        state.update(repairable=True, status="partial", error_code="SETTINGS_MISMATCH", phase="verify")
+        persist(path, state)
         return live
     if state.get("repair_status") in ("sending", "submitted"):
         state["repair_status"] = "verified"
     receipt = dict(facts(state), status="verified", compilation="unknown", runtime="unknown",
                    version=live["version"], sha256=plan["sha256"], bytes=plan["bytes"], dry_run=False,
                    settings={k: live[k] for k in SWITCHES}, verified_at=timestamp())
+    previews.invalidate(path)
     path.unlink()
     return receipt
 
@@ -136,8 +146,12 @@ def repair_plan(html, path, state, live):
 
 
 def repair(client, args, path, state, html):
-    # A preview is single-use, even if revalidation fails. Preserve the original pending plan.
-    previous = state.pop("repair_preview", None)
+    slot = previews.Preview(path, state["plan"]["account_id"], "repair", args.operation_id)
+    previous = None
+    if not args.apply:
+        slot.begin()
+    elif state.get("repair_status") not in ("sending", "submitted"):
+        previous = slot.take(args.confirmation)
     state["repairable"] = False
     persist(path, state)
     live = confirm(client, path, state, html, repair=True)
@@ -145,26 +159,22 @@ def repair(client, args, path, state, html):
         return dict(live, reconciled=True, changed=False)
     current = repair_plan(html, path, state, live)
     if not args.apply:
-        public = current["confirmation_required"]
-        token = ("public-" if public else "repair-") + secrets.token_hex(12)
-        state.update(repair_preview=dict(plan=current, token=token, expires=time.time() + CONFIRM_SECONDS),
-                     repairable=True, status="partial", error_code="SETTINGS_MISMATCH")
-        persist(path, state)
         warning = "修正原创建计划中的运行设置，影响全部版本。"
-        if public:
+        if current["confirmation_required"]:
+            current.update(confirmation="public-" + secrets.token_hex(8), expires_at=time.time() + CONFIRM_SECONDS)
             warning += "提交会保留开源勾选，可能重新公开源码。必须单独获得公开授权。"
-        return {**facts(state), **current, "action": "repair", "dry_run": True, "status": "preview",
-                "preview_id": token, "expires_at": state["repair_preview"]["expires"], "warning": warning}
-    if (not previous or previous["plan"] != current or previous["token"] != args.preview_id
-            or time.time() >= previous["expires"]):
-        raise ValueError("修复预览不匹配、已过期或远端差异变化，请重新核对后预览")
+        slot.save(current)
+        return {**facts(state), **current, "action": "repair", "dry_run": True, "status": "preview", "warning": warning}
+    if previous is None or previews.stable(previous) != current:
+        raise ValueError("远端差异变化，请重新核对后预览")
     if current["confirmation_required"]:
         latest = client.require(args.apply)
         checked = confirm(client, path, state, latest, repair=True)
         if checked.get("status") == "verified":
             return dict(checked, reconciled=True, changed=False)
-        if repair_plan(latest, path, state, checked) != current or time.time() >= previous["expires"]:
+        if repair_plan(latest, path, state, checked) != current or time.time() >= previous["expires_at"]:
             raise ValueError("公开确认已失效，请重新预览和确认")
+    previews.invalidate(path)
     state.update(repair_status="sending", repairable=False, status="pending", phase="repair")
     persist(path, state)
     try:

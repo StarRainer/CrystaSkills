@@ -1,7 +1,6 @@
 """Verified operations on account files and directory trees."""
 
-import hashlib
-import json
+import secrets
 from urllib.parse import quote
 
 from . import storage
@@ -71,24 +70,18 @@ def remove_tree(client, root, tree, destination=None):
             raise ValueError("未能确认删除结果，请查目录，勿直接重试")
 
 
-def delete(client, remote, author_id, apply, confirmation):
+def delete(client, remote, slot, apply, confirmation):
     tree = snapshot(client, remote)
     plan = describe(remote, tree)
-    recursive = len(tree) > 1
-    if recursive or confirmation is not None:
-        # Bind the separate confirmation to this account, path and complete file contents.
-        body = json.dumps([author_id, plan], sort_keys=True, separators=(",", ":"))
-        code = hashlib.sha256(body.encode()).hexdigest()[:24]
-        if apply and (not recursive or confirmation != code):
-            raise ValueError("未确认完整清单或清单已变化，请重新预览并单独确认")
-        if not apply:
-            plan["confirmation"] = code
+    if len(tree) > 1 and not apply:
+        plan["confirmation"] = secrets.token_hex(12)
+    slot.check(plan, apply, confirmation)
     if apply:
         remove_tree(client, remote, tree)
     return dict(plan, dry_run=not apply, deleted=apply)
 
 
-def transfer(client, action, source, target, apply):
+def transfer(client, action, source, target, apply, slot):
     if action == "rename":
         if "/" in target:
             raise ValueError("重命名只需同级新名称，跨目录请用 move")
@@ -105,7 +98,9 @@ def transfer(client, action, source, target, apply):
         raise ValueError("存储空间不足，复制完成并核验前必须保留源文件")
     directories = missing + [at(target, key) for key in sorted(tree) if tree[key]["kind"] == "folder"]
     remove = action in ("move", "rename")
-    plan.update(target=target, new_directories=directories, remove_source=remove, dry_run=not apply)
+    plan.update(target=target, new_directories=directories, remove_source=remove)
+    slot.check(plan, apply)
+    plan["dry_run"] = not apply
     if not apply:
         return plan
 

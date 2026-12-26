@@ -21,13 +21,15 @@ def overlaps(a, b):
 
 
 @contextmanager
-def locked(args, account):
-    if not getattr(args, "apply", None) and args.action not in ("usage", "upload", "verify"):
+def locked(client, args, account):
+    if args.action in ("list", "download"):
         yield None, []
         return
     folder = session.location().parent.resolve() / "storage" / account
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with writes.exclusive(folder):
+        if getattr(args, "apply", None):
+            client.require(account)
         plans = []
         record = None
         for path in sorted(folder.glob("*.json")):
@@ -45,12 +47,12 @@ def locked(args, account):
         if args.action == "usage":
             yield None, plans
             return
-        if record is None and args.action == "upload":
+        if record is None and args.action != "verify":
             # Keep the path short on Windows. Always check the full target before reusing a record.
             key = hashlib.sha256(args.remote.encode()).hexdigest()[:32]
             record = folder / (key + ".json")
             if record.exists() or record.is_symlink():
-                raise ValueError("本地上传记录冲突，请人工核实")
+                raise ValueError("本地存储记录冲突，请人工核实")
         yield record, plans
 
 

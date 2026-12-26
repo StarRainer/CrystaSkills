@@ -5,7 +5,7 @@ import re
 import secrets
 from pathlib import Path
 
-from . import object_id, session
+from . import object_id, previews, session
 from .bots import check_listing, inventory
 from .forms import BOT_SWITCHES, Rejected, bot_switches, multipart, result, verify_switch
 from .bot_receipt import receipt as read_receipt
@@ -23,7 +23,7 @@ REQUIRED = {"id", "name", "game", "source", "code", "description", "extension", 
 def arguments(sub):
     for action, label in (("create", "创建新 Bot"), ("publish", "给本人已有 Bot 发布新版本")):
         command = sub.add_parser(action, help=label + "，默认预览", allow_abbrev=False,
-                                 description=label + "。核对预览后原命令加 --apply 账号ID 预览编号。结果未知只用 --reconcile。")
+                                 description=label + "。核对预览后原命令加 --apply 账号ID。结果未知只用 --reconcile。")
         if action == "create":
             command.add_argument("game", help="平台表单中的游戏名")
             command.add_argument("name", help="Bot 名称，3 至 18 个字符")
@@ -35,7 +35,7 @@ def arguments(sub):
         command.add_argument("source", type=Path, help="已检查的单文件 UTF-8 源码，回查时填原路径，无需文件存在")
         command.add_argument("--description", help="新建默认使用游戏名，更新默认保留原简介")
         command.add_argument("--public", action="store_true", help="明确授权公开源码。更新不会更改可见性")
-        write_options(command, bind=True)
+        write_options(command)
     check = sub.add_parser("check", help="只读检查创建条件，包括已占用的名称", allow_abbrev=False)
     check.add_argument("game", help="平台创建表单中的游戏名")
     check.add_argument("name", help="拟使用的 Bot 名称")
@@ -48,7 +48,8 @@ def arguments(sub):
     sub.add_parser("pending", help="查看当前账号待核实的 Bot 与天梯操作")
     repair = sub.add_parser("repair", allow_abbrev=False, help="核实原提交或修复已确认的创建运行设置差异")
     repair.add_argument("operation_id", help="bot.py pending 返回的 operation_id")
-    write_options(repair, bind=True)
+    repair.add_argument("confirmation", nargs="?", help="仅在保留开源勾选时，填写单独获准的公开确认码")
+    write_options(repair)
 
 
 def read_source(path):
@@ -194,6 +195,8 @@ def reconcile(args, client, path, state, html):
 
 
 def execute(args):
+    if args.action == "repair" and args.confirmation and not args.apply:
+        raise ValueError("公开确认码只能用于授权执行")
     if args.action == "check":
         if (args.language is not None or args.protocol is not None) and args.source is None:
             raise ValueError("完整检查请同时提供语言、交互方式和源码文件")
@@ -207,19 +210,24 @@ def execute(args):
             return reconcile(args, client, path, state, html)
         if args.action == "repair":
             return bot_recovery.repair(client, args, path, state, html)
+        preview = previews.Preview(path, account, args.action, previews.local_path(args.source),
+                                   args.description, args.public, getattr(args, "language", None),
+                                   getattr(args, "protocol", None), getattr(args, "persistent", None))
+        if not args.apply:
+            preview.begin()
         plan = target(html, args, account, source)
         check_target(path.parent, plan)
         if not args.apply:
-            token = "release-" + secrets.token_hex(12)
-            save_state(path, plan, False, operation_id=token)
-            return dict(plan, preview_id=token, dry_run=True, status="preview", ready_to_submit=True)
-        if (not state or state["plan"] != plan or state.get("operation_id") != args.preview_id):
-            raise ValueError("没有匹配的预览或源码、目标、设置已变化，请重新预览")
+            preview.save(plan)
+            return dict(plan, dry_run=True, status="preview", ready_to_submit=True)
         if plan["open_source"] and not args.public:
             raise ValueError("公开源码需明确授权并指定 --public")
+        if preview.take() != plan:
+            raise ValueError("源码、目标、设置已变化，请重新预览")
         body = submission(plan, source)
-        state.update(pending=True, status="pending", phase="submit")
-        persist(path, state)
+        previews.invalidate(path)
+        state = save_state(path, plan, True, operation_id="release-" + secrets.token_hex(12),
+                           status="pending", phase="submit")
         try:
             data = result(client.fetch("/mybots/create", **body)[0])
             state.update(acknowledged=True, **read_receipt(data, plan))

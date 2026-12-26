@@ -7,7 +7,7 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
-from . import SITE, forms, get, page, session, writes
+from . import SITE, forms, get, page, previews, session, writes
 from .errors import error_info
 
 
@@ -187,27 +187,29 @@ def edit(field, value, apply):
     else:
         raise ValueError("不支持该资料字段")
     client = session.Session()
-    account = client.identity()["account_id"]
-    if apply and apply != account:
-        raise ValueError("登录账号与目标不符。")
+    account = apply or client.identity()["account_id"]
     folder = session.location().parent / "profile" / account
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / "preview"
     with writes.exclusive(folder):
-        saved = writes.load_state(path, account) if apply else None
-        if apply and not saved:
-            raise ValueError("请先预览本次修改。")
-        path.unlink(missing_ok=True)
+        if apply and client.identity()["account_id"] != account:
+            raise ValueError("登录账号与目标不符。")
+        slot = previews.Preview(path, account, "profile", field, previews.local_path(value) if field == "avatar" else value)
+        if apply:
+            saved = slot.take()
+        else:
+            slot.begin(replace_all=True)
         profile = info(account)
         before = profile["nickname"] if field == "nickname" else avatar_hash(account)
         changed = before != (target if field == "nickname" else target["sha256"])
         plan = dict(account_id=account, nickname=profile["nickname"], avatar=profile["avatar"],
                     field=field, before=before, after=target, change_required=changed)
         if not apply:
-            writes.save_state(path, plan, False)
+            slot.save(plan)
             return dict(plan, dry_run=True)
-        if saved["plan"] != plan:
+        if saved != plan:
             raise ValueError("个人资料或提交内容发生变化，请重新预览。")
         if not changed:
             return dict(plan, dry_run=False, changed=False)
+        previews.invalidate(path)
         return submit(client, plan, data)

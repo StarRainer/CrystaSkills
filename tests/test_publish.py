@@ -46,7 +46,7 @@ class PublishTests(unittest.TestCase):
         self.source.write_bytes(CODE)
         self.create = ("create", "Amazons", "Demo", "rs", "simple", self.source)
         self.update = ("publish", BOT, self.source)
-        self.apply = ("--apply", MID, "no-preview")
+        self.apply = ("--apply", MID)
         self.client = Mock(spec=session.Session)
         self.client.html.return_value = FORM
         self.client.identity.return_value = {"account_id": MID}
@@ -64,8 +64,7 @@ class PublishTests(unittest.TestCase):
 
     def invoke(self, *args):
         result = cli(bot_cli, *args)
-        if result.get("preview_id"):
-            self.apply = ("--apply", MID, result["preview_id"])
+        self.assertNotIn("preview_id", result)
         return result
 
     def test_preview_and_single_file_only(self):
@@ -116,7 +115,7 @@ class PublishTests(unittest.TestCase):
         self.invoke(*self.create)
         self.client.require.side_effect = ValueError("wrong account")
         with self.assertRaisesRegex(ValueError, "wrong account"):
-            self.invoke(*self.create, "--apply", GAME, self.apply[-1])
+            self.invoke(*self.create, "--apply", GAME)
         self.client.require.assert_called_with(GAME)
         self.client.require.side_effect = None
         for extras in [("--public",), ("--persistent",), ("--description", "different")]:
@@ -198,10 +197,14 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(preview["persistent"])
         for changes in [dict(author_id=BOT), dict(version_id=VER), dict(open_source=True),
                         dict(disabled=True), dict(description="other"), dict(simple_io=False), dict(persistent=False)]:
+            self.live.return_value = before
+            self.invoke(*self.update)
             self.live.return_value = dict(before, **changes)
             with self.assertRaises(ValueError):
                 self.invoke(*self.update, *self.apply)
         self.client.fetch.assert_not_called()
+        self.live.return_value = before
+        self.invoke(*self.update)
         after = dict(before, version_id=VER, version=1, history=[(MID, False), (VER, False)])
         self.live.side_effect = [before, after]
         self.client.require.side_effect = [FORM + ITEM, listing(after)]

@@ -110,8 +110,7 @@ def locked_target(client, args):
                                     operation_id=operation_id(state), next_command=recovery_command(state))
             elif args.reconcile:
                 raise ValueError("当前账号和目标没有待确认操作，请核对原运行环境、账号和目标")
-            elif state and not args.apply:
-                # Replacing a preview must invalidate its code even if new validation fails.
-                path.unlink()
+            else:
+                # Legacy unscoped previews cannot authorize a new write.
                 state = None
         yield account, path, state, html

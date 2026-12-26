@@ -40,13 +40,18 @@ class Recovery(unittest.TestCase):
     def pending(self):
         return self.bot("pending")["operations"]
 
+    def interrupted(self, args):
+        preview = self.bot(*args)
+        self.assertNotIn("preview_id", preview)
+        with self.assertRaises(Uncertain) as caught:
+            self.bot(*args, "--apply", OWNER)
+        return caught.exception.details
+
     def partial(self, public=False):
         self.site.ignore_create = {"simpleio", "enable_keep_running"}
         args = self.create + (("--public",) if public else ())
-        token = self.bot(*args)["preview_id"]
-        with self.assertRaises(Uncertain) as failure:
-            self.bot(*args, "--apply", OWNER, token)
-        details = failure.exception.details
+        details = self.interrupted(args)
+        token = details["operation_id"]
         self.assertTrue(details["created"] and details["source_verified"] and details["repairable"])
         self.assertEqual(details["status"], "partial")
         self.assertEqual(details["differences"], {k: {"expected": True, "actual": False}
@@ -100,10 +105,10 @@ class Recovery(unittest.TestCase):
     def test_explicit_description_cannot_hide_a_concurrent_change(self):
         self.site.versions = [VERSION]
         args = ("publish", BOT, self.file, "--description", "target")
-        preview = self.bot(*args)
+        self.bot(*args)
         self.site.description = "elsewhere"
         with self.assertRaises(ValueError):
-            self.bot(*args, "--apply", OWNER, preview["preview_id"])
+            self.bot(*args, "--apply", OWNER)
         self.assertFalse(self.site.posts)
 
     def test_metadata_cannot_embed_arbitrary_objects_in_diagnostics(self):
@@ -116,8 +121,10 @@ class Recovery(unittest.TestCase):
     def test_malformed_receipt_cannot_hide_contradictory_version(self):
         self.site.ignore_create = {"simpleio"}
         self.site.replies[CREATE] = dict(success=True, version_id=OTHER, bot=dict(_id=BOT, versions={"bad": True}))
-        op = self.bot(*self.create)["preview_id"]
-        for cmd in ((*self.create, "--apply", OWNER, op), ("repair", op), ("repair", op, "--reconcile")):
+        details = self.interrupted(self.create)
+        self.assertEqual(details["error_code"], "TARGET_CONFLICT")
+        op = details["operation_id"]
+        for cmd in (("repair", op), ("repair", op, "--reconcile")):
             with self.assertRaises(Uncertain) as caught:
                 self.bot(*cmd)
             self.assertEqual(caught.exception.details["error_code"], "TARGET_CONFLICT")
@@ -125,9 +132,7 @@ class Recovery(unittest.TestCase):
 
     def test_top_level_identity_binds_create_without_a_nested_bot(self):
         self.site.replies[CREATE] = dict(success=True, botid=OTHER, version_id=OTHER)
-        op = self.bot(*self.create)["preview_id"]
-        with self.assertRaises(Uncertain):
-            self.bot(*self.create, "--apply", OWNER, op)
+        op = self.interrupted(self.create)["operation_id"]
         with self.assertRaises(Uncertain):
             self.bot("repair", op)
         self.assertEqual(self.pending()[0]["bot_id"], OTHER)
@@ -136,19 +141,19 @@ class Recovery(unittest.TestCase):
         self.site.versions = [VERSION]
         self.site.replies[CREATE] = dict(success=True, bot=dict(_id=BOT, versions=[{"_id": GAME}, {"_id": OTHER}]))
         args = ("publish", BOT, self.file)
-        op = self.bot(*args)["preview_id"]
-        for cmd in ((*args, "--apply", OWNER, op), ("repair", op, "--reconcile")):
-            with self.assertRaises(Uncertain) as caught:
-                self.bot(*cmd)
-            self.assertEqual(caught.exception.details["status"], "conflict")
+        details = self.interrupted(args)
+        self.assertEqual(details["status"], "conflict")
+        with self.assertRaises(Uncertain) as caught:
+            self.bot("repair", details["operation_id"], "--reconcile")
+        self.assertEqual(caught.exception.details["status"], "conflict")
 
     def test_conflict_invalidates_previous_public_authorization(self):
         token = self.partial(True)
-        code = self.bot("repair", token)["preview_id"]
+        code = self.bot("repair", token)["confirmation"]
         with patch.object(self.site, "public", False), self.assertRaises(Uncertain):
             self.bot("repair", token, "--reconcile")
         with self.assertRaises(ValueError):
-            self.bot("repair", token, "--apply", OWNER, code)
+            self.bot("repair", token, code, "--apply", OWNER)
         self.assertEqual(len(self.site.posts), 1)
 
     def test_edit_rejects_bad_author_even_if_readback_matches(self):
@@ -168,7 +173,7 @@ class Recovery(unittest.TestCase):
             self.bot(*self.create, "--reconcile")
         preview = self.bot("repair", token)
         self.assertFalse(preview["confirmation_required"])
-        result = self.bot("repair", token, "--apply", OWNER, preview["preview_id"])
+        result = self.bot("repair", token, "--apply", OWNER)
         self.assertTrue(result["repaired"] and result["source_verified"] and result["settings_verified"])
         self.assertEqual(result["version_id"], VERSION)
         self.assertEqual(self.pending(), [])
@@ -194,7 +199,8 @@ class Recovery(unittest.TestCase):
     def test_repair_lost_reply_and_second_repair_rejected(self):
         token = self.partial()
         self.site.timeout.add(EDIT)
-        args = ("repair", token, "--apply", OWNER, self.bot("repair", token)["preview_id"])
+        self.bot("repair", token)
+        args = ("repair", token, "--apply", OWNER)
         with self.assertRaises(Uncertain):
             self.bot(*args)
         self.assertEqual(self.pending()[0]["repair_status"], "sending")
@@ -206,7 +212,8 @@ class Recovery(unittest.TestCase):
     def test_partial_repair_does_not_authorize_another_post(self):
         token = self.partial()
         self.site.ignore_modify = {"simpleio"}
-        args = ("repair", token, "--apply", OWNER, self.bot("repair", token)["preview_id"])
+        self.bot("repair", token)
+        args = ("repair", token, "--apply", OWNER)
         for request in (args, args, ("repair", token), ("repair", token, "--reconcile")):
             with self.assertRaises(Uncertain) as failure:
                 self.bot(*request)
@@ -214,15 +221,28 @@ class Recovery(unittest.TestCase):
         self.assertEqual(len(self.site.posts), 2)
         self.assertTrue(self.pending())
 
+    def test_changed_settings_remain_visible_after_a_stale_repair_is_stopped(self):
+        token = self.partial()
+        for tail in ((), ("--apply", OWNER)):
+            with self.subTest(tail=tail):
+                self.bot("repair", token)
+                with patch.object(self.site, "simple", True), self.assertRaises(ValueError):
+                    self.bot("repair", token, *tail)
+                item, = self.pending()
+                self.assertEqual(item["differences"], {"persistent": dict(expected=True, actual=False)})
+                self.assertTrue(item["source_verified"] and item["repairable"])
+                self.assertEqual(item["next_command"], ["bot.py", "repair", token])
+                self.assertEqual(len(self.site.posts), 1)
+
     def test_drift_before_repair_blocks_submission(self):
         token = self.partial()
         for attr, val in (("source", b"changed"), ("public", True), ("author", OTHER), ("bot", OTHER),
                           ("simple", True), ("description", "other"), ("versions", [VERSION, OTHER]),
                           ("versions", [OTHER]), ("game", OTHER), ("ranked", True)):
             with self.subTest(attr=attr):
-                preview = self.bot("repair", token)
+                self.bot("repair", token)
                 with patch.object(self.site, attr, val), self.assertRaises(ValueError):
-                    self.bot("repair", token, "--apply", OWNER, preview["preview_id"])
+                    self.bot("repair", token, "--apply", OWNER)
                 self.assertEqual(len(self.site.posts), 1)
                 self.assertTrue(self.pending())
 
@@ -230,20 +250,20 @@ class Recovery(unittest.TestCase):
         token = self.partial(True)
         first = self.bot("repair", token)
         self.assertTrue(first["confirmation_required"])
-        self.assertTrue(first["preview_id"].startswith("public-"))
+        self.assertTrue(first["confirmation"].startswith("public-"))
+        with self.assertRaises(ValueError):
+            self.bot("repair", token, "--apply", OWNER)
         self.bot("repair", token)
         with self.assertRaises(ValueError):
-            self.bot("repair", token, "--apply", OWNER, first["preview_id"])
+            self.bot("repair", token, first["confirmation"], "--apply", OWNER)
         self.assertEqual(len(self.site.posts), 1)
         latest = self.bot("repair", token)
-        self.bot("repair", token, "--apply", OWNER, latest["preview_id"])
+        self.bot("repair", token, latest["confirmation"], "--apply", OWNER)
         self.assertEqual(self.site.posts[-1][1]["opensource"], "true")
 
     def test_source_drift_and_version_id_conflict_stop(self):
         self.site.timeout.add(CREATE)
-        token = self.bot(*self.create)["preview_id"]
-        with self.assertRaises(Uncertain):
-            self.bot(*self.create, "--apply", OWNER, token)
+        token = self.interrupted(self.create)["operation_id"]
         with patch.object(self.site, "source", b"other"), self.assertRaises(Uncertain) as failure:
             self.bot("repair", token, "--reconcile")
         self.assertEqual(failure.exception.details["error_code"], "SOURCE_MISMATCH")
@@ -259,17 +279,52 @@ class Recovery(unittest.TestCase):
         writes.save_state(path, record["plan"], True, BOT)
         token = self.pending()[0]["operation_id"]
         self.assertTrue(token.startswith("legacy-"))
-        preview = self.bot("repair", token)
-        self.bot("repair", token, "--apply", OWNER, preview["preview_id"])
+        self.bot("repair", token)
+        self.bot("repair", token, "--apply", OWNER)
         self.assertFalse(self.pending())
 
+    def test_changed_repair_evidence_revokes_peer_preview_even_after_reversion(self):
+        token = self.partial()
+        self.bot("repair", token)
+        with patch.dict(os.environ, WT_SESSION="peer"), patch.object(self.site, "simple", True):
+            other = self.bot("repair", token)
+            self.assertEqual(set(other["differences"]), {"persistent"})
+        with self.assertRaisesRegex(ValueError, "先预览"):
+            self.bot("repair", token, "--apply", OWNER)
+        self.assertEqual(len(self.site.posts), 1)
+        self.assertEqual(self.pending()[0]["operation_id"], token)
+
+    def test_peer_reconcile_preserves_matching_repair_but_cannot_authorize_it(self):
+        token = self.partial()
+        self.bot("repair", token)
+        with patch.dict(os.environ, CODEX_THREAD_ID="peer"):
+            with self.assertRaises(Uncertain):
+                self.bot("repair", token, "--reconcile")
+            with self.assertRaisesRegex(ValueError, "先预览"):
+                self.bot("repair", token, "--apply", OWNER)
+        self.assertTrue(self.bot("repair", token, "--apply", OWNER)["repaired"])
+        self.assertEqual([p for p, _ in self.site.posts], [CREATE, EDIT])
+
+    def test_delete_confirmations_are_local_to_the_previewing_window(self):
+        self.site.versions = [VERSION]
+        args = ("delete", BOT)
+        code = self.bot(*args)["confirmation"]
+        with patch.dict(os.environ, WT_SESSION="peer"):
+            other = self.bot(*args)["confirmation"]
+            self.assertNotEqual(code, other)
+            with self.assertRaises(ValueError):
+                self.bot(*args, code, "--apply", OWNER)
+        self.assertFalse(self.site.posts)
+        self.assertTrue(self.bot(*args, code, "--apply", OWNER)["deleted"])
+        self.assertEqual(len(self.site.posts), 1)
+
     def test_another_window_cannot_replace_the_reviewed_source(self):
-        first = self.bot(*self.create)
+        self.bot(*self.create)
         self.file.write_bytes(b"other version")
-        second = self.bot(*self.create)
-        self.assertNotEqual(first["preview_id"], second["preview_id"])
+        with patch.dict(os.environ, BOTZONE_TASK_ID="second"):
+            self.bot(*self.create)
         with self.assertRaises(ValueError):
-            self.bot(*self.create, "--apply", OWNER, first["preview_id"])
+            self.bot(*self.create, "--apply", OWNER)
         self.assertFalse(self.site.posts)
 
     def test_uncertain_delete_reserves_name_after_disappearance(self):
@@ -289,27 +344,24 @@ class Recovery(unittest.TestCase):
 
     def test_switch_requires_the_version_and_settings_actually_previewed(self):
         self.site.versions = [VERSION]
-        first = cli(ladder_cli, "join", BOT)["preview_id"]
+        cli(ladder_cli, "join", BOT)
         self.site.running = True
-        second = cli(ladder_cli, "join", BOT)["preview_id"]
-        self.assertNotEqual(first, second)
-        with self.assertRaises(ValueError):
-            cli(ladder_cli, "join", BOT, "--apply", OWNER, first, "--accept-score-reset")
-        self.site.versions.append(OTHER)
-        with self.assertRaises(ValueError):
+        with patch.dict(os.environ, BOTZONE_TASK_ID="other"):
             cli(ladder_cli, "join", BOT)
-        third = cli(ladder_cli, "join", BOT)["preview_id"]
-        self.assertNotEqual(second, third)
         with self.assertRaises(ValueError):
-            cli(ladder_cli, "join", BOT, "--apply", OWNER, second, "--accept-score-reset")
+            cli(ladder_cli, "join", BOT, "--apply", OWNER, "--accept-score-reset")
+        self.site.versions.append(OTHER)
+        cli(ladder_cli, "join", BOT)
+        with patch.dict(os.environ, BOTZONE_TASK_ID="other"), self.assertRaises(ValueError):
+            cli(ladder_cli, "join", BOT, "--apply", OWNER, "--accept-score-reset")
         self.assertFalse(self.site.posts)
 
     def test_unresolved_switch_blocks_management_and_retains_conflicting_id(self):
         self.site.versions = [VERSION]
         self.site.replies["/mybots/rankbot"] = dict(success=True, bot=dict(_id=OTHER, ranked=True))
-        token = cli(ladder_cli, "join", BOT)["preview_id"]
+        cli(ladder_cli, "join", BOT)
         with self.assertRaises(Uncertain):
-            cli(ladder_cli, "join", BOT, "--apply", OWNER, token, "--accept-score-reset")
+            cli(ladder_cli, "join", BOT, "--apply", OWNER, "--accept-score-reset")
         for args in (("delete", BOT), ("edit", BOT, "persistent", "on"), ("publish", BOT, self.file)):
             with self.assertRaises(Uncertain):
                 self.bot(*args)
@@ -320,11 +372,10 @@ class Recovery(unittest.TestCase):
 
     def test_successful_reconcile_reuses_the_authenticated_listing(self):
         self.site.timeout.add(CREATE)
-        token = self.bot(*self.create)["preview_id"]
-        with self.assertRaises(Uncertain) as failed:
-            self.bot(*self.create, "--apply", OWNER, token)
-        self.assertEqual(failed.exception.details["cause_code"], "READ_TIMEOUT")
-        self.assertEqual(failed.exception.details["next_command"], ["bot.py", "repair", token, "--reconcile"])
+        details = self.interrupted(self.create)
+        token = details["operation_id"]
+        self.assertEqual(details["cause_code"], "READ_TIMEOUT")
+        self.assertEqual(details["next_command"], ["bot.py", "repair", token, "--reconcile"])
         self.site.calls.clear()
         self.assertTrue(self.bot("repair", token, "--reconcile")["reconciled"])
         self.assertEqual(self.site.calls, [("GET", "/mybots"), ("GET", "/mybots/detail/" + BOT),

@@ -14,7 +14,7 @@
 - 新建前可用 `bot.py check Ataxx Demo` 查询游戏、编译器编号、控件及名称冲突。完整预检和提交预览是不同操作。
 - 新建示例为 `bot.py create Ataxx Demo rs simple player.rs --persistent`。默认闭源。普通运行省略 `--persistent`，JSON 交互将 `simple` 换成 `json`。
 - 已有 Bot 发版用 `bot.py publish BOT_ID player.rs`，沿用语言、交互、长时运行和可见性。不借发版改变开关。目标是闭源时若预览为开源，停止核对。
-- 核对预览账号、目标、原版本、目标版本、源码摘要和设置。公开源码须另行确认，见 [Bot 管理](bot.md)。获得提交授权后，对刚刚展示的命令追加 `--apply ACCOUNT_ID PREVIEW_ID`。两个值均取自同一次预览。
+- 核对预览账号、目标、原版本、目标版本、源码摘要和设置。公开源码须另行确认，见 [Bot 管理](bot.md)。获得提交授权后，对刚刚展示的命令追加 `--apply ACCOUNT_ID`。
 - 只有 `status=verified`、`source_verified=true`、`settings_verified=true` 才进入后续步骤。保留 `account_id`、`bot_id`、`version_id` 和 `sha256`。源码已核实不能证明编译或运行成功。
 
 ## 需要模型、配置等外部资源
@@ -22,7 +22,7 @@
 在提交源码或删除旧 Bot **之前** 完成以下步骤。旧版仍可能引用共享存储里的文件，使用新的路径，保留旧资源。
 
 1. 逐个预览，例如 `storage.py upload model.bin models/v2/model.bin` 和 `storage.py upload config.json models/v2/config.json`。对照项目给出的路径和摘要。程序路径 `data/models/v2/model.bin` 对应存储路径 `models/v2/model.bin`。
-2. 用户同意后分别追加 `--apply ACCOUNT_ID PREVIEW_ID`，每个文件使用自己的预览编号。按[存储回执](storage.md)核对同一账号、完整路径、字节数、SHA-256、实际上传或复用及远端核验。已有有效回执时无需立即重复下载。
+2. 用户同意后分别追加 `--apply ACCOUNT_ID`。按[存储回执](storage.md)核对同一账号、完整路径、字节数、SHA-256、实际上传或复用及远端核验。已有有效回执时无需立即重复下载。
 3. 任一文件存在冲突、账号不符或结果未知，先停止后续操作。用 `storage.py verify 本地文件 远端路径` 核实，不能覆盖旧文件或盲目重传。
 
 ## 删除后同名重建
@@ -39,4 +39,4 @@
 
 先查 `ladder.py status NEW_BOT_ID`。在查询、上榜预览和最终核对时，都要对照发布回执检查账号、Bot ID、游戏、版本 ID 以及 `open_source`、`simple_io`、`persistent`。如有间隔、换了终端或其他操作者可能动过资源，还需逐个 `storage.py verify` 核对原摘要。任何差异都要停止。目标版本已经在榜且检查通过即可结束。旧版在榜、同游戏另一个 Bot 在榜或版本冲突时停下，不自动退榜再上榜。
 
-使用 `ladder.py join NEW_BOT_ID` 预览。核对新 ID 和版本，明确获得上榜授权及积分可能清零的风险确认，才可追加 `--apply ACCOUNT_ID PREVIEW_ID --accept-score-reset`。结果未知只能用 `ladder.py join NEW_BOT_ID --reconcile`。最终确认 `ranked=true`、`latest_on_ladder=true`、`ranked_version_id` 与发布的 `version_id` 相同。详见[天梯管理](ladder.md)。
+使用 `ladder.py join NEW_BOT_ID` 预览。核对新 ID 和版本，明确获得上榜授权及积分可能清零的风险确认，才可追加 `--apply ACCOUNT_ID --accept-score-reset`。结果未知只能用 `ladder.py join NEW_BOT_ID --reconcile`。最终确认 `ranked=true`、`latest_on_ladder=true`、`ranked_version_id` 与发布的 `version_id` 相同。详见[天梯管理](ladder.md)。

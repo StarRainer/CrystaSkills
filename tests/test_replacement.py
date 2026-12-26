@@ -7,6 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from bot_site import BOT, OLD, OWNER, SOURCE, VERSION
 
@@ -29,6 +30,7 @@ class Replacement(unittest.TestCase):
         self.assertEqual(proc.returncode, int(failure), (script, args, proc.stderr))
         self.assertNotIn("offline=demo", proc.stdout + proc.stderr)
         self.assertNotIn("fn main", proc.stdout + proc.stderr)
+        self.assertNotIn("preview_id", proc.stdout + proc.stderr)
         return json.loads(proc.stderr if failure else proc.stdout)
 
     def test_another_process_cannot_send_a_file_while_account_storage_is_locked(self):
@@ -36,16 +38,53 @@ class Replacement(unittest.TestCase):
         storage = skill("storage")
         cmd = ("storage", "upload", "player.rs", "demo.rs")
         plan = self.invoke(*cmd)
+        self.assertNotIn("preview_id", plan)
         folder = self.root / ".offline" / "storage" / OWNER
         with storage.writes.exclusive(folder):
-            failed = self.invoke(*cmd, "--apply", OWNER, plan["preview_id"], failure=True)
+            failed = self.invoke(*cmd, "--apply", OWNER, failure=True)
             self.assertIn("其他进程", failed["message"])
         fixture = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))
         self.assertEqual(fixture["posts"], [])
-        self.assertTrue(self.invoke(*cmd, "--apply", OWNER, plan["preview_id"])["verified"])
+        self.assertTrue(self.invoke(*cmd, "--apply", OWNER)["verified"])
         usage = self.invoke("storage", "usage")
         self.assertEqual(usage["used"], len(SOURCE))
         self.assertEqual(usage["pending_uploads"], [])
+
+    def test_installed_cli_separates_windows_and_consumes_a_write_once(self):
+        cmd = ("storage", "upload", "player.rs", "demo.rs")
+        apply = (*cmd, "--apply", OWNER)
+        with patch.dict("os.environ", WT_SESSION="window-a"):
+            original = self.invoke(*cmd)
+        with patch.dict("os.environ", WT_SESSION="window-b"):
+            self.assertEqual(self.invoke(*apply, failure=True)["error_code"], "PREVIEW_REQUIRED")
+            (self.root / "player.rs").write_bytes(b"replacement")
+            self.assertNotEqual(self.invoke(*cmd)["sha256"], original["sha256"])
+        (self.root / "player.rs").write_bytes(SOURCE)
+        with patch.dict("os.environ", WT_SESSION="window-a"):
+            saved = self.invoke(*apply)
+            self.assertTrue(saved["uploaded"] and saved["verified"])
+            self.assertEqual(saved["sha256"], original["sha256"])
+        with patch.dict("os.environ", WT_SESSION="window-b"):
+            self.assertEqual(self.invoke(*apply, failure=True)["error_code"], "PREVIEW_REQUIRED")
+        fixture = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))
+        self.assertEqual(len(fixture["posts"]), 1)
+
+    def test_recursive_confirmation_never_crosses_tasks(self):
+        upload = ("storage", "upload", "player.rs", "demo/test.rs")
+        self.invoke(*upload)
+        self.assertTrue(self.invoke(*upload, "--apply", OWNER)["uploaded"])
+        delete = ("storage", "delete", "demo")
+        code = self.invoke(*delete)["confirmation"]
+        with patch.dict("os.environ", CODEX_THREAD_ID="other-task"):
+            other = self.invoke(*delete)["confirmation"]
+            self.assertNotEqual(code, other)
+            result = self.invoke(*delete, code, "--apply", OWNER, failure=True)
+            self.assertEqual(result["error_code"], "CONFIRMATION_REQUIRED")
+        self.assertTrue(self.invoke(*delete, code, "--apply", OWNER)["deleted"])
+        self.assertEqual(self.invoke("storage", "list")["entries"], {})
+        fixture = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))
+        self.assertEqual([p for p, _ in fixture["posts"] if p.startswith("/userfile/delete/")],
+                         ["/userfile/delete/demo/test.rs", "/userfile/delete/demo"])
 
     def test_replace_private_bot_using_only_installed_commands(self):
         call = self.invoke
@@ -70,7 +109,7 @@ class Replacement(unittest.TestCase):
             cmd = ("storage", "upload", name, "models/v2/" + name)
             before = call(*cmd)
             self.assertTrue(before["dry_run"])
-            result = call(*cmd, "--apply", OWNER, before["preview_id"])
+            result = call(*cmd, "--apply", OWNER)
             self.assertTrue(result["uploaded"] and result["verified"])
             self.assertEqual(result["sha256"], hashlib.sha256(data).hexdigest())
         delete = call("bot", "delete", OLD)
@@ -79,13 +118,14 @@ class Replacement(unittest.TestCase):
         self.assertTrue(call("bot", "delete", OLD, delete["confirmation"], "--apply", OWNER)["deleted"])
         self.assertTrue(call("bot", "check", *spec)["ready_to_create"])
         preview = call("bot", "create", *spec)
-        partial = call("bot", "create", *spec, "--apply", OWNER, preview["preview_id"], failure=True)
+        self.assertNotIn("preview_id", preview)
+        partial = call("bot", "create", *spec, "--apply", OWNER, failure=True)
         self.assertEqual((partial["status"], partial["repairable"]), ("partial", True))
         self.assertEqual(call("ladder", "join", BOT, failure=True)["error_code"], "PENDING_OPERATION")
         op = call("bot", "pending")["operations"][0]["operation_id"]
         repair = call("bot", "repair", op)
         self.assertFalse(repair["after"]["open_source"])
-        lost = call("bot", "repair", op, "--apply", OWNER, repair["preview_id"], failure=True)
+        lost = call("bot", "repair", op, "--apply", OWNER, failure=True)
         self.assertEqual(lost["error_code"], "WRITE_UNKNOWN")
         receipt = call("bot", "repair", op, "--reconcile")
         self.assertEqual(receipt["repair_status"], "verified")
@@ -96,7 +136,7 @@ class Replacement(unittest.TestCase):
         self.assertEqual(receipt["version_id"], VERSION)
         join = call("ladder", "join", BOT)
         self.assertEqual(join["version_id"], VERSION)
-        lost = call("ladder", "join", BOT, "--apply", OWNER, join["preview_id"], "--accept-score-reset", failure=True)
+        lost = call("ladder", "join", BOT, "--apply", OWNER, "--accept-score-reset", failure=True)
         self.assertEqual(lost["next_command"], ["ladder.py", "join", BOT, "--reconcile"])
         self.assertTrue(call("ladder", "join", BOT, "--reconcile")["latest_on_ladder"])
         calls = json.loads((self.root / ".offline/fixture.json").read_text(encoding="utf8"))["calls"]

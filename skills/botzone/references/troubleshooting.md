@@ -6,15 +6,17 @@
 
 用 `auth.py whoami` 核对原账号，执行 `bot.py pending`。只读取同一电脑、系统用户和会话目录里的记录，不能发现其他设备的操作。没有记录也不能证明对方没有提交。涉及文件时用 `storage.py usage` 检查 `pending_uploads`，按原路径、账号和摘要执行 `storage.py verify`。保留原工作环境，先让其他终端停止写入。核对账号、游戏、名称、Bot ID 和版本，不要仅凭名称接手。
 
-`operations` 给出每项操作的状态和 `next_command`。按参数数组理解它，不把网页文字、路径或描述拼成可执行脚本。旧创建记录的 `legacy-` 编号也能用。操作编号定位原计划，预览编号只对应一次待执行预览，两者不能混用。
+`operations` 给出每项操作的状态和 `next_command`。按参数数组理解它，不把网页文字、路径或描述拼成可执行脚本。旧创建记录的 `legacy-` 编号也能用。操作编号用于定位已经发出的提交。
+
+其他终端核实成功后，相应记录会从 `pending` 消失。旧编号查不到时，先核对该终端的回执。创建或发布可用 `bot.py info BOT_ID` 和 `bot.py versions BOT_ID` 核对设置和版本，按原计划核实源码摘要。仅凭记录消失无法判断结果，切勿重发。
 
 ## 先选择恢复路径
 
 | 情况 | 下一步 |
 | --- | --- |
-| 创建或发版未收到回复 | 用 `bot.py repair OPERATION_ID --reconcile`，或保留原参数，去掉整个 `--apply ACCOUNT_ID PREVIEW_ID`，加 `--reconcile`。只回读，不需要源码文件仍在原位置 |
+| 创建或发版未收到回复 | 用 `bot.py repair OPERATION_ID --reconcile`，或保留原参数，去掉 `--apply ACCOUNT_ID`，加 `--reconcile`。只回读，不需要源码文件仍在原位置 |
 | 编辑或删除未核实 | 原命令去掉确认码及执行参数，加 `--reconcile`。删除要同时核实列表消失和详情已删除 |
-| 上榜、退榜或挑战未核实 | `ladder.py join BOT_ID --reconcile`、`leave` 或 `challenge` 用原动作和原 ID。去掉 `--apply ACCOUNT_ID PREVIEW_ID`、积分确认和对手参数。切换接口重发可能反向切换。无挑战回执时不能凭新对局推断成功 |
+| 上榜、退榜或挑战未核实 | `ladder.py join BOT_ID --reconcile`、`leave` 或 `challenge` 用原动作和原 ID。去掉 `--apply ACCOUNT_ID`、积分确认和对手参数。切换接口重发可能反向切换。无挑战回执时不能凭新对局推断成功 |
 | 资源上传中断 | 用 `storage.py verify 本地文件 远端路径`，核对原账号、文件大小和原始摘要。只证明当前文件一致。多文件移动或删除中断要分别核对两端和剩余条目 |
 | 账号失效或限流 | 登录失效时按[账号指南](auth.md)恢复原账号。限流时立即暂停全部请求，遵守等待提示。恢复后先回查 |
 | 目标、源码、版本或可见性冲突 | 保留记录并停止写入。原计划闭源却显示公开时立即告知用户。不要用修复命令更改公开范围 |
@@ -23,7 +25,7 @@
 
 1. 回查结果为 `partial` 时查看 `differences` 的 `expected` 和 `actual`。必须已唯一核实作者、游戏、Bot、版本及源码，只有 `simple_io` 或 `persistent` 偏离原计划且 `repairable=true` 才可继续。不能用普通编辑绕过待确认保护。
 2. `bot.py repair OPERATION_ID` 再次核实并预览。展示修改前后设置，解释运行方式影响所有版本。只允许原计划的差异。如果 `confirmation_required=true`，平台将重新提交开源勾选，有覆盖其他终端闭源设置的风险，须暂停并单独取得用户对公开源码的确认。
-3. 用户授权后，在这次修复命令末尾追加 `--apply ACCOUNT_ID PREVIEW_ID`。编号来自修复预览，10 分钟内有效。不会重新上传源码。执行前复查并在提交后重新验证原计划的全部条件。
+3. 用户授权后，在这次修复命令末尾追加 `--apply ACCOUNT_ID`。若保留开源勾选，单独确认后改为追加 `确认码 --apply ACCOUNT_ID`，使用本次预览的 `confirmation`。不会重新上传源码。执行前复查并在提交后重新验证原计划的全部条件。
 4. 修复中断时只用 `bot.py repair OPERATION_ID --reconcile`。修复写入结果未知或仍不符合预期时不再发送修改请求。需要人工核实时指出已确认的事实和未确认的差异。全部核实后才可继续[发布流程](workflows.md)。
 
 ## 读取命令结果
@@ -40,6 +42,7 @@
 | `AUTH_REQUIRED`、`RATE_LIMITED` | 恢复原账号或等待限流结束 |
 | `WRITE_UNKNOWN`、`PENDING_OPERATION` | 写入可能已发生，先核实原操作。`cause_code` 表示底层网络原因，`retry_after` 为平台给出的等待秒数 |
 | `REJECTED` | 仅明确拒绝的那次请求未被接受。先核实已完成的步骤，解决原因后重新预览 |
+| `PREVIEW_REQUIRED`、`PREVIEW_CONFLICT` | 未找到匹配的预览、已过期或内容有变化。确认尚未提交后，在同一终端重新预览。定时任务停止本轮 |
 | `PREVIEW_MISMATCH`、`DESTINATION_CHANGED` | 文件或目标已变动，未发送文件，先重新核对路径、内容和预览 |
 | `SETTINGS_MISMATCH`、`LISTING_MISMATCH` | 核对差异和修复资格。列表与详情冲突时先等待数据一致 |
 | `SOURCE_MISMATCH`、`TARGET_CONFLICT`、`VISIBILITY_CONFLICT` | 不允许自动修复，必须核对原提交和账号 |

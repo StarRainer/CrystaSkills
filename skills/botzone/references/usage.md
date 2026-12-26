@@ -11,6 +11,10 @@
 
 以上 ID 均为 24 位小写十六进制字符串。数字版本号 `version` 从 0 开始。例如查 v3 的对局用 `matches.py list bot BOT_ID --version 3`，核对某次发版用该版的复制 ID。
 
+## 预览和执行
+
+Bot 管理、个人资料修改、文件存储写入和天梯操作先预览，核实后在同一终端或任务中给原命令加 `--apply ACCOUNT_ID`。预览有效期为 10 分钟。删除、公开源码和积分风险按各指南单独确认。预览后换了终端、程序或文件内容有变化，先重新核实。若请求可能已发出，先按[异常恢复](troubleshooting.md)回查。
+
 ## Windows 找不到 Python
 
 若 `python` 只打开 Microsoft Store，可用 PowerShell 检查 Codex 自带的解释器。
