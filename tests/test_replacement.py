@@ -125,6 +125,7 @@ class Replacement(unittest.TestCase):
         op = call("bot", "pending")["operations"][0]["operation_id"]
         repair = call("bot", "repair", op)
         self.assertFalse(repair["after"]["open_source"])
+        self.assertEqual((repair["game"], repair["game_id"], repair["name"]), ("Ataxx", GAME, "Demo"))
         lost = call("bot", "repair", op, "--apply", OWNER, failure=True)
         self.assertEqual(lost["error_code"], "WRITE_UNKNOWN")
         receipt = call("bot", "repair", op, "--reconcile")

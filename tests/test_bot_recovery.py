@@ -59,7 +59,9 @@ class Recovery(unittest.TestCase):
         self.assertEqual(details["status"], "partial")
         self.assertEqual(details["differences"], {k: {"expected": True, "actual": False}
                                                  for k in ("simple_io", "persistent")})
-        self.assertEqual(self.pending()[0]["operation_id"], token)
+        saved, = self.pending()
+        self.assertEqual(saved["operation_id"], token)
+        self.assertEqual((saved["game"], saved["game_id"], saved["name"]), ("Ataxx", GAME, "Demo"))
         return token
 
     def test_private_exports_require_owner_and_complete_response(self):
@@ -136,7 +138,48 @@ class Recovery(unittest.TestCase):
             self.assertEqual((item["status"], item["error_code"]), ("conflict", "VISIBILITY_CONFLICT"))
         self.assertEqual(len(self.site.posts), 1)
 
+    def assert_public_listing_survives_a_failed_detail_read(self, args):
+        send = self.site.post
+
+        def unexpected_visibility(path, req):
+            response = send(path, req)
+            self.site.public = True
+            return response
+
+        def request(req, **kwargs):
+            if self.site.posts and "/mybots/detail/" in req.full_url:
+                raise TimeoutError()
+            return self.site.open(req, **kwargs)
+
+        with patch.object(self.site, "post", unexpected_visibility), \
+                patch("urllib.request.OpenerDirector.open", side_effect=request):
+            result = self.interrupted(args)
+            saved, = self.pending()
+            for item in (result, saved):
+                self.assertEqual(item["error_code"], "VISIBILITY_CONFLICT")
+                self.assertFalse(item["repairable"])
+            self.site.public = False
+            with self.assertRaises(Uncertain) as interrupted:
+                self.bot(*saved["next_command"][1:])
+            for item in (interrupted.exception.details, self.pending()[0]):
+                self.assertNotIn("differences", item)
+                self.assertEqual(item["previous_differences"], saved["differences"])
+                self.assertFalse(item["repairable"])
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_create_public_listing_precedes_detail_timeout(self):
+        self.assert_public_listing_survives_a_failed_detail_read(self.create)
+
+    def test_publish_public_listing_precedes_detail_timeout(self):
+        self.site.versions = [VERSION]
+        self.assert_public_listing_survives_a_failed_detail_read(("publish", BOT, self.file))
+
+    def test_edit_public_listing_precedes_detail_timeout(self):
+        self.site.versions = [VERSION]
+        self.assert_public_listing_survives_a_failed_detail_read(("edit", BOT, "description", "updated"))
+
     def test_unexpected_public_source_takes_priority_over_version_drift(self):
+        self.site.replies[CREATE] = dict(success=True, botid=BOT)
         detail = self.site.detail
 
         def newer_version():

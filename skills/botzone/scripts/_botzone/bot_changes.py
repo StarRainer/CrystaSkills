@@ -7,7 +7,7 @@ import time
 
 from . import object_id, previews, session, versions
 from .bots import check_listing, inventory
-from .bot_write import check_target, locked_target, record_problem, recovery_command
+from .bot_write import check_target, check_visibility, locked_target, record_problem, recovery_command
 from .errors import error_info
 from .writes import persist, save_state, write_options
 from .forms import Rejected, bot_switches, post
@@ -37,13 +37,11 @@ def snapshot(html, bot_id, account, *, expect_private=False):
     if len(rows) != 1:
         raise ValueError("无法在当前账号列表中唯一确认目标 Bot")
     row = rows[0]
+    check_visibility(row, expect_private)
     live = public_bot(bot_id, include_history=True)
     if live["author_id"] != account or live["bot_id"] != bot_id or live["deleted"] is not False:
         raise ValueError("目标、作者或删除状态不符")
-    if expect_private and (live["open_source"] or row["open_source"]):
-        raise Uncertain("原计划闭源，列表或详情显示公开，请立即人工核实", error_code="VISIBILITY_CONFLICT",
-                        status="conflict", differences={"open_source": dict(expected=False, actual=True)},
-                        settings_verified=False)
+    check_visibility(live, expect_private)
     if matching(bots, live["game_id"], live["name"]) != [bot_id]:
         raise ValueError("同一游戏存在重名 Bot 或目标不一致，请先核实")
     check_listing(bots, live)

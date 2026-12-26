@@ -7,7 +7,7 @@ from . import previews, timestamp
 from .bot_changes import CONFIRM_SECONDS, edit_form
 from .bot_receipt import conflict, receipt
 from .bot_forms import Controls, matching
-from .bot_write import check_target, operation_id, record_problem, recovery_command
+from .bot_write import check_target, check_visibility, operation_id, record_problem, recovery_command
 from .bots import check_listing, download, inventory
 from .errors import error_info
 from .forms import Rejected, post
@@ -22,7 +22,7 @@ RUNTIME = {"simple_io", "persistent"}
 def facts(state):
     plan = state["plan"]
     fields = ("version_id", "created", "source_verified", "settings_verified", "differences",
-              "repairable", "repair_status", "acknowledged")
+              "previous_differences", "repairable", "repair_status", "acknowledged")
     return dict(action=plan["action"], operation_id=operation_id(state), account_id=plan["account_id"],
                 bot_id=state.get("observed_id") or plan["bot_id"] or state.get("response_id"),
                 **{k: state[k] for k in fields if k in state})
@@ -65,14 +65,12 @@ def observe(client, html, path, state):
     if len(matches) != 1 or any(value and matches[0] != value for value in ids):
         stop(path, state, "TARGET_CONFLICT", "无法唯一确认提交目标")
     bot = matches[0]
+    row, = [item for item in bots if item["bot_id"] == bot]
+    check_visibility(row, not plan["open_source"])
     live = public_bot(bot, include_history=True)
     if live["bot_id"] != bot or live["author_id"] != plan["account_id"]:
         stop(path, state, "TARGET_CONFLICT", "目标或作者不符")
-    row, = [item for item in bots if item["bot_id"] == bot]
-    if not plan["open_source"] and (live["open_source"] or row["open_source"]):
-        state.update(observed_id=bot, settings_verified=False,
-                     differences={"open_source": dict(expected=False, actual=True)})
-        stop(path, state, "VISIBILITY_CONFLICT", "原计划闭源，列表或详情显示公开，请立即人工核实")
+    check_visibility(live, not plan["open_source"])
     expected = dict(name=plan["name"], game_id=plan["game_id"], version=plan["expected_version"],
                     latest_extension=plan["language"])
     if any(live[k] != value for k, value in expected.items()):
@@ -86,6 +84,7 @@ def observe(client, html, path, state):
     persist(path, state)
     expected_settings = {k: plan[k] for k in (*SWITCHES, "description")}
     differences = {k: dict(expected=v, actual=live[k]) for k, v in expected_settings.items() if v != live[k]}
+    state.pop("previous_differences", None)
     state.update(differences=differences, settings_verified=not differences)
     if any(row[k] != live[k] for k in ("version", "name", "description", *SWITCHES)):
         state.update(settings_verified=False)
@@ -101,6 +100,8 @@ def observe(client, html, path, state):
 def verify_release(client, path, state, html=None, *, repair=False):
     """Return live details only. The caller decides when to finalize the journal."""
     prior_differences = state.get("differences")
+    if prior_differences:
+        state["previous_differences"] = prior_differences
     if state.pop("repair_preview", None):
         persist(path, state)
     for key in ("created", "source_verified", "settings_verified", "differences", "repairable"):
@@ -110,6 +111,11 @@ def verify_release(client, path, state, html=None, *, repair=False):
     except Uncertain as exc:
         if "operation_id" in exc.details:
             raise
+        if exc.details["error_code"] == "VISIBILITY_CONFLICT":
+            state.pop("previous_differences", None)
+            state.update(observed_id=exc.details["bot_id"], settings_verified=False,
+                         differences=exc.details["differences"])
+            stop(path, state, "VISIBILITY_CONFLICT", str(exc))
         uncertain(path, state, exc, "verify")
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
         uncertain(path, state, exc, "verify")
@@ -151,8 +157,8 @@ def repair_plan(html, path, state, live):
     Controls(html).verify_edit(html, plan["game_id"], plan["simple_io"])
     before = {k: live[k] for k in (*SWITCHES, "description")}
     after = dict(before, simple_io=plan["simple_io"], persistent=plan["persistent"])
-    return dict(bot_id=live["bot_id"], version_id=live["version_id"], settings=before, after=after,
-                confirmation_required=after["open_source"])
+    return dict(bot_id=live["bot_id"], version_id=live["version_id"], name=live["name"], game=live["game"],
+                game_id=live["game_id"], settings=before, after=after, confirmation_required=after["open_source"])
 
 
 def repair(client, args, path, state, html):

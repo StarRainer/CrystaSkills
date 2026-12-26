@@ -39,6 +39,14 @@ def recovery_command(state):
     return command + ["--reconcile"]
 
 
+def check_visibility(record, expect_private):
+    """Warn on either verified source of information, even if the other is unavailable."""
+    if expect_private and record["open_source"] is True:
+        raise Uncertain("原计划闭源，列表或详情显示公开，请立即人工核实", error_code="VISIBILITY_CONFLICT",
+                        status="conflict", bot_id=record["bot_id"], settings_verified=False,
+                        differences={"open_source": dict(expected=False, actual=True)})
+
+
 def record_problem(path, state, status, code, phase, *, repairable=False, **evidence):
     """Keep the same verified facts for the caller, pending queries and a later handoff."""
     state.update(status=status, error_code=code, phase=phase, repairable=repairable, **evidence)
@@ -74,7 +82,8 @@ def pending(client):
             plan = state["plan"]
             row = dict(operation_id=operation_id(state), action=plan["action"],
                        bot_id=plan["bot_id"] or state.get("observed_id") or state.get("response_id"),
-                       game_id=plan["game_id"], name=plan["name"], status=state.get("status", "pending"),
+                       game_id=plan["game_id"], game=plan.get("game"), name=plan["name"],
+                       status=state.get("status", "pending"),
                        next_command=recovery_command(state))
             for key in ("differences", "previous_differences", "repairable", "repair_status", "version_id", "source_verified",
                         "settings_verified", "error_code", "phase"):
