@@ -101,6 +101,20 @@ class AccountStorage(unittest.TestCase):
             cli(command, "delete", self.remote, "--apply", MID, "--apply", "f" * 24)
         command.Session.assert_not_called()
 
+    def test_preview_without_directory_plan_requires_a_new_preview(self):
+        self.client.html.return_value = listing()
+        save = command.previews.Preview.save
+
+        def old_preview(slot, plan):
+            save(slot, {key: value for key, value in plan.items() if key != "new_directories"})
+
+        with patch.object(command.previews.Preview, "save", old_preview):
+            self.upload()
+        with self.assertRaises(ValueError) as stopped:
+            self.upload("--apply", MID)
+        self.assertEqual(stopped.exception.details["error_code"], "PREVIEW_MISMATCH")
+        self.client.fetch.assert_not_called()
+
     def test_upload_cannot_recreate_a_disappeared_parent(self):
         self.client.html.side_effect = [listing(folders=["demo"]), listing("demo"), listing(), listing(), listing("demo")]
         self.assertEqual(self.upload()["new_directories"], [])

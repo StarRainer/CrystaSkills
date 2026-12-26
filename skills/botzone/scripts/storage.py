@@ -73,8 +73,8 @@ def mkdir(client, remote, apply, slot):
 def shared_parents(previous, current):
     """A sibling upload may have created a prefix of the approved parent directories."""
     missing = current["new_directories"]
-    approved = previous["new_directories"]
-    return (dict(previous, new_directories=missing) == current
+    approved = previous.get("new_directories")
+    return (isinstance(approved, list) and dict(previous, new_directories=missing) == current
             and (not missing or missing == approved[-len(missing):]))
 
 
