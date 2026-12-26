@@ -1,9 +1,11 @@
 """Install the standalone Botzone skill and preserve earlier split installations."""
 
 import argparse
-from contextlib import ExitStack
+import sys
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
+from shutil import rmtree
+from tempfile import mkdtemp
 
 SOURCE = Path(__file__).resolve().parent / "skills" / "botzone"
 LEGACY = ("ranking", "ladder", "matches", "localai", "history", "deploy")
@@ -64,11 +66,29 @@ def restore(saved, original):
         saved.replace(original)
 
 
+@contextmanager
+def replacement_backups(agents):
+    # A locked destination can prevent rollback. Preserve the original paths
+    # under a separate directory until every previous file is safe.
+    tmp = Path(mkdtemp(prefix="bz-recovery-", dir=str(agents)))
+    try:
+        yield tmp
+    except BaseException:
+        if any(p.is_file() for p in tmp.rglob("*")):
+            print(f"Rollback incomplete. Recover previous files from {tmp}", file=sys.stderr)
+        else:
+            rmtree(tmp)
+        raise
+    else:
+        rmtree(tmp)
+
+
 def replace_files(tmp, plan, rollback):
-    for index, (dst, data) in enumerate(plan):
+    for dst, data in plan:
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
-            previous = tmp / str(index)
+            previous = tmp / dst.relative_to(tmp.parent)
+            previous.parent.mkdir(parents=True, exist_ok=True)
             rollback.callback(restore, previous, dst)
             dst.rename(previous)
         else:
@@ -109,7 +129,7 @@ def install(project, update):
     if old or retired or plan:
         agents.mkdir(exist_ok=True)
         # Roll back both migration and replacements before temporary copies disappear.
-        with TemporaryDirectory(dir=agents) as tmp, ExitStack() as rollback:
+        with replacement_backups(agents) as tmp, ExitStack() as rollback:
             if old or retired:
                 backups.mkdir(exist_ok=True)
                 archive = local(Path(mkdtemp(prefix="bz-", dir=str(backups))))
@@ -119,7 +139,7 @@ def install(project, update):
                     saved.parent.mkdir(parents=True, exist_ok=True)
                     rollback.callback(restore, saved, entry)
                     local(entry).rename(saved)
-            replace_files(Path(tmp), plan, rollback)
+            replace_files(tmp, plan, rollback)
             rollback.pop_all()
     print(f"Updated {len(plan)} file(s).")
 

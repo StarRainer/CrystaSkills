@@ -1,5 +1,6 @@
 """Exercise clean and split Botzone installations without modifying a user project."""
 
+import io
 import subprocess
 import sys
 import unittest
@@ -113,6 +114,32 @@ class InstallTests(unittest.TestCase):
             install(self.project, True)
         files = {f.relative_to(self.target).as_posix(): f.read_bytes() for f in self.target.rglob("*") if f.is_file()}
         self.assertEqual(files, {name: name.encode() for name in old})
+
+    def test_locked_rollback_preserves_the_old_file_and_reports_its_location(self):
+        install(self.project, False)
+        target = self.target / "scripts/bot.py"
+        target.write_bytes(b"local changes")
+        entry = self.target / "SKILL.md"
+        entry.write_bytes(b"old entry")
+        replace, write = Path.replace, Path.write_bytes
+
+        def interrupted(path, data):
+            write(path, data)
+            if path == entry:
+                raise KeyboardInterrupt()
+
+        def locked(path, dst):
+            if dst == target:
+                raise PermissionError("locked")
+            return replace(path, dst)
+
+        with patch.object(Path, "write_bytes", interrupted), patch.object(Path, "replace", locked), \
+                patch("sys.stderr", io.StringIO()) as output, self.assertRaises(PermissionError):
+            install(self.project, True)
+        self.assertEqual(entry.read_bytes(), b"old entry")
+        backup, = self.skills.parent.glob("bz-recovery-*")
+        self.assertIn(str(backup), output.getvalue())
+        self.assertEqual((backup / "skills/botzone/scripts/bot.py").read_bytes(), b"local changes")
 
     def test_upgrade_loads_localai_package_over_old_flat_modules(self):
         scripts = self.target / "scripts"
