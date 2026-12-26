@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -163,7 +164,13 @@ class AccountStorage(unittest.TestCase):
         self.assertIn(b'filename="test.txt"', send.kwargs["data"])
         self.assertIn(self.data, send.kwargs["data"])
         self.assertEqual(read.args, ("/userfiles/demo/test.txt",))
-        downloaded = self.invoke("download", self.remote, self.out)
+        previous = os.umask(0)
+        try:
+            downloaded = self.invoke("download", self.remote, self.out)
+        finally:
+            os.umask(previous)
+        if os.name == "posix":
+            self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
         verified = self.invoke("verify", self.local, self.remote)
         self.assertTrue(verified["verified"])
         for result in (plan, uploaded, downloaded, verified):

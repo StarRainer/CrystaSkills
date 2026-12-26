@@ -3,13 +3,13 @@
 import argparse
 import difflib
 import json
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _botzone import bot_changes, bots, object_id, publish, run, timestamp
 from _botzone.catalog import key, select_game
+from _botzone.downloads import save_new
 from _botzone.versions import find_version
 
 
@@ -17,15 +17,6 @@ def text_source(raw):
     if b"\0" in raw:
         raise ValueError("二进制或压缩源码请指定输出路径保存，不自动解包")
     return raw.decode("utf-8-sig")
-
-
-def save(path, raw):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("xb") as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-    return str(path.resolve())
 
 
 def arguments():
@@ -96,7 +87,7 @@ def main():
     if args.action == "source":
         raw, meta = bots.download(info, find_version(info, args.version), args.private)
         if args.out:
-            meta["path"] = save(args.out, raw)
+            meta["path"] = save_new(args.out, raw)
         else:
             meta["code"] = text_source(raw)
         return {"bot_id": args.bot_id, **meta}
@@ -112,7 +103,7 @@ def compare_sources(info, args):
     delta = "\n".join(difflib.unified_diff(*lines, f"v{a['version']}", f"v{b['version']}", lineterm=""))
     result = {"bot_id": args.bot_id, "old": a, "new": b, "identical_bytes": old == new}
     if args.out:
-        result["path"] = save(args.out, delta.encode("utf8"))
+        result["path"] = save_new(args.out, delta.encode("utf8"))
     else:
         result.update(diff=delta[:30000], truncated=len(delta) > 30000)
     return result
@@ -123,14 +114,14 @@ def export_sources(info, args):
     base = args.directory / args.bot_id
     if not info["open_source"] and not args.private:
         raise ValueError("此 Bot 未公开源码。自己的 Bot 可使用 --private")
-    base.mkdir(parents=True, exist_ok=False)
+    base.mkdir(mode=0o700, parents=True)
     files = []
     for number, item in {item["version"]: item for item in items}.items():
         raw, meta = bots.download(info, item, args.private)
         path = base / f"v{number}.{meta['extension']}"
-        meta["path"] = save(path, raw)
+        meta["path"] = save_new(path, raw)
         files.append(meta)
-        save(base / f"v{number}.json", json.dumps(meta, ensure_ascii=False, indent=2).encode("utf8"))
+        save_new(base / f"v{number}.json", json.dumps(meta, ensure_ascii=False, indent=2).encode("utf8"))
     return {"bot_id": args.bot_id, "files": files}
 
 

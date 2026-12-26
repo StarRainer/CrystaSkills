@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _botzone import previews, run, storage, storage_ops, storage_state, writes
+from _botzone.downloads import save_new
 from _botzone.storage import metadata
 from _botzone.errors import Problem, error_info
 from _botzone.forms import Rejected
@@ -152,9 +153,7 @@ def read_file(client, args):
         if not matches(args.local, info):
             raise ValueError("本地和远端文件的大小或 SHA-256 不一致")
         return dict(remote=args.remote, **info, verified=True, verification="remote_sha256")
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("xb") as stream:
-        stream.write(data)
+    save_new(args.out, data)
     return dict(remote=args.remote, **info, out=str(args.out), verified=False, verification="download_digest")
 
 

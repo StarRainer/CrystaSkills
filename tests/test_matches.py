@@ -310,10 +310,13 @@ class MatchTests(unittest.TestCase):
             path = Path(tmp).resolve() / "sample.json"
             with patch.object(os, "rename" if os.name == "nt" else "link", side_effect=OSError("disk full")), \
                     self.assertRaises(OSError):
-                matchdata.save_new(path, {"a": 1})
+                matchdata.save_new(path, b"first")
+            self.assertFalse(list(path.parent.iterdir()))
+            with patch.object(os, "fsync", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                matchdata.save_new(path, b"partial")
             self.assertFalse(list(path.parent.iterdir()))
             path.write_bytes(b"original")
             with self.assertRaises(FileExistsError):
-                matchdata.save_new(path, {"x": 2})
+                matchdata.save_new(path, b"second")
             self.assertEqual(path.read_bytes(), b"original")
             self.assertEqual(list(path.parent.iterdir()), [path])

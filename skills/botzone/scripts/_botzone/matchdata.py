@@ -1,11 +1,9 @@
 """Join public replay events with match metadata and save one JSON file per match."""
 
 import json
-import os
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from . import RateLimited, SITE
+from .downloads import save_new
 from .matchlist import public_table
 from .replay import parse_replay, validate_log
 
@@ -57,20 +55,6 @@ def encode_replay(data):
     return (json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf8")
 
 
-def save_new(path, data):
-    # Publish a complete file without overwriting a concurrent download.
-    temp = NamedTemporaryFile(dir=path.parent, delete=False)
-    try:
-        with temp:
-            temp.write(encode_replay(data))
-        if os.name == "nt":
-            os.rename(temp.name, path)
-        else:
-            os.link(temp.name, path)
-    finally:
-        Path(temp.name).unlink(missing_ok=True)
-
-
 def validate_existing(path, mid):
     """Check the local replay without fetching, rewriting or trusting its filename alone."""
     if path.is_symlink() or not path.is_file():
@@ -119,7 +103,7 @@ def download(directory, ids, reader):
                     data = detail(mid, reader, cache)
                     stage = "save"
                     try:
-                        save_new(path, data)
+                        save_new(path, encode_replay(data))
                     except FileExistsError:
                         # Another writer won the race. Check the winner before reporting a skip.
                         stage = "existing"
