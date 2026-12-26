@@ -19,7 +19,7 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py versions BOT_ID 3
 
 ## 修改设置或删除整个 Bot
 
-只操作本人 Bot。先用 `list` 和 `info BOT_ID` 确认账号、游戏、名称与完整 Bot ID。重名或目标不确定时停下。确认码只用于匹配预览，拿到码不代表用户已经授权。用户只问用法时只展示命令。
+只操作本人 Bot。用 `list` 定位，再用 `info BOT_ID` 或 `versions BOT_ID` 确认账号、游戏、名称与完整 Bot ID。若已查过全部版本，同一次核对无须再查 `info`。重名或目标不确定时停下。确认码只用于匹配预览，拿到码不代表用户已经授权。用户只问用法时只展示命令。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/bot.py edit BOT_ID description "优化开局"
@@ -52,11 +52,15 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py check Ataxx Demo
 python -X utf8 .agents/skills/botzone/scripts/bot.py check Ataxx Demo rs simple player.rs --persistent
 ```
 
+`check` 和 `create` 填创建表单显示的游戏名。例如表单列出 `Ataxx`，就填 `Ataxx`。不能假定中文别名或游戏 ID 也有效。游戏资料中的 ID 用于核对返回的 `game_id`。
+
 短命令返回游戏、`language_ids`、`supports_simple_io`、`controls`、同名 `conflicts` 和关联待确认情况。完整命令还检查源码、协议、设置和编译器编号。读取 `checks` 与 `blockers`，未检查项为 null。`complete=true` 且 `only_name_conflict=true` 时仅有一个同名占用，仍须核对占用 ID、完整备份和资源。见[同名重建](workflows.md)。只检查可见条件，不提交、不保存预览，也不保证名称释放、编译成功或最终创建成功。`ready_to_create=true` 时仍需另行预览。
 
 ## 创建 Bot 或更新版本
 
 用户或项目负责把源码合成一个文件、编译和测试。仅接受已准备好的单个 UTF-8 源码文件（最多 4 MiB）。缺少文件就说明缺什么，只问方案时展示命令即可。不要运行外部代码或读取构建指令。需要模型等资源时单独用[账号存储](storage.md)上传和核验，确认程序引用的路径与账号一致。发布不会上传或检查资源。
+
+预览里的 `filename` 是发给平台的文件名。脚本统一使用 `submission`，可用的扩展名会保留。例如本地 `player.rs` 显示为 `submission.rs`。本地文件名和源码内容不变。用 `bytes` 和 `sha256` 对照本地文件，编译语言看 `language`。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/bot.py create Ataxx Demo cpp17 simple player.cpp
@@ -65,10 +69,10 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py publish BOT_ID player.cpp
 ```
 
 1. 预览需要登录。新建按游戏名、Bot 名、平台语言编号、交互方式（`simple` 或 `json`）、源码路径填写。默认闭源、普通运行，简介默认使用游戏名。长时运行加 `--persistent`。核实游戏和语言编号，不能根据文件扩展名猜测协议。
-2. 给已有 Bot 新增一版只填 Bot ID 和文件。沿用线上语言、交互方式、长时运行和可见性。简介默认保留，可加 `--description` 指定新简介。发布不会修改天梯状态。
-3. 核对预览中的 `account_id`、Bot、游戏、`base_version_id`、`expected_version`、`sha256`、简介和设置。公开源码须单独获准，新建开源 Bot 或更新已有开源 Bot 时用 `--public`。更新闭源 Bot 不能用此选项更改可见性。
-4. 只有获得该次提交授权，才在已核对的命令末尾加 `--apply ACCOUNT_ID`。在原终端或任务中执行。这一步才发送源码。若账号、源码、版本或设置变化，停止并重新预览。不要并行修改同一 Bot。
-5. 提交后自动核对线上作者、版本、设置和源码。报告返回的 `bot_id`、`version`、`version_id` 及警告。编译和运行状态初始为 `unknown`。已有对局可用[对局记录](matches.md)核对。自测、[参加天梯](ladder.md)均需另行授权。
+2. 已有 Bot 发版先用 `bot.py publish BOT_ID player.rs` 预览。沿用线上语言、交互方式、长时运行和可见性。简介默认保留，可加 `--description` 指定新简介。发布不会修改天梯状态。
+3. 核对 `account_id`、Bot、`game_id`、`base_version_id`、`expected_version`、`sha256`、简介和设置。已有开源 Bot 未带 `--public` 时，预览会给出 `warning` 和 `ready_to_submit=false`。用户要求闭源就停止。用户希望继续公开时，先说明新源码也会对所有人可见，单独获准后用 `bot.py publish BOT_ID player.rs --public` **重新预览**。新建开源 Bot 同样须单独获准，再加 `--public` 预览。发版不能把闭源改成开源。
+4. 只有预览 `ready_to_submit=true` 且用户授权本次提交，才在同一终端或任务里给这条预览命令追加 `--apply ACCOUNT_ID`。保留预览中的全部参数。这一步才发送源码。若账号、源码、版本或设置变化，停止并重新预览。不要并行修改同一 Bot。
+5. 提交后自动核对线上作者、版本、设置和源码。报告 `bot_id`、`version`、`version_id` 及警告。核实成功的回执含 `game_id` 和 `settings` 下的三个开关，可用于[上榜核对](workflows.md)。编译和运行状态初始为 `unknown`。已有对局可用[对局记录](matches.md)核对。自测、[参加天梯](ladder.md)均需另行授权。
 
 ## 提交中断
 
@@ -91,7 +95,7 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py repair OPERATION_ID --recon
 python -X utf8 .agents/skills/botzone/scripts/bot.py repair OPERATION_ID
 ```
 
-`pending` 仅列当前账号的本机记录。`repair 操作编号 --reconcile` 按原计划只读回查创建或发布。只有创建已经确认账号、Bot、版本、源码且仅运行设置不一致时，才用 `repair 操作编号` 预览。展示实际差异及对全部版本的影响。获准后追加 `--apply ACCOUNT_ID`。仅在预览提示保留开源勾选时，须单独获准公开源码，使用 `repair 操作编号 确认码 --apply ACCOUNT_ID`。只提交设置并复核原创建，不再提交源码。中断时只回查，绝不重新创建或清空记录。
+`pending` 仅列当前账号的本机记录。可对照记录和修复预览中的 `game`、`game_id`、`name` 和 `bot_id` 核实目标。`repair 操作编号 --reconcile` 按原计划只读回查创建或发布。只有创建已经确认账号、Bot、版本、源码且仅运行设置不一致时，才用 `repair 操作编号` 预览。展示实际差异及对全部版本的影响。获准后追加 `--apply ACCOUNT_ID`。仅在预览提示保留开源勾选时，须单独获准公开源码，使用 `repair 操作编号 确认码 --apply ACCOUNT_ID`。只提交设置并复核原创建，不再提交源码。中断时只回查，绝不重新创建或清空记录。
 
 ## 查看、比较和导出源码
 

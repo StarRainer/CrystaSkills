@@ -1,6 +1,15 @@
 # CrystaSkills
 
-## Botzone
+## Botzone 快速开始
+
+需要 Python 3.9+，运行脚本只用标准库。从本仓库根目录安装到目标项目，进入该项目后即可匿名查游戏列表、查看命令帮助。把 `../my-project` 换成你的项目路径。
+
+```sh
+python install.py --project ../my-project
+cd ../my-project
+python -X utf8 .agents/skills/botzone/scripts/game.py list
+python -X utf8 .agents/skills/botzone/scripts/bot.py --help
+```
 
 安装后用 `$botzone` 描述任务，例如「看看我的亚马逊棋 Bot 现在能挑战谁，先别打」。[入口](skills/botzone/SKILL.md)按需选择指南，各脚本也可独立使用。
 
@@ -17,23 +26,27 @@
 | 创建、修改和删除 Bot，发布新版本、核实提交、查设置、版本和源码 | [Bot 管理](skills/botzone/references/bot.md) |
 | 查容量、管理目录、上传下载、校验、复制、移动、重命名和删除 | [账号存储](skills/botzone/references/storage.md) |
 
-## 安装与升级
+### 执行前要核对什么
 
-Bot 管理、文件存储、个人资料和天梯操作都先预览。核对目标并获准后，在同一终端或任务中用原命令追加 `--apply ACCOUNT_ID`。已提交但结果不明时，按[异常恢复指南](skills/botzone/references/troubleshooting.md)回查。
+[运行环境与 ID](skills/botzone/references/usage.md)介绍脚本路径和账号。公开查询使用匿名 HTTPS。凭据只留在本机。源码合并、编译和本地测试由各项目负责。发布只接收单文件源码，模型等资源单独上传。
 
-使用 Python 3.9+，运行脚本只需标准库。各项目自行合并源码、编译和测试。创建和更新 Bot 直接使用单个源码文件。模型等资源交给存储模块单独管理。从本仓库根目录执行以下命令。
+Bot、存储、个人资料和天梯的写操作先预览。核对账号和目标，获准后在同一终端或任务中给原命令加 `--apply ACCOUNT_ID`。删除整个 Bot、递归删除、公开源码和积分清零风险按各指南单独确认。本机对战的 `play` 会直接开局，只能在授权后执行。已提交但结果不明时，先[核实原操作](skills/botzone/references/troubleshooting.md)。
 
-```sh
-python install.py --project ../my-project
-```
+发起挑战必须指定 `TARGET`，可填 `highest`、`lowest`、`above`、`below` 或对手 Bot ID。交互时未指定且未授权代选，助手会先问你。使用外部调度工具时，把目标和授权写入[定时任务指令](skills/botzone/references/ladder.md#创建和运行定时任务)。例如每天挑战可选对手中排名最高的选手，保存 `highest`，每次按最新名单选人。旧任务缺少目标时会跳过并报告。
 
-已安装旧版或有本地改动时，先检查提示的目录，确认后用 `python install.py --project ../my-project --update`。升级会把早期分拆的 Skill 目录、已移除的命令和指南备份至目标项目的 `.agents/backups/bz-…/`。仍在使用的同名文件将被覆盖，如有本地修改请先自行备份。请将 `.agents/` 留在版本控制之外。
+## 升级与旧命令迁移
+
+在本仓库根目录操作。已安装旧版或有本地改动时，先检查提示的目录，确认后用 `python install.py --project ../my-project --update`。升级会把早期分拆的 Skill 目录、已移除的命令和指南备份至目标项目的 `.agents/backups/bz-…/`。仍在使用的同名文件将被覆盖，如有本地修改请先自行备份。请将 `.agents/` 留在版本控制之外。
+
+升级过程中按 Ctrl+C 时，安装器会尝试恢复旧文件。如果文件被占用导致回滚失败，按错误提示找到 `.agents/bz-recovery-…/`。解除占用后，按目录中的相对路径把旧文件恢复到 `.agents/` 下，再核对安装。
+
+旧版 `history.py` 和 `deploy.py` 合并为 `bot.py`。升级会备份旧命令和对应指南。无需准备发布目录或 `build.json`。升级前若有未核实的旧提交，先核对线上版本，避免重复发布。
 
 查榜和挑战前的检查已并入 `ladder.py`。升级后不再安装 `ranking.py`、`doctor.py` 或 Windows 启动器 `ladder.ps1`。请同步更新旧命令或任务。
 
 | 原用法 | 现在怎么用 |
 | --- | --- |
-| `ranking.py --list` | 查游戏列表用 `game.py list`。其他命令直接填中文名、英文名或游戏 ID |
+| `ranking.py --list` | 查游戏列表用 `game.py list`。查游戏资料可填中文名、英文名或游戏 ID。`bot.py check` 和 `create` 要填创建表单中的游戏名 |
 | `ranking.py Amazons --start 26 --top 15` | `ladder.py board Amazons 26 40` |
 | `ranking.py --bot-id BOT_ID`、`ladder.py verify BOT_ID --version-id VERSION_ID` | `ladder.py status BOT_ID`，查看最新版是否在榜用 `latest_on_ladder` |
 | `doctor.py BOT_ID` | 挑战预览自动检查会话、参赛版本、待核实记录与资格 |
@@ -46,16 +59,6 @@ python install.py --project ../my-project
 | `matches.py list --bot BOT_ID --version 0` | `matches.py list bot BOT_ID --version 0`，只接受 Bot ID |
 | `matches.py replay MATCH_ID --turns --debug` | `matches.py detail MATCH_ID` 返回完整公开日志 |
 | `matches.py report` | 已移除。统计由助手完成，保存原始数据用 `matches.py download 本地目录 对局ID…` |
-
-发起挑战必须指定 `TARGET`，可填 `highest`、`lowest`、`above`、`below` 或对手 Bot ID。交互时未指定且未授权代选，助手会先问你。使用外部调度工具时，把目标和授权写入[定时任务指令](skills/botzone/references/ladder.md#创建和运行定时任务)。例如每天挑战可选对手中排名最高的选手，保存 `highest`，每次按最新名单选人。旧任务缺少目标时会跳过并报告。
-
-旧版 `history.py` 和 `deploy.py` 合并为 `bot.py`。升级会备份旧命令和对应指南。无需准备发布目录或 `build.json`。升级前若有未核实的旧提交，先核对线上版本，避免重复发布。在目标项目根目录查看帮助。
-
-```sh
-python -X utf8 .agents/skills/botzone/scripts/bot.py --help
-```
-
-[运行环境与 ID](skills/botzone/references/usage.md)说明了路径、账号和占位符。公开查询走匿名 HTTPS。凭据留在本机，私有代码和模型仅用于获准的目标。发起对战、上传、修改个人资料或 Bot、发布或切换上榜状态须经明确授权。删除整个 Bot 以及编辑时提交开源勾选（含保留开源）需要先展示预览，再单独确认。[发布流程](skills/botzone/references/bot.md)支持预览、提交、回读和异常恢复。
 
 ## 离线验证
 

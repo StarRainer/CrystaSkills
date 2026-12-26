@@ -13,9 +13,9 @@
 
 - 新建前可用 `bot.py check Ataxx Demo` 查询游戏、编译器编号、控件及名称冲突。完整预检和提交预览是不同操作。
 - 新建示例为 `bot.py create Ataxx Demo rs simple player.rs --persistent`。默认闭源。普通运行省略 `--persistent`，JSON 交互将 `simple` 换成 `json`。
-- 已有 Bot 发版用 `bot.py publish BOT_ID player.rs`，沿用语言、交互、长时运行和可见性。不借发版改变开关。目标是闭源时若预览为开源，停止核对。
-- 核对预览账号、目标、原版本、目标版本、源码摘要和设置。公开源码须另行确认，见 [Bot 管理](bot.md)。获得提交授权后，对刚刚展示的命令追加 `--apply ACCOUNT_ID`。
-- 只有 `status=verified`、`source_verified=true`、`settings_verified=true` 才进入后续步骤。保留 `account_id`、`bot_id`、`version_id` 和 `sha256`。源码已核实不能证明编译或运行成功。
+- 已有 Bot 发版用 `bot.py publish BOT_ID player.rs`，沿用语言、交互、长时运行和可见性。预览显示开源而用户要闭源时立即停止。若要继续公开，先按 [Bot 管理](bot.md)单独取得公开授权，再加 `--public` 重新预览。
+- 核对预览账号、目标、原版本、目标版本、源码摘要和设置。只有 `ready_to_submit=true` 且已获提交授权，才给核对过的预览命令追加 `--apply ACCOUNT_ID`。
+- 只有 `status=verified`、`source_verified=true`、`settings_verified=true` 才继续。保留回执中的 `sha256` 和下表各字段。源码已核实不能证明编译或运行成功。
 
 ## 需要模型、配置等外部资源
 
@@ -37,6 +37,16 @@
 
 ## 将指定版本加入天梯
 
-先查 `ladder.py status NEW_BOT_ID`。在查询、上榜预览和最终核对时，都要对照发布回执检查账号、Bot ID、游戏、版本 ID 以及 `open_source`、`simple_io`、`persistent`。如有间隔、换了终端或其他操作者可能动过资源，还需逐个 `storage.py verify` 核对原摘要。任何差异都要停止。目标版本已经在榜且检查通过即可结束。旧版在榜、同游戏另一个 Bot 在榜或版本冲突时停下，不自动退榜再上榜。
+先查 `ladder.py status NEW_BOT_ID`。用下表比对发布回执、上榜预览和最终查询。旧回执缺少 `game_id` 时从原预览核对。关键字段缺失或不一致就停止。
+
+| 发布或修复成功的回执 | `ladder.py status` | `ladder.py join` 预览 |
+| --- | --- | --- |
+| `account_id` | `author_id` | `account_id` |
+| `bot_id`、`game_id`、`version_id` | 同名字段 | 同名字段 |
+| `settings.simple_io` | `simple_io` | `simple_io` |
+| `settings.persistent` | `persistent` | `persistent` |
+| `settings.open_source` | `open_source` | `open_source` |
+
+有间隔、换了终端或其他操作者可能动过资源时，逐个用 `storage.py verify` 核对原摘要。目标版本已经在榜且检查通过即可结束。旧版在榜、同游戏另一个 Bot 在榜或版本冲突时停下，不自动退榜再上榜。
 
 使用 `ladder.py join NEW_BOT_ID` 预览。核对新 ID 和版本，明确获得上榜授权及积分可能清零的风险确认，才可追加 `--apply ACCOUNT_ID --accept-score-reset`。结果未知只能用 `ladder.py join NEW_BOT_ID --reconcile`。最终确认 `ranked=true`、`latest_on_ladder=true`、`ranked_version_id` 与发布的 `version_id` 相同。详见[天梯管理](ladder.md)。
