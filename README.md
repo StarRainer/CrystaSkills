@@ -4,7 +4,7 @@
 
 支持 Linux、macOS 和 Windows，使用 Python 3.12+，运行脚本只用标准库。Linux 和 macOS 上先检查 `python3 --version`，安装和运行时都用同一个解释器。Windows 可以把下例的 `python3` 换成 `py -3.12` 或符合版本要求的 `python`。
 
-从仓库根目录安装，把 `../my-project` 换成你的项目路径。查看帮助无需联网，列游戏时只查询公开数据。
+先确认目标项目目录已存在。从仓库根目录安装，把 `../my-project` 换成项目路径，含空格时加引号，例如 `"$HOME/棋类 项目"`。查看帮助无需联网，列游戏时只查询公开数据。
 
 ```sh
 python3 install.py --project ../my-project

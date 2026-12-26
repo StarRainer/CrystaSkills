@@ -94,4 +94,6 @@ python -X utf8 .agents/skills/botzone/scripts/localai.py key clear ACCOUNT_ID
 python -X utf8 .agents/skills/botzone/scripts/localai.py key clear
 ```
 
-`can_save=false` 的系统仍可自动获取，也可用 `BOTZONE_LOCALAI_KEY` 或临时输入。使用环境变量时建议同时设置 `BOTZONE_USER_ID`。要手动保存密钥，先在终端取消密钥环境变量。清除本机副本后，已登录账号仍可自动获取密钥。
+**只想用一次**时，无需执行 `key ACCOUNT_ID`。已登录可自动获取。没有脚本会话时，用 `BOTZONE_USER_ID` 指定账号。如果没有对应的本机密钥，也没有 `BOTZONE_LOCALAI_KEY`，获准执行 `play` 时可以在本人终端隐藏输入一次，密钥不保存。无人值守时缺少凭据就停止。
+
+使用 `BOTZONE_LOCALAI_KEY` 时建议同时设置 `BOTZONE_USER_ID`。要手动保存密钥，先在终端取消密钥环境变量。清除本机副本后，已登录账号仍可自动获取密钥。
