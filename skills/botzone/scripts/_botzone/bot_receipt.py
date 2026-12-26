@@ -9,6 +9,15 @@ def identifier(value):
     return value.get("_id") if isinstance(value, dict) else value
 
 
+def conflict(state):
+    """Report the most specific contradiction, including legacy conflict markers."""
+    if state.get("visibility_conflict"):
+        return "VISIBILITY_CONFLICT", "警告：回执显示源码公开，请立即人工核实"
+    if state.get("receipt_conflict") or state.get("response_id") == "conflict":
+        return "TARGET_CONFLICT", "平台回执与目标冲突，请人工核实"
+    return None
+
+
 def receipt(data, plan):
     """Keep only validated IDs and conflict flags. Missing evidence still requires a fresh read."""
     result = {}

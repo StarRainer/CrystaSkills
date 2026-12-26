@@ -5,9 +5,9 @@ import time
 
 from . import previews, timestamp
 from .bot_changes import CONFIRM_SECONDS, edit_form
-from .bot_receipt import receipt
+from .bot_receipt import conflict, receipt
 from .bot_forms import Controls, matching
-from .bot_write import check_target, operation_id, recovery_command
+from .bot_write import check_target, operation_id, record_problem, recovery_command
 from .bots import check_listing, download, inventory
 from .errors import error_info
 from .forms import Rejected, post
@@ -33,8 +33,7 @@ def uncertain(path, state, cause, phase):
     details = error_info(cause)
     code = details["error_code"]
     previews.invalidate(path)
-    state.update(status="pending", error_code=code, phase=phase, repairable=False)
-    persist(path, state)
+    record_problem(path, state, "pending", code, phase)
     message = "提交尚未核实，请用 --reconcile 回查，勿重复提交"
     if code == "RATE_LIMITED":
         message = "平台限流，请暂停请求。稍后用 --reconcile 回查，勿重发"
@@ -45,8 +44,7 @@ def uncertain(path, state, cause, phase):
 def stop(path, state, code, message, *, status="conflict", repairable=False):
     if not repairable:
         previews.invalidate(path)
-    state.update(status=status, error_code=code, phase="verify", repairable=repairable)
-    persist(path, state)
+    record_problem(path, state, status, code, "verify", repairable=repairable)
     command = ["bot.py", "repair", operation_id(state)] if repairable else recovery_command(state)
     raise Uncertain(message + "，请核对原提交记录，勿重发", error_code=code, phase="verify",
                     status=status, next_command=command, **facts(state))
@@ -54,10 +52,9 @@ def stop(path, state, code, message, *, status="conflict", repairable=False):
 
 def observe(client, html, path, state):
     plan = state["plan"]
-    if state.get("visibility_conflict"):
-        stop(path, state, "VISIBILITY_CONFLICT", "警告：回执显示源码公开，请立即人工核实")
-    if state.get("receipt_conflict"):
-        stop(path, state, "TARGET_CONFLICT", "平台回执与目标冲突，请人工核实")
+    problem = conflict(state)
+    if problem:
+        stop(path, state, *problem)
     bots = inventory(html)
     matches = matching(bots, plan["game_id"], plan["name"])
     if not matches:
@@ -95,7 +92,8 @@ def observe(client, html, path, state):
     return live
 
 
-def confirm(client, path, state, html=None, *, repair=False):
+def verify_release(client, path, state, html=None, *, repair=False):
+    """Return live details only. The caller decides when to finalize the journal."""
     prior_differences = state.get("differences")
     if state.pop("repair_preview", None):
         persist(path, state)
@@ -122,12 +120,20 @@ def confirm(client, path, state, html=None, *, repair=False):
             stop(path, state, "SETTINGS_MISMATCH", "Bot 和源码已核实，线上设置与计划不符",
                  status="partial", repairable=safe)
         # Preserve the fresh evidence even if a stale authorization stops the next step.
-        state.update(repairable=True, status="partial", error_code="SETTINGS_MISMATCH", phase="verify")
-        persist(path, state)
-        return live
+        record_problem(path, state, "partial", "SETTINGS_MISMATCH", "verify", repairable=True)
+    return live
+
+
+def confirm(client, path, state, html=None):
+    live = verify_release(client, path, state, html)
+    return finish_verified(path, state, live)
+
+
+def finish_verified(path, state, live):
+    plan = state["plan"]
     if state.get("repair_status") in ("sending", "submitted"):
         state["repair_status"] = "verified"
-    receipt = dict(facts(state), status="verified", compilation="unknown", runtime="unknown",
+    receipt = dict(facts(state), status="verified", game_id=plan["game_id"], compilation="unknown", runtime="unknown",
                    version=live["version"], sha256=plan["sha256"], bytes=plan["bytes"], dry_run=False,
                    settings={k: live[k] for k in SWITCHES}, verified_at=timestamp())
     previews.invalidate(path)
@@ -154,9 +160,9 @@ def repair(client, args, path, state, html):
         previous = slot.take(args.confirmation)
     state["repairable"] = False
     persist(path, state)
-    live = confirm(client, path, state, html, repair=True)
-    if live.get("status") == "verified":
-        return dict(live, reconciled=True, changed=False)
+    live = verify_release(client, path, state, html, repair=True)
+    if not state["differences"]:
+        return dict(finish_verified(path, state, live), reconciled=True, changed=False)
     current = repair_plan(html, path, state, live)
     if not args.apply:
         warning = "修正原创建计划中的运行设置，影响全部版本。"
@@ -169,9 +175,9 @@ def repair(client, args, path, state, html):
         raise ValueError("远端差异变化，请重新核对后预览")
     if current["confirmation_required"]:
         latest = client.require(args.apply)
-        checked = confirm(client, path, state, latest, repair=True)
-        if checked.get("status") == "verified":
-            return dict(checked, reconciled=True, changed=False)
+        checked = verify_release(client, path, state, latest, repair=True)
+        if not state["differences"]:
+            return dict(finish_verified(path, state, checked), reconciled=True, changed=False)
         if repair_plan(latest, path, state, checked) != current or time.time() >= previous["expires_at"]:
             raise ValueError("公开确认已失效，请重新预览和确认")
     previews.invalidate(path)

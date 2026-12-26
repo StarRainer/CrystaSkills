@@ -8,11 +8,38 @@ from .forms import BOT_SWITCHES, verify_switch
 
 
 FIELDS = {
-    "description": ("description", None),
-    "persistent": ("persistent", ("on", "off")),
-    "protocol": ("simple_io", ("simple", "json")),
-    "visibility": ("open_source", ("public", "private")),
+    "description": "description",
+    "persistent": "persistent",
+    "protocol": "simple_io",
+    "visibility": "open_source",
 }
+SWITCH_VALUES = {
+    "persistent": {"on": True, "off": False},
+    "protocol": {"simple": True, "json": False},
+    "visibility": {"public": True, "private": False},
+}
+
+
+def setting_value(field, text):
+    if field == "description":
+        value = text.strip()
+        if not 1 <= len(value) <= 100 or "\0" in value:
+            raise ValueError("简介应为 1 至 100 个字符")
+        return value
+    choices = SWITCH_VALUES[field]
+    if text not in choices:
+        raise ValueError(f"{field} 只能填 {' 或 '.join(choices)}")
+    return choices[text]
+
+
+def setting_argument(field, settings):
+    value = settings[FIELDS[field]]
+    if field == "description":
+        return value
+    for text, enabled in SWITCH_VALUES[field].items():
+        if value is enabled:
+            return text
+    raise ValueError("原记录的设置值无效，请人工核对")
 
 
 class FormParser(HTMLParser):

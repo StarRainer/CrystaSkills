@@ -5,9 +5,9 @@ import json
 from contextlib import contextmanager
 
 from . import ladder_state
-from .bot_forms import FIELDS
+from .bot_forms import setting_argument
 from .session import Uncertain
-from .writes import bot_directory, ensure_available, exclusive, load_state, pending_bots
+from .writes import bot_directory, ensure_available, exclusive, load_state, pending_bots, persist
 
 
 def creation_key(game, name):
@@ -31,10 +31,14 @@ def recovery_command(state):
     command = ["bot.py", action, plan["bot_id"]]
     if action == "edit":
         field = plan["field"]
-        key, choices = FIELDS[field]
-        value = plan["after"][key]
-        command.extend([field, choices[0 if value else 1] if choices else value])
+        command.extend([field, setting_argument(field, plan["after"])])
     return command + ["--reconcile"]
+
+
+def record_problem(path, state, status, code, phase, *, repairable=False, **evidence):
+    """Keep the same verified facts for the caller, pending queries and a later handoff."""
+    state.update(status=status, error_code=code, phase=phase, repairable=repairable, **evidence)
+    persist(path, state)
 
 
 def check_ladder(account, bot_id):

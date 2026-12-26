@@ -238,9 +238,14 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke(*self.update, "--public")
         self.live.return_value = dict(LIVE, open_source=True)
-        self.invoke(*self.update)
+        preview = self.invoke(*self.update)
+        self.assertFalse(preview["ready_to_submit"])
+        self.assertIn("--public", preview["warning"])
         with self.assertRaisesRegex(ValueError, "--public"):
             self.invoke(*self.update, *self.apply)
+        with self.assertRaisesRegex(ValueError, "预览"):
+            self.invoke(*self.update, "--public", *self.apply)
+        self.assertTrue(self.invoke(*self.update, "--public")["ready_to_submit"])
         self.client.fetch.assert_not_called()
 
     def test_timeout_reconcile_without_reposting_or_requiring_source(self):

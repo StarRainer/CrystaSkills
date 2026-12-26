@@ -308,6 +308,39 @@ class BotChanges(unittest.TestCase):
         self.denied(*DELETE, code, *APPLY)
         self.assertEqual(len(self.posts), 1)
 
+    def assert_pending_evidence(self, args, status, code, *authorization):
+        for tail in ((*authorization, *APPLY), ("--reconcile",)):
+            with self.assertRaises(Uncertain) as stopped:
+                self.invoke(*args, *tail)
+            result = stopped.exception.details
+            with patch.dict("os.environ", WT_SESSION="peer"):
+                saved, = self.invoke("pending")["operations"]
+            for item in (result, saved):
+                self.assertEqual((item["status"], item["error_code"]), (status, code))
+                self.assertEqual(item["next_command"], ["bot.py", *args, "--reconcile"])
+            self.assertEqual(saved.get("differences"), result.get("differences"))
+        self.assertEqual(len(self.posts), 1)
+        return saved
+
+    def test_closed_edit_preserves_the_visibility_warning_across_terminals(self):
+        self.invoke(*DESCRIPTION)
+        self.reply["bot"] = {"opensource": True}
+        self.assert_pending_evidence(DESCRIPTION, "conflict", "VISIBILITY_CONFLICT")
+        self.assertFalse(self.public)
+
+    def test_ignored_setting_is_visible_to_pending_and_reconcile(self):
+        args = ("edit", BOT, "persistent", "off")
+        self.invoke(*args)
+        self.skip_write = True
+        item = self.assert_pending_evidence(args, "partial", "SETTINGS_MISMATCH")
+        self.assertEqual(item["differences"], {"persistent": {"actual": True, "expected": False}})
+        self.assertFalse(item["settings_verified"] or item["repairable"])
+
+    def test_delete_receipt_conflict_never_becomes_an_unknown_write(self):
+        code = self.invoke(*DELETE)["confirmation"]
+        self.reply["botid"] = OTHER
+        self.assert_pending_evidence(DELETE, "conflict", "TARGET_CONFLICT", code)
+
     def test_conflicting_response_id_is_not_success(self):
         code = self.invoke(*DELETE)["confirmation"]
         self.reply["botid"] = OTHER

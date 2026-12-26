@@ -217,11 +217,14 @@ def execute(args):
             preview.begin()
         plan = target(html, args, account, source)
         check_target(path.parent, plan)
+        if plan["open_source"] and not args.public:
+            warning = "此 Bot 已开源。请单独取得公开授权后加 --public 重新预览。"
+            if args.apply:
+                raise ValueError(warning)
+            return dict(plan, dry_run=True, status="preview", ready_to_submit=False, warning=warning)
         if not args.apply:
             preview.save(plan)
             return dict(plan, dry_run=True, status="preview", ready_to_submit=True)
-        if plan["open_source"] and not args.public:
-            raise ValueError("公开源码需明确授权并指定 --public")
         if preview.take() != plan:
             raise ValueError("源码、目标、设置已变化，请重新预览")
         body = submission(plan, source)
