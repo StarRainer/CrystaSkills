@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import os
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -58,12 +59,14 @@ class ProtocolTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.IsolatedAsyncioTestCase):
-    def bot(self, code, game="Amazons", protocol="simple"):
+    def bot(self, code, game="Amazons", protocol="simple", delay=0):
         processes = []
 
-        async def launch(path, **kwargs):
-            self.assertEqual(path, sys.executable)
-            proc = await START(path, "-I", "-u", "-c", code, **kwargs)
+        async def launch(*command, **kwargs):
+            self.assertEqual(command[-1], sys.executable)
+            proc = await START(*command, "-I", "-u", "-c", code, **kwargs)
+            if delay:
+                await asyncio.sleep(delay)
             processes.append(proc)
             return proc
 
@@ -215,6 +218,24 @@ input()
             self.assertTrue(proc.stdout.at_eof())
             self.assertIsNotNone(proc.returncode)
 
+    async def test_cleanup_reaches_workers_after_wrapper_exit(self):
+        player, procs = self.bot(f"""
+import subprocess, sys
+subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(10)"],
+                 stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.DEVNULL)
+input()
+print("{MOVE}")
+print("{engine.MARKER}")
+""", delay=.3)
+        self.assertEqual(await player.decide(FIRST), MOVE)
+        proc, = procs
+        async with asyncio.timeout(4):
+            while proc.returncode is None:
+                await asyncio.sleep(.02)
+            self.assertFalse(proc.stdout.at_eof())
+            await player.close()
+            self.assertTrue(proc.stdout.at_eof())
+
     async def test_timeout_cleanup(self):
         player, procs = self.bot("import time; time.sleep(30)")
         with patch.object(engine, "TURN_TIMEOUT", 1), self.assertRaisesRegex(ValueError, "超时"):
@@ -241,6 +262,39 @@ input()
 
 
 class SingleMatchTests(unittest.TestCase):
+    if os.name == "posix":
+        def test_background_shutdown_cannot_forward_a_move(self):
+            # Run in an isolated shell-like process with inherited SIGINT ignored.
+            code = """
+import asyncio, os, runpy, signal, sys
+from pathlib import Path
+from unittest.mock import Mock
+script, sig = sys.argv[1:]
+sys.path.insert(0, str(Path(script).parent))
+from _botzone.localai import play
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+def create(*args):
+    os.kill(os.getpid(), getattr(signal, sig))
+    return "e" * 24
+def match(*args):
+    api = Mock(create=create)
+    try:
+        asyncio.run(play.run_match(api, "Amazons", sys.executable, "simple", [{}, {}], 0))
+    except KeyboardInterrupt:
+        api.poll.assert_not_called()
+        return {"stopped": True}
+    raise AssertionError("Expected shutdown")
+play.play = match
+sys.argv = [script, "play", "Amazons", "./player", "simple", "me", "b" * 24]
+runpy.run_path(script, run_name="__main__")
+"""
+            for sig in ("SIGTERM", "SIGHUP"):
+                proc = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", code, localai.__file__, sig],
+                                      capture_output=True, timeout=10)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(json.loads(proc.stdout)["stopped"])
+                self.assertIn(b"e" * 24, proc.stderr)
+
     def test_three_seat_json_match_through_cli(self):
         account, bot_a, bot_b, copy_a, copy_b, mid = [c * 24 for c in "abcdef"]
         game = dict(game="FightTheLandlord2", game_id="game", min_players=3, max_players=3)
@@ -257,8 +311,8 @@ else:
     print('{"response":[3,4]}')
 """
 
-        async def launch(path, **kwargs):
-            return await START(path, "-I", "-u", "-c", code, **kwargs)
+        async def launch(*command, **kwargs):
+            return await START(*command, "-I", "-u", "-c", code, **kwargs)
 
         responses = [
             (200, mid, None),

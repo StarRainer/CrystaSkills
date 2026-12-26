@@ -67,6 +67,8 @@ def main():
 if __name__ == "__main__":
     if os.name == "posix" and sys.argv[1:2] == ["play"]:
         # Route terminal closure and scheduler shutdown through asyncio's Ctrl-C cleanup.
+        # Background shells can inherit SIG_IGN, which would also disable asyncio cancellation.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         for sig in (signal.SIGHUP, signal.SIGTERM):
             signal.signal(sig, lambda *_: signal.raise_signal(signal.SIGINT))
     sys.exit(run(main))

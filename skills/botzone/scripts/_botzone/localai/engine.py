@@ -8,6 +8,9 @@ import sys
 
 from .protocol import Conversation
 
+if os.name == "nt":
+    from . import winjob
+
 MARKER = ">>>BOTZONE_REQUEST_KEEP_RUNNING<<<"
 MAX_OUTPUT = 256 * 1024
 TURN_TIMEOUT = 10
@@ -42,6 +45,7 @@ class Engine:
         self.path = path
         self.conversation = Conversation(game, protocol)
         self.process = None
+        self.job = None
         self.persistent = False
 
     async def close(self):
@@ -54,6 +58,9 @@ class Engine:
             if os.name == "posix":
                 # A wrapper can exit first, leaving a worker holding the stdout pipe.
                 os.killpg(proc.pid, signal.SIGKILL)
+            elif self.job is not None:
+                job, self.job = self.job, None
+                winjob.terminate(job)
             elif proc.returncode is None:
                 proc.kill()
         except ProcessLookupError:
@@ -79,10 +86,16 @@ class Engine:
         data = self.conversation.receive(request, continuing=self.persistent)
         if self.process is None:
             env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BOTZONE_")}
+            command = [str(self.path)]
+            if os.name == "nt":
+                command = [sys.executable, "-I", "-S", "-B", winjob.__file__, *command]
             self.process = await asyncio.create_subprocess_exec(
-                str(self.path), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL, env=env, limit=MAX_OUTPUT,
                 start_new_session=os.name == "posix")
+            if os.name == "nt":
+                self.job = winjob.attach(self.process.pid)
+                self.process.stdin.write(b"+")
         proc = self.process
         if proc.returncode is not None:
             raise ValueError("常驻程序提前退出")
