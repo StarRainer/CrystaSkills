@@ -16,7 +16,8 @@
   when discovery metadata changes. Preserve the existing language of user-facing
   instructions. Write new code comments in English.
 - Target Python 3.12+ and keep Botzone runtime scripts standard-library only.
-  Use Python 3.12 for CI. Optimize for the current workflow during rapid iteration.
+  Test on Linux, macOS and Windows with Python 3.12. Exercise native OS behavior
+  in offline tests. Optimize for the current workflow during rapid iteration.
   Remove superseded commands, migrations and compatibility shims. Keep the CLI
   concise and update examples and tests with each change. Leave unrecognized
   pending writes intact and stop for manual verification.

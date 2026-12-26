@@ -9,7 +9,7 @@
 | 参数 | 作用 |
 | --- | --- |
 | 游戏名 | 直接填中文名、英文名或游戏 ID。脚本在开局前自动核对游戏和玩家人数 |
-| 本地程序 | 可信的可执行文件路径，含空格时加引号。Windows 要写完整文件名，如 `./bot.exe`。Linux 和 macOS 可用有执行权限的 `./bot`。保留当前工作目录 |
+| 本地程序 | 可信的可执行文件路径，含空格时加引号。Linux 和 macOS 用有执行权限的 `./bot`，Windows 写完整文件名 `./bot.exe`。先在目标系统试跑，脚本保留当前工作目录 |
 | `simple` 或 `json` | 必填，按本地程序读取和输出的格式选一个。普通或长时运行由程序自己决定 |
 | 最后的玩家列表 | 按平台席位从 0 开始，恰好一个 `me`，其余每项填一个完整 Bot ID。席位的角色由游戏决定 |
 
@@ -18,7 +18,7 @@
 **双人局**　Amazons 使用简单交互，本机在席位 0。要换到席位 1，交换最后两个参数。
 
 ```sh
-python -X utf8 .agents/skills/botzone/scripts/localai.py play Amazons ./bot.exe simple me BOT_ID
+python -X utf8 .agents/skills/botzone/scripts/localai.py play Amazons ./bot simple me BOT_ID
 ```
 
 **三人局**　[叫分斗地主](https://wiki.botzone.org.cn/index.php?title=FightTheLandlord2)使用 JSON 交互，线上 Bot 分占席位 0 和 2，本机在席位 1。这一条命令只创建一局。
@@ -80,14 +80,14 @@ python -X utf8 .agents/skills/botzone/scripts/localai.py key check
 
 ## 手动配置和清除
 
-Windows 上，配置和清除时各选一条命令。提供 `ACCOUNT_ID` 可离线操作，无需登录。省略 ID 时在线核对[脚本登录账号](auth.md)，与 `BOTZONE_USER_ID` 冲突则停止。多账号清除密钥时使用已确认的 `key clear ACCOUNT_ID`，不要猜测目标。保存时由本人在可信终端核对账号后隐藏输入密钥。不要把密钥或完整接口地址放进聊天、命令参数、截图或日志。
+已登录时通常无需手动配置。仅在本人希望长期保存时使用 `key`，配置和清除时各选一条命令。提供 `ACCOUNT_ID` 可离线操作，无需登录。省略 ID 时在线核对[脚本登录账号](auth.md)，与 `BOTZONE_USER_ID` 冲突则停止。多账号清除密钥时使用已确认的 `key clear ACCOUNT_ID`，不要猜测目标。保存时由本人在可信终端核对账号后隐藏输入密钥。不要把密钥或完整接口地址放进聊天、命令参数、截图或日志。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/localai.py key ACCOUNT_ID
 python -X utf8 .agents/skills/botzone/scripts/localai.py key
 ```
 
-密钥按账号用当前 Windows 用户的 DPAPI 加密保存，可跨项目复用。重新配置会替换本机副本。下列命令只清除目标账号的本机副本，保留登录会话、环境变量及平台密钥。退出登录也会保留本机密钥。
+Linux 和 macOS 会在本人输入前提示，密钥以**未加密**文件保存到 `~/.local/state/crystaskills/localai-ACCOUNT_ID.key`，权限为 `0600`。不想保存可按 Ctrl+C 取消。Windows 使用当前用户的 DPAPI 加密保存。密钥按账号分开，可跨项目复用。重新配置会替换本机副本。下列命令只清除目标账号的本机副本，保留登录会话、环境变量及平台密钥。退出登录也会保留本机密钥。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/localai.py key clear ACCOUNT_ID

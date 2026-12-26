@@ -17,7 +17,7 @@ python -X utf8 .agents/skills/botzone/scripts/auth.py whoami
 python -X utf8 .agents/skills/botzone/scripts/auth.py login
 ```
 
-Windows 会话使用当前用户的 DPAPI 保存到本机应用数据目录。其他系统使用家目录下权限为 0600 的文件。会话可用于此系统用户的其他项目，请只在可信电脑使用。已有的 `BOTZONE_COOKIE` 环境变量优先。脚本和网页登录状态彼此独立。
+Linux 和 macOS 会话保存在 `~/.local/state/crystaskills/botzone.session`，使用权限 `0600` 的未加密文件。文件必须属于本人，不能是符号链接，凭据目录不能允许其他用户写入。Windows 使用当前用户的 DPAPI 保存到本机应用数据目录。会话可用于此系统用户的其他项目，请只在可信电脑使用。已有的 `BOTZONE_COOKIE` 环境变量优先。脚本和网页登录状态彼此独立。
 
 ```sh
 python -X utf8 .agents/skills/botzone/scripts/auth.py logout

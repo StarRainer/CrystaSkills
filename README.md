@@ -2,13 +2,15 @@
 
 ## Botzone 快速开始
 
-需要 Python 3.12+，运行脚本只用标准库。从本仓库根目录安装到目标项目，进入该项目后即可匿名查游戏列表、查看命令帮助。把 `../my-project` 换成你的项目路径。
+支持 Linux、macOS 和 Windows，使用 Python 3.12+，运行脚本只用标准库。Linux 和 macOS 上先检查 `python3 --version`，安装和运行时都用同一个解释器。Windows 可以把下例的 `python3` 换成 `py -3.12` 或符合版本要求的 `python`。
+
+从仓库根目录安装，把 `../my-project` 换成你的项目路径。查看帮助无需联网，列游戏时只查询公开数据。
 
 ```sh
-python install.py --project ../my-project
+python3 install.py --project ../my-project
 cd ../my-project
-python -X utf8 .agents/skills/botzone/scripts/game.py list
-python -X utf8 .agents/skills/botzone/scripts/bot.py --help
+python3 -X utf8 .agents/skills/botzone/scripts/bot.py --help
+python3 -X utf8 .agents/skills/botzone/scripts/game.py list
 ```
 
 安装后用 `$botzone` 描述任务，例如「看看我的亚马逊棋 Bot 现在能挑战谁，先别打」。[入口](skills/botzone/SKILL.md)按需选择指南，各脚本也可独立使用。
@@ -39,7 +41,7 @@ Bot、存储、个人资料和天梯的写操作先预览。核对账号和目�
 在 CrystaSkills 仓库根目录运行。重复安装相同内容不会改写文件。若安装目录与当前版本不同，先检查本地改动和待确认操作。
 
 ```sh
-python install.py --project ../my-project --update
+python3 install.py --project ../my-project --update
 ```
 
 `--update` 用当前版本替换整个 `.agents/skills/botzone/`。原目录连同本地修改一起保存在 `.agents/backups/bz-…/botzone/`，其他 Skill 目录不受影响。请将 `.agents/` 留在版本控制之外。
@@ -49,7 +51,9 @@ python install.py --project ../my-project --update
 ## 离线验证
 
 ```sh
-python -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
 ```
+
+CI 在 Linux、macOS 和 Windows 上分别运行 Ruff、完整离线测试、全新安装和命令检查。三个系统全部通过后，`Skills (Python 3.12)` 才通过。
 
 可用[常见请求](tests/discovery.md)复查任务路由和多步操作。
