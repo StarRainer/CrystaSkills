@@ -5,9 +5,10 @@ import re
 import secrets
 from pathlib import Path
 
-from . import ID, object_id, session
+from . import object_id, session
 from .bots import check_listing, inventory
 from .forms import BOT_SWITCHES, Rejected, bot_switches, multipart, result, verify_switch
+from .bot_receipt import receipt as read_receipt
 from .bot_forms import CreateForm, matching
 from .bot_write import check_ladder, check_target, locked_target, pending
 from .session import Uncertain
@@ -93,6 +94,7 @@ def preflight(client, args):
     result = create_checks(form, inventory(html), args)
     checks = result["checks"]
     checks["account"] = True
+    check_ladder(account, None)
     game_id, name = result["game_id"], args.name.strip()
     folder = bot_directory(account)
     checks["no_pending"] = None
@@ -130,6 +132,8 @@ def target(html, args, account, source):
     form.close()
     if not REQUIRED <= form.fields:
         raise ValueError("无法识别 Bot 提交表单")
+    if form.unavailable.intersection({"source", "id", "code", "description"}):
+        raise ValueError("源码、目标或简介字段已禁用，停止提交")
     bots = inventory(html)
     if args.action == "create":
         report = create_checks(form, bots, args)
@@ -154,6 +158,7 @@ def target(html, args, account, source):
         plan = {k: live[k] for k in ("bot_id", "game", "game_id", "name", "simple_io",
                                     "persistent", "open_source", "description")}
         plan.update(language=live["latest_extension"], base_version_id=live["version_id"],
+                    base_description=live["description"],
                     expected_version=live["version"] + 1)
     if plan["language"] not in form.compilers or not re.fullmatch(r"[a-zA-Z0-9_+-]{1,16}", plan["language"]):
         raise ValueError("无法识别平台编译器编号")
@@ -173,31 +178,6 @@ def submission(plan, source):
         fields.update(name=plan["name"], game=plan["game_id"], extension=plan["language"])
         fields.update(bot_switches(plan))
     return multipart(fields, "source", plan["filename"], source)
-
-
-def record_receipt(state, data):
-    bot = data["bot"]
-    bot_id = bot["_id"]
-    if not isinstance(bot_id, str) or not re.fullmatch(ID, bot_id):
-        raise ValueError
-    state.update(response_id=bot_id, acknowledged=True)
-    plan = state["plan"]
-    if plan["bot_id"] and plan["bot_id"] != bot_id:
-        state["receipt_conflict"] = True
-    versions = bot.get("versions")
-    ids = [data.get("version_id"), bot.get("version_id")]
-    if versions:
-        last = versions[-1]
-        ids.append(last.get("_id") if isinstance(last, dict) else last)
-        if len(versions) != plan["expected_version"] + 1:
-            state["receipt_conflict"] = True
-    for value in ids:
-        if value is None:
-            continue
-        if not isinstance(value, str) or not re.fullmatch(ID, value) or value != state.get("version_id", value):
-            state["receipt_conflict"] = True
-        else:
-            state["version_id"] = value
 
 
 def reconcile(args, client, path, state, html):
@@ -242,7 +222,7 @@ def execute(args):
         persist(path, state)
         try:
             data = result(client.fetch("/mybots/create", **body)[0])
-            record_receipt(state, data)
+            state.update(acknowledged=True, **read_receipt(data, plan))
             persist(path, state)
         except Rejected:
             path.unlink()

@@ -5,6 +5,7 @@ import time
 
 from . import timestamp
 from .bot_changes import CONFIRM_SECONDS, edit_form
+from .bot_receipt import receipt
 from .bot_forms import Controls, matching
 from .bot_write import check_target, operation_id, recovery_command
 from .bots import check_listing, download, inventory
@@ -50,6 +51,8 @@ def stop(path, state, code, message, *, status="conflict", repairable=False):
 
 def observe(client, html, path, state):
     plan = state["plan"]
+    if state.get("visibility_conflict"):
+        stop(path, state, "VISIBILITY_CONFLICT", "警告：回执显示源码公开，请立即人工核实")
     if state.get("receipt_conflict"):
         stop(path, state, "TARGET_CONFLICT", "平台回执与目标冲突，请人工核实")
     bots = inventory(html)
@@ -90,6 +93,8 @@ def observe(client, html, path, state):
 
 
 def confirm(client, path, state, html=None, *, repair=False):
+    if state.pop("repair_preview", None):
+        persist(path, state)
     for key in ("created", "source_verified", "settings_verified", "differences", "repairable"):
         state.pop(key, None)
     try:
@@ -164,9 +169,8 @@ def repair(client, args, path, state, html):
     persist(path, state)
     try:
         reply = post(client, "/mybots/modify", edit_form(current))
-        if (reply.get("botid", current["bot_id"]) != current["bot_id"]
-                or reply.get("bot", {}).get("_id", current["bot_id"]) != current["bot_id"]):
-            state["receipt_conflict"] = True
+        target = dict(state["plan"], bot_id=current["bot_id"], version_id=current["version_id"])
+        state.update(receipt(reply, target))
         state["repair_status"] = "submitted"
         persist(path, state)
     except Rejected:

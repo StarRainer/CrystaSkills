@@ -15,7 +15,27 @@ FIELDS = {
 }
 
 
-class CreateForm(HTMLParser):
+class FormParser(HTMLParser):
+    """A disabled fieldset or option group also disables its descendants."""
+
+    def __init__(self):
+        super().__init__()
+        self.groups = []
+
+    def attributes(self, tag, attrs):
+        fields = dict(attrs)
+        if tag in ("fieldset", "optgroup"):
+            self.groups.append("disabled" in fields)
+        if any(self.groups):
+            fields["disabled"] = fields["inherited_disabled"] = True
+        return fields
+
+    def handle_endtag(self, tag):
+        if tag in ("fieldset", "optgroup") and self.groups:
+            self.groups.pop()
+
+
+class CreateForm(FormParser):
     def __init__(self):
         super().__init__()
         self.active = False
@@ -27,7 +47,7 @@ class CreateForm(HTMLParser):
         self.select = self.option = None
 
     def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
+        a = self.attributes(tag, attrs)
         if tag == "form":
             self.active = a.get("id") == "frmCreateBot"
         if not self.active:
@@ -35,7 +55,7 @@ class CreateForm(HTMLParser):
         if tag in ("input", "select", "textarea"):
             name = a.get("name")
             self.fields.add(name)
-            if name in {"game", "extension", "name", "description", "source"} and "disabled" in a:
+            if name in {"id", "code", "game", "extension", "name", "description", "source"} and "disabled" in a:
                 self.unavailable.add(name)
             if name in BOT_SWITCHES:
                 if name in self.switches or tag != "input":
@@ -55,6 +75,7 @@ class CreateForm(HTMLParser):
             self.games.setdefault(text.strip().casefold(), []).append(self.option)
 
     def handle_endtag(self, tag):
+        super().handle_endtag(tag)
         if tag == "option":
             self.option = None
         if tag == "select":
@@ -68,7 +89,7 @@ def matching(bots, game_id, name):
             and b["name"].casefold() == name.casefold()]
 
 
-class Controls(HTMLParser):
+class Controls(FormParser):
     """Check the same controls the management page would submit."""
 
     def __init__(self, html):
@@ -82,7 +103,7 @@ class Controls(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
+        a = self.attributes(tag, attrs)
         if tag == "form":
             self.edit = a.get("id") == "frmModifyBot"
         name = a.get("name")
@@ -104,6 +125,7 @@ class Controls(HTMLParser):
             self.fields[name] = (tag, a)
 
     def handle_endtag(self, tag):
+        super().handle_endtag(tag)
         if tag == "li" and self.items:
             ids, buttons = self.items.pop()
             if len(ids) == 1 and buttons == [True]:

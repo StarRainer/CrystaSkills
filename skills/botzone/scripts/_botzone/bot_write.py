@@ -38,9 +38,10 @@ def recovery_command(state):
 
 
 def check_ladder(account, bot_id):
+    folder = ladder_state.directory(account)  # Also reject temporary profiles before a create.
     if not bot_id:
         return
-    pending = ladder_state.unresolved(ladder_state.directory(account), account)
+    pending = ladder_state.unresolved(folder, account)
     if pending and pending[1] == bot_id:
         action = pending[0]
         raise Uncertain(f"此 Bot 的天梯操作尚未核实，请用 ladder.py {action} {bot_id} --reconcile 回查",

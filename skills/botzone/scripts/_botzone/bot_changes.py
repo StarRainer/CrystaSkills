@@ -11,6 +11,7 @@ from .bot_write import check_target, locked_target, recovery_command
 from .errors import error_info
 from .writes import save_state, write_options
 from .forms import Rejected, bot_switches, post
+from .bot_receipt import receipt
 from .bot_forms import FIELDS, Controls, matching
 from .session import Uncertain
 from .versions import public_bot
@@ -210,8 +211,7 @@ def execute(args):
         phase = "submit"
         try:
             reply = post(client, endpoint, fields)
-            if (reply.get("botid", args.bot_id) != args.bot_id
-                    or reply.get("bot", {}).get("_id", args.bot_id) != args.bot_id):
+            if receipt(reply, plan).get("receipt_conflict"):
                 save_state(path, plan, True, "conflict")
                 raise Uncertain("回执与目标不符", status="conflict", error_code="TARGET_CONFLICT")
             phase = "verify"

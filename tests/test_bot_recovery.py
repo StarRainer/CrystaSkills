@@ -74,6 +74,93 @@ class Recovery(unittest.TestCase):
             self.bot("export", BOT, dest, "all", "--private")
         self.assertFalse(list(dest.rglob("*.rs")))
 
+    def test_malformed_ownership_and_disabled_controls_are_blockers(self):
+        self.site.versions = [VERSION]
+        html = self.site.listing()
+        with patch.object(self.site, "listing", return_value=html.replace(GAME, "", 1)), self.assertRaises(ValueError):
+            self.bot("check", *self.create[1:])
+        for name in ("id", "source", "description", "code"):
+            modified = html.replace(f'name="{name}"', f'name="{name}" disabled')
+            with patch.object(self.site, "listing", return_value=modified), self.assertRaises(ValueError):
+                self.bot("publish", BOT, self.file)
+        for field in ("simpleio", "enable_keep_running", "opensource"):
+            key = f'<input type="checkbox" name="{field}"'
+            modified = html.replace(key, "<fieldset disabled>" + key).replace("</form>", "</fieldset></form>")
+            with patch.object(self.site, "listing", return_value=modified):
+                self.assertIn("switches", self.bot("check", *self.create[1:])["blockers"])
+                with self.assertRaises(ValueError):
+                    self.bot("edit", BOT, "description", "new")
+        self.site.versions = []
+        with patch.object(ladder_state, "temporary_profile", return_value=True):
+            for cmd in (self.create, ("check", *self.create[1:])):
+                with self.assertRaises(ValueError):
+                    self.bot(*cmd)
+        self.assertFalse(self.site.posts)
+
+    def test_explicit_description_cannot_hide_a_concurrent_change(self):
+        self.site.versions = [VERSION]
+        args = ("publish", BOT, self.file, "--description", "target")
+        preview = self.bot(*args)
+        self.site.description = "elsewhere"
+        with self.assertRaises(ValueError):
+            self.bot(*args, "--apply", OWNER, preview["preview_id"])
+        self.assertFalse(self.site.posts)
+
+    def test_metadata_cannot_embed_arbitrary_objects_in_diagnostics(self):
+        token = self.partial()
+        bad = dict(self.site.detail(), desc={"cookie": "SECRET"})
+        with patch.object(self.site, "detail", return_value=bad), self.assertRaises(Uncertain) as caught:
+            self.bot("repair", token)
+        self.assertNotIn("SECRET", str(caught.exception.details) + str(self.pending()))
+
+    def test_malformed_receipt_cannot_hide_contradictory_version(self):
+        self.site.ignore_create = {"simpleio"}
+        self.site.replies[CREATE] = dict(success=True, version_id=OTHER, bot=dict(_id=BOT, versions={"bad": True}))
+        op = self.bot(*self.create)["preview_id"]
+        for cmd in ((*self.create, "--apply", OWNER, op), ("repair", op), ("repair", op, "--reconcile")):
+            with self.assertRaises(Uncertain) as caught:
+                self.bot(*cmd)
+            self.assertEqual(caught.exception.details["error_code"], "TARGET_CONFLICT")
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_top_level_identity_binds_create_without_a_nested_bot(self):
+        self.site.replies[CREATE] = dict(success=True, botid=OTHER, version_id=OTHER)
+        op = self.bot(*self.create)["preview_id"]
+        with self.assertRaises(Uncertain):
+            self.bot(*self.create, "--apply", OWNER, op)
+        with self.assertRaises(Uncertain):
+            self.bot("repair", op)
+        self.assertEqual(self.pending()[0]["bot_id"], OTHER)
+
+    def test_publish_cannot_accept_a_different_base_in_the_response(self):
+        self.site.versions = [VERSION]
+        self.site.replies[CREATE] = dict(success=True, bot=dict(_id=BOT, versions=[{"_id": GAME}, {"_id": OTHER}]))
+        args = ("publish", BOT, self.file)
+        op = self.bot(*args)["preview_id"]
+        for cmd in ((*args, "--apply", OWNER, op), ("repair", op, "--reconcile")):
+            with self.assertRaises(Uncertain) as caught:
+                self.bot(*cmd)
+            self.assertEqual(caught.exception.details["status"], "conflict")
+
+    def test_conflict_invalidates_previous_public_authorization(self):
+        token = self.partial(True)
+        code = self.bot("repair", token)["preview_id"]
+        with patch.object(self.site, "public", False), self.assertRaises(Uncertain):
+            self.bot("repair", token, "--reconcile")
+        with self.assertRaises(ValueError):
+            self.bot("repair", token, "--apply", OWNER, code)
+        self.assertEqual(len(self.site.posts), 1)
+
+    def test_edit_rejects_bad_author_even_if_readback_matches(self):
+        self.site.versions = [VERSION]
+        self.site.replies[EDIT] = dict(success=True, bot=dict(_id=BOT, user={"_id": OTHER}))
+        args = ("edit", BOT, "persistent", "on")
+        self.bot(*args)
+        for tail in (("--apply", OWNER), ("--reconcile",)):
+            with self.assertRaises(Uncertain):
+                self.bot(*args, *tail)
+        self.assertEqual(len(self.site.posts), 1)
+
     def test_create_repair_and_finish_without_resending_source(self):
         token = self.partial()
         self.file.unlink()

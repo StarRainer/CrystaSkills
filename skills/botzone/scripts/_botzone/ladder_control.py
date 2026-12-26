@@ -3,6 +3,7 @@
 import json
 
 from . import SITE, object_id, timestamp
+from .bot_receipt import receipt
 from .bots import check_listing, inventory
 from .forms import Rejected, post
 from .errors import error_info
@@ -146,7 +147,7 @@ def execute(args):
         phase = "submit"
         try:
             reply = post(client, "/mybots/rankbot", {"botid": args.bot_id})
-            if reply["bot"].get("_id", args.bot_id) != args.bot_id:
+            if receipt(reply, plan).get("receipt_conflict"):
                 save_state(pending, dict(plan, conflict=True), True)
                 raise Uncertain("回执与目标不符", status="conflict", error_code="TARGET_CONFLICT")
             if reply["bot"]["ranked"] is not desired:
