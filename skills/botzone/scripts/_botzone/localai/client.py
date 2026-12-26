@@ -6,12 +6,10 @@ from http.client import HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
 from .. import ID, SITE
+from ..errors import Problem
+from ..transport import RateLimited, incomplete, retry_after
 
 MAX_READ = 1024 * 1024
-
-
-class Cooldown(Exception):
-    """The platform explicitly declined this attempt and supplied a delay."""
 
 
 class TransportError(Exception):
@@ -84,11 +82,12 @@ class Client:
             self._conn.request("GET", self._prefix + action, headers={"Cache-Control": "no-cache", **headers})
             response = self._conn.getresponse()
             data = response.read(MAX_READ + 1)
-            if response.will_close or len(data) > MAX_READ:
+            if len(data) > MAX_READ or incomplete(response, data):
                 self.close()
-            if len(data) > MAX_READ:
-                raise TransportError("响应过大")
-            return response.status, data.decode("utf8").strip(), response.getheader("Retry-After")
+                raise TransportError("响应过大或不完整")
+            if response.will_close:
+                self.close()
+            return response.status, data.decode("utf8").strip(), retry_after(response.headers)
         except (OSError, HTTPException, UnicodeError, ValueError):
             self.close()
             if not started:
@@ -102,24 +101,32 @@ class Client:
         headers = {"X-Game": header(game)}
         headers.update({f"X-Player-{seat}": player for seat, player in enumerate(players)})
         self.close()
-        status, body, retry = self._request("runmatch", headers)
+        status, body, seconds = self._request("runmatch", headers)
         if status == 200 and re.fullmatch(ID, body):
             return body
-        delay = re.search(r"wait (?:for )?(?:another )?([0-9]+) seconds?", body, re.I)
-        if status in (403, 429) and (delay or (retry or "").isdigit()):
-            raise Cooldown(max(1, int(delay[1]) if delay else 0, int(retry) if (retry or "").isdigit() else 0))
+        delay = re.search(r"wait (?:for )?(?:another )?([0-9]{1,10}) seconds?", body, re.I)
+        if status == 429 or status == 403 and (delay or seconds is not None):
+            after = max(int(delay[1]) if delay else 0, seconds or 0) or None
+            raise RateLimited("平台限制开局频率，请暂停请求。", after=after, phase="create", http_status=status)
         if status in (401, 403):
-            raise PermissionError("LocalAI 拒绝开局，请核对账号权限及密钥配置，勿自动重试")
+            raise Problem("LocalAI 拒绝开局，请核对账号权限及密钥配置，勿自动重试",
+                          error_code="LOCALAI_ACCESS_DENIED", phase="create", http_status=status,
+                          next_command=["localai.py", "key", "check"])
         if 400 <= status < 500 and status != 408:
-            raise PermissionError(f"平台拒绝创建对局，HTTP {status}")
+            raise Problem(f"平台拒绝创建对局，HTTP {status}", error_code="REJECTED", phase="create",
+                          http_status=status)
         raise TransportError("创建结果不确定")
 
     def poll(self, mid, reply=None):
         if not re.fullmatch(ID, mid):
             raise ValueError("对局 ID 无效")
-        status, body, _ = self._request("localai", {} if reply is None else {"X-Match-" + mid: header(reply)})
+        status, body, retry = self._request("localai", {} if reply is None else {"X-Match-" + mid: header(reply)})
         if status in (401, 403):
-            raise PermissionError("LocalAI 拒绝访问，请核对账号权限及密钥配置，保留现有对局")
+            raise Problem("LocalAI 拒绝访问，请核对账号权限及密钥配置，保留原局，勿重开",
+                          error_code="LOCALAI_ACCESS_DENIED", phase="poll", http_status=status, match_id=mid,
+                          next_command=["localai.py", "key", "check"])
+        if status == 429:
+            raise RateLimited(after=retry, phase="poll", match_id=mid)
         if status >= 500 or status == 408:
             raise TransportError("暂时无法拉取本地 AI 请求")
         if status != 200:

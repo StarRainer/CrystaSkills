@@ -7,10 +7,11 @@ import time
 from contextlib import closing
 
 from .. import SITE
+from ..errors import Problem
 from ..catalog import select_game
 from ..versions import public_bot
 from .auth import play_credentials
-from .client import Client, Cooldown, RequestNotSent, TransportError
+from .client import Client, RequestNotSent, TransportError
 from .engine import Engine, executable
 
 MAX_POLLS_WITHOUT_PROGRESS = 6
@@ -120,12 +121,11 @@ async def relay(client, mid, engine, seat, count):
 async def run_match(client, name, path, protocol, seats, seat):
     try:
         mid = client.create(name, [p.get("version_id", "me") for p in seats])
-    except Cooldown as wait:
-        raise ValueError(f"平台限制开局频率，请至少等待 {wait.args[0]} 秒") from None
     except RequestNotSent:
-        raise ValueError("连接失败，开局请求未发送") from None
+        raise Problem("连接失败，开局请求未发送", error_code="CONNECTION_FAILED", phase="create") from None
     except TransportError:
-        raise ValueError("开局结果不确定，请先核对平台记录，勿重复开局") from None
+        raise Problem("开局结果不确定，请先核对平台记录，勿重复开局", error_code="WRITE_UNKNOWN",
+                      phase="create", status="pending") from None
     url = SITE + "/match/" + mid
     print(f"已创建对局 {url}，本机席位 {seat}", file=sys.stderr, flush=True)
     engine = Engine(path, name, protocol)

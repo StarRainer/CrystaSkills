@@ -16,10 +16,12 @@ TRANSIENT = {408, 502, 503, 504}
 
 
 class RateLimited(Problem):
-    def __init__(self, message="平台已限流（HTTP 429），请暂停请求。", *, after=None, phase="read"):
+    def __init__(self, message="平台已限流（HTTP 429），请暂停请求。", *, after=None, phase="read",
+                 http_status=429, **details):
         if after is not None:
             message += f"请至少等待 {after} 秒。"
-        super().__init__(message, error_code="RATE_LIMITED", phase=phase, retry_after=after, http_status=429)
+        super().__init__(message, error_code="RATE_LIMITED", phase=phase, retry_after=after,
+                         http_status=http_status, **details)
 
 
 def retry_after(headers):

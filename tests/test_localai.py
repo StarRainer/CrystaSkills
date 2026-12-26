@@ -1,16 +1,19 @@
 """Offline local AI protocol, single-match relay, and CLI checks."""
 
 import io
+import json
+from http.client import HTTPResponse
 import os
 from contextlib import redirect_stderr
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/botzone/scripts"))
 import localai as cli
-from _botzone import catalog, session
+from _botzone import RateLimited, catalog, run, session
+from _botzone.errors import Problem
 from _botzone.localai import auth as localai_auth, client as api, play
 
 ACCOUNT, GAME, BOT, COPY, MID = [char * 24 for char in "abcde"]
@@ -66,10 +69,18 @@ class ProtocolTests(unittest.TestCase):
     def test_cooldown_and_secret_redaction(self):
         marker = "mockOnly"
         cl = api.Client(ACCOUNT, marker)
-        with patch.object(cl, "_request", return_value=(403, "please wait for another 120 seconds.", "150")):
-            with self.assertRaises(api.Cooldown) as err:
+        with patch.object(cl, "_request", return_value=(403, "please wait for another 120 seconds.", 150)):
+            with self.assertRaises(RateLimited) as err:
                 cl.create("Amazons", ["me", COPY])
-            self.assertEqual(err.exception.args, (150,))
+            self.assertEqual(err.exception.details["retry_after"], 150)
+            self.assertEqual(err.exception.details["http_status"], 403)
+        with patch.object(cl, "_request", return_value=(429, marker, 25)) as request:
+            with self.assertRaises(RateLimited) as paused:
+                cl.poll(MID, MOVE)
+            self.assertEqual(paused.exception.details["match_id"], MID)
+            self.assertEqual(paused.exception.details["retry_after"], 25)
+            self.assertNotIn(marker, str(paused.exception))
+            request.assert_called_once()
         with patch.object(api, "HTTPSConnection", side_effect=OSError(marker)):
             with self.assertRaises(api.TransportError) as err:
                 cl.poll(MID)
@@ -96,9 +107,47 @@ class ProtocolTests(unittest.TestCase):
         for code in (401, 403):
             with patch.object(client, "_request", return_value=(code, "mockOnly", None)):
                 for call in (lambda: client.create("Amazons", ["me", COPY]), lambda: client.poll(MID)):
-                    with self.assertRaisesRegex(PermissionError, "密钥") as denied:
+                    with self.assertRaisesRegex(Problem, "密钥") as denied:
                         call()
                     self.assertNotIn("mockOnly", str(denied.exception))
+                    with redirect_stderr(io.StringIO()) as output:
+                        self.assertEqual(run(call), 1)
+                    info = json.loads(output.getvalue())
+                    self.assertEqual(info["error_code"], "LOCALAI_ACCESS_DENIED")
+                    self.assertEqual(info["http_status"], code)
+                    self.assertNotIn("mockOnly", output.getvalue())
+
+    def test_partial_http_results_never_finish_a_game_or_start_another(self):
+        full = f"0 1\n{MID} 0 2 2 10".encode()
+        for action, status, payload, declared in (
+                ("poll", 200, full[:-1], len(full)), ("poll", 206, full, len(full)),
+                ("create", 200, MID.encode(), len(MID) + 1), ("poll", 200, full, len(full))):
+            with self.subTest(action=action, status=status, size=len(payload)):
+                socket = Mock()
+                headers = f"HTTP/1.1 {status} OK\r\nContent-Length: {declared}\r\n\r\n".encode()
+                socket.makefile.return_value = io.BytesIO(headers + payload)
+                response = HTTPResponse(socket)
+                response.begin()
+                client = api.Client(ACCOUNT, "mockOnly")
+                conn = client._conn = Mock()
+                conn.getresponse.return_value = response
+                with patch.object(api, "HTTPSConnection", return_value=conn):
+                    if status == 200 and declared == len(payload):
+                        self.assertEqual(client.poll(MID), (None, (0, [2, 10])))
+                    else:
+                        with self.assertRaises(api.TransportError):
+                            if action == "create":
+                                client.create("Amazons", ["me", COPY])
+                            else:
+                                client.poll(MID, MOVE)
+                        self.assertIsNone(client._conn)
+                conn.request.assert_called_once()
+
+    def test_file_permission_errors_stay_local(self):
+        with redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(run(Mock(side_effect=PermissionError("private"))), 1)
+        self.assertEqual(json.loads(output.getvalue())["error_code"], "LOCAL_IO")
+        self.assertNotIn("private", output.getvalue())
 
 
 class CommandTests(unittest.TestCase):
@@ -318,7 +367,7 @@ class MatchTests(unittest.TestCase):
                 play.result(0, 2, final)
 
     def test_never_recreate_after_unknown_creation_or_cooldown(self):
-        self.client.create.side_effect = [api.RequestNotSent(), api.TransportError(), api.Cooldown(42)]
+        self.client.create.side_effect = [api.RequestNotSent(), api.TransportError(), RateLimited(after=42)]
         for message in ("未发送", "不确定", "42"):
             with self.assertRaisesRegex(ValueError, message):
                 self.match(BOT, "me")
