@@ -81,8 +81,11 @@ def check_install(project):
         if f"](references/{name}.md)" not in entry:
             raise ValueError(f"Missing route to {name}")
         script = installed / "scripts" / (name + ".py")
-        subprocess.run([sys.executable, "-I", "-B", str(script), "--help"], cwd=project,
-                       check=True, stdout=subprocess.DEVNULL, timeout=15)
+        help_text = subprocess.check_output(
+            [sys.executable, "-I", "-S", "-B", "-X", "utf8", str(script), "--help"],
+            cwd=project, encoding="utf8", timeout=15)
+        if "--help" not in help_text or not re.search(r"[一-鿿]", help_text):
+            raise ValueError(f"Missing Chinese help for {script}")
     before = {path: path.stat().st_mtime_ns for path in installed.rglob("*") if path.is_file()}
     subprocess.run(cmd, check=True, cwd=project)
     after = {path: path.stat().st_mtime_ns for path in installed.rglob("*") if path.is_file()}
@@ -99,4 +102,6 @@ if __name__ == "__main__":
                 raise ValueError(f"Duplicate display name {name}")
             names.add(name)
     with TemporaryDirectory() as tmp:
-        check_install(Path(tmp))
+        project = Path(tmp) / "棋局 Demo"
+        project.mkdir()
+        check_install(project)
