@@ -15,7 +15,11 @@
   Match the frontmatter name to the directory and update `agents/openai.yaml`
   when discovery metadata changes. Preserve the existing language of user-facing
   instructions. Write new code comments in English.
-- Support Python 3.9+ and keep Botzone runtime scripts standard-library only.
+- Target Python 3.12+ and keep Botzone runtime scripts standard-library only.
+  Use Python 3.12 for CI. Optimize for the current workflow during rapid iteration.
+  Remove superseded commands, migrations and compatibility shims. Keep the CLI
+  concise and update examples and tests with each change. Leave unrecognized
+  pending writes intact and stop for manual verification.
   Shared HTTP and catalog code belongs in `skills/botzone/scripts/_botzone/`.
   Include new Botzone resources and their dependencies in `install.py`.
 - Use anonymous HTTPS for public data. Do not expose session information,
@@ -31,7 +35,7 @@ Use Ruff 0.14.14 and PyYAML 6.0.3 for development checks. Run the following
 from the repository root and report any failures or skipped checks.
 
 ```sh
-ruff check --target-version py39 install.py skills tests .github/scripts
+ruff check --target-version py312 install.py skills tests .github/scripts
 python -m unittest discover -s tests -v
 python -m unittest discover -s .github/scripts
 python .github/scripts/check_skills.py

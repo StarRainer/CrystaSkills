@@ -49,8 +49,6 @@ def check_links(installed):
             continue
         seen.add(doc)
         content = doc.read_text(encoding="utf-8")
-        if "$botzone-" in content or ".agents/skills/botzone-" in content:
-            raise ValueError(f"Obsolete invocation in {doc}")
         for link in re.findall(r"\]\(([^)\s]+)\)", content):
             if link.startswith(("https://", "#")):
                 continue
@@ -71,10 +69,8 @@ def check_install(project):
     installed = skills / "botzone"
     if list(skills.rglob("SKILL.md")) != [installed / "SKILL.md"]:
         raise ValueError("Expected only the Botzone entry point")
-    if list(SKILLS.glob("botzone-*")) or (SKILLS / "_botzone").exists():
-        raise ValueError("Old Botzone directories remain in the source tree")
     for expected in BOTZONE.rglob("*"):
-        if expected.is_file() and expected.suffix in {".py", ".md", ".yaml", ".ps1"}:
+        if expected.is_file() and expected.suffix in {".py", ".md", ".yaml"}:
             actual = installed / expected.relative_to(BOTZONE)
             if actual.read_bytes() != expected.read_bytes():
                 raise ValueError(f"Incorrect installed file {actual}")

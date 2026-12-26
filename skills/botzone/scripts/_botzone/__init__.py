@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from urllib.parse import urlencode
@@ -10,6 +11,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .transport import PUBLIC_TIMEOUT, exchange
 from .transport import RateLimited as RateLimited
+
+if sys.version_info < (3, 12):
+    raise SystemExit("Botzone 需要 Python 3.12 或更高版本。")
 
 SITE = "https://www.botzone.org.cn"
 WIKI = "https://wiki.botzone.org.cn"

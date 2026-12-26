@@ -20,7 +20,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
       - name: Test the policy
-        run: python3 -m unittest discover -s .github/scripts
+        run: python -m unittest discover -s .github/scripts
       - name: Check branch, title, description, commits and files
-        run: python3 .github/scripts/check_pr.py
+        run: python .github/scripts/check_pr.py
