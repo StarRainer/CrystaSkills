@@ -8,7 +8,7 @@
 | --- | --- |
 | 登录与核对账号 | [账号会话](skills/botzone/references/auth.md) |
 | 查总榜与在榜版本、查可挑战名单和额度、单次或定时计分挑战、上榜退榜与最近天梯对局 | [天梯管理](skills/botzone/references/ladder.md) |
-| 查败局、超时，核验换色战绩，汇总旧积分记录 | [对局回放](skills/botzone/references/matches.md) |
+| 查公开对局、复盘逐手操作与超时、下载一局或多局 JSON | [对局数据](skills/botzone/references/matches.md) |
 | 管理本地 AI 密钥，用本机程序与一个或多个线上 Bot 对战一局 | [本机对战](skills/botzone/references/localai.md) |
 | 创建、修改和删除 Bot，发布新版本、核实提交、查设置、版本和源码 | [Bot 管理](skills/botzone/references/bot.md) |
 | 查容量、管理目录、上传下载、校验、复制、移动、重命名和删除 | [账号存储](skills/botzone/references/storage.md) |
@@ -35,7 +35,11 @@ python install.py --project ../my-project
 | 参加、退出或挑战需手填账号、版本与请求编号 | `join BOT_ID`、`leave BOT_ID` 或 `challenge BOT_ID TARGET` 先预览。执行用 `--apply ACCOUNT_ID`，上下榜另需 `--accept-score-reset` |
 | `challenge` 按请求编号回查 | `ladder.py challenge BOT_ID --reconcile`，使用原账号和本机记录 |
 | `ladder.py plan` | 查总榜相邻名次用 `status` 和 `board`，查实际可挑战名单用 `opponents`。取消自动选人清单导出 |
-| `ladder.py watch`、`ladder.py report 目录` | 不再自动采样。用 `matches.py report --ladder 目录` 读取已有记录 |
+| `ladder.py watch`、`ladder.py report 目录` | 停止采样，旧记录留给原项目分析 |
+| `matches.py list --game Amazons --limit 100` | `matches.py list game Amazons 100`，自动翻页 |
+| `matches.py list --bot BOT_ID --version 0` | `matches.py list bot BOT_ID --version 0`，只接受 Bot ID |
+| `matches.py replay MATCH_ID --turns --debug` | `matches.py detail MATCH_ID` 返回完整公开日志 |
+| `matches.py report` | 已移除。统计由助手完成，保存原始数据用 `matches.py download 本地目录 对局ID…` |
 
 发起挑战必须指定 `TARGET`，可填 `highest`、`lowest`、`above`、`below` 或对手 Bot ID。交互时未指定且未授权代选，助手会先问你。使用外部调度工具时，把目标和授权写入[定时任务指令](skills/botzone/references/ladder.md#创建和运行定时任务)。例如每天挑战可选对手中排名最高的选手，保存 `highest`，每次按最新名单选人。旧任务缺少目标时会跳过并报告。
 

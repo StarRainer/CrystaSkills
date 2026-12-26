@@ -1,12 +1,12 @@
 """Only the authenticated manual form can establish challenge eligibility."""
 
 import argparse
+import math
 import os
 
 from .bots import check_listing, inventory
 from . import SITE, object_id, timestamp
 from .catalog import select_game
-from .ladder import require_active
 from .leaderboard import status
 from .rankmatch import RankMatch
 from .writes import Once
@@ -40,6 +40,14 @@ def parse_choice(parser, args):
             parser.error("请提供对手 Bot ID 或 highest、lowest、above、below")
     if choice == "" or (args.opponent and args.opponent == args.bot_id):
         parser.error("请指定有效的其他 Bot 或策略")
+
+
+def require_active(info, version_id):
+    if (info["ranked"] is not True or info["disabled"] is not False or info["ranked_version"] != info["version"]
+            or type(info["rank"]) is not int or info["rank"] <= 0
+            or type(info["score"]) not in (int, float) or not math.isfinite(info["score"])
+            or info["ranked_version_id"] != info["version_id"] or (version_id and version_id != info["version_id"])):
+        raise ValueError("未上榜、版本禁用或天梯与指定版本不符，已停止")
 
 
 def target(client, args, listing=None, account=None):

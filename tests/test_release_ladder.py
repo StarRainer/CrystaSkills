@@ -1,10 +1,8 @@
-"""Offline end-to-end checks for version metadata and legacy ladder reports."""
+"""Offline end-to-end checks for version metadata and ladder replay verification."""
 
 import json
 import unittest
-from io import BytesIO, StringIO
-from pathlib import Path
-from tempfile import TemporaryDirectory
+from io import BytesIO
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -104,14 +102,14 @@ class PublicTests(unittest.TestCase):
     def test_conflicting_opponent_and_malformed_evidence(self):
         proof = replay()
         proof["players"][1]["player_id"] = VER
-        with patch.object(matchlist, "analyze", return_value=proof), patch.object(matchlist, "page"):
+        with patch.object(matchlist, "parse_replay", return_value=proof), patch.object(matchlist, "page"):
             with self.assertRaises(ValueError):
                 matchlist.verify_replay(row(), current())
         finish = dict(output=dict(command="finish", content={"0": 2, "1": 0}, display=dict(error="invalid")))
         html = 'playerNames = [{"name":"p","id":"broken"}, {"name":"q"}]\n_rawLogJSON = '
         with self.assertRaises(ValueError):
-            matchlist.analyze(html + json.dumps([{"0": "TLE"}, finish]), MID)
-        result = matchlist.analyze(html + json.dumps([{"0": {"verdict": "OK"}}, finish]), MID)
+            matchlist.parse_replay(html + json.dumps([{"0": "TLE"}, finish]), MID)
+        result = matchlist.parse_replay(html + json.dumps([{"0": {"verdict": "OK"}}, finish]), MID)
         self.assertTrue(result["malformed_identity"])
         self.assertTrue(result["judge_error"])
 
@@ -120,9 +118,9 @@ class PublicTests(unittest.TestCase):
             <span class="botname">Demo</span><span class="version">0</span><span class="score">1</span></div>"""
         html = f'<tr><td>today</td><td>Amazons</td><td>已完成</td><td>{player*2}<a href="/match/{MID}"></a></td></tr>'
         with patch.object(matches, "page", return_value=html):
-            info = cli(matches, "list", "--bot", BOT)
-            self.assertEqual(info["two_player_results"], [])
-            self.assertEqual(info["selfplay_count"], 1)
+            info = cli(matches, "list")
+            self.assertTrue(info["matches"][0]["selfplay"])
+            self.assertNotIn("two_player_results", info)
 
 
     def test_exact_neighbor_across_pages_uses_rank_even_on_a_tie(self):
@@ -142,68 +140,6 @@ class PublicTests(unittest.TestCase):
     def test_mismatched_replay_scores(self):
         bad = replay()
         bad["players"][0]["score"] = 1
-        with patch.object(matchlist, "page"), patch.object(matchlist, "analyze", return_value=bad):
+        with patch.object(matchlist, "page"), patch.object(matchlist, "parse_replay", return_value=bad):
             with self.assertRaises(ValueError):
                 matchlist.verify_replay(row(), current())
-
-
-class LegacyReportTests(unittest.TestCase):
-    def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / "ladder.jsonl"
-        self.args = ("report", "--ladder", self.path.parent)
-        self.game = dict(kind="unknown", seat=0, opponent=OTHER, result="win", match_id=MID,
-                         bot_id=BOT, version_id=VER, verdicts={"OK": 1}, opponent_verdicts={"OK": 2})
-        self.records = [
-            dict(schema=1, seq=1, sample=current(), games=[self.game], unverified={}),
-            dict(schema=1, seq=2, sample=current(score=1010, rank=1), games=[], unverified={})]
-
-    def save(self):
-        content = "".join(json.dumps(r) + "\n" for r in self.records).encode()
-        self.path.write_bytes(content)
-        return content
-
-    def test_offline_read_only_and_manual_classification(self):
-        self.game["opponent_verdicts"] = {"TLE": 1}
-        original = self.save()
-        with patch("_botzone.build_opener", side_effect=AssertionError("Unexpected network access")):
-            report = cli(matches, *self.args)
-            self.assertEqual((report["score_delta"], report["places_gained"]), (10, 1))
-            self.assertEqual(report["ranked"]["total"]["games"], 0)
-            self.assertEqual(report["by_kind"], {"unknown": 1})
-            report = cli(matches, *self.args, "--ranked-id", MID)
-            self.assertEqual(report["ranked"]["first"]["wins"], 1)
-            self.assertEqual(report["anomalies"], [MID])
-            report = cli(matches, *self.args, "--unranked-id", MID)
-            self.assertEqual(report["by_kind"], {"unranked": 1})
-            self.assertEqual(report["ranked"]["total"]["games"], 0)
-            for extra in (["--ranked-id", BOT], ["--ranked-id", MID, "--unranked-id", MID]):
-                with self.assertRaises(ValueError):
-                    cli(matches, *self.args, *extra)
-        self.assertEqual(self.path.read_bytes(), original)
-
-    def test_selfplay_and_malformed_evidence(self):
-        self.game.update(kind="selfplay")
-        self.save()
-        with self.assertRaises(ValueError):
-            cli(matches, *self.args, "--ranked-id", MID)
-        self.game.update(kind="unknown")
-        for change in (dict(seat=2), dict(result="victory"), dict(version_id=OTHER), dict(opponent=BOT)):
-            with self.subTest(change=change), patch.dict(self.game, change), self.assertRaises(ValueError):
-                self.save()
-                cli(matches, *self.args)
-        self.path.write_bytes(self.save().rstrip())
-        with self.assertRaises(ValueError):
-            cli(matches, *self.args)
-        self.records[1]["sample"] = current(version_id=OTHER, ranked_version_id=OTHER)
-        self.save()
-        with self.assertRaises(ValueError):
-            cli(matches, *self.args)
-
-    def test_reject_mixed_sources_and_options(self):
-        with patch("sys.stderr", StringIO()):
-            for options in (("--ids", MID, "--ranked-id", MID), ("--series", ".", "--unranked-id", MID),
-                            ("--ladder", ".", "--ids", MID), ("--ladder", ".", "--out", "new")):
-                with self.subTest(options=options), self.assertRaises(SystemExit):
-                    cli(matches, "report", *options)

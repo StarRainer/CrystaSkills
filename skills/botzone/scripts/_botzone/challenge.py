@@ -7,9 +7,8 @@ import time
 from . import ID, RateLimited, SITE, object_id, positive
 from . import ladder_control, manual
 from .forms import Rejected, post
-from .ladder_state import locked, records, save_preview
-from .matchlist import for_version, result_for, verify_replay
-from .series import append
+from .ladder_state import append, locked, records, save_preview
+from .matchlist import for_version, match_status, result_for, verify_replay
 from .session import Session, Uncertain
 from .writes import Once, write_options
 
@@ -57,10 +56,10 @@ def verify(client, args, record):
             return None
         if row.get("game_id", me["game_id"]) != me["game_id"]:
             raise ValueError("天梯对局与挑战游戏不符")
-        row.update(game=me["game"], status="已完成", selfplay=False)
+        row.update(game=me["game"], status="finished", selfplay=False)
     else:
         row = next((r for r in for_version(me, 1)["matches"] if r["match_id"] == mid), None)
-        if row is None or row["status"] not in ("已完成", "Finished", "Completed"):
+        if row is None or match_status(row["status"]) != "finished":
             return None
     players = row["players"]
     if len(players) != 2 or {p["bot_id"] for p in players} != {me["bot_id"], opponent["bot_id"]}:

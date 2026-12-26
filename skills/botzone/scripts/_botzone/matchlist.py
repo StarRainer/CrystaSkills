@@ -1,18 +1,26 @@
 """Public match rows and independent replay checks for two online Bots."""
 
 import re
-from collections import Counter
 from html.parser import HTMLParser
-from types import SimpleNamespace
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
-from . import ID, SITE, page, timestamp
-from .catalog import key, select_game
-from .replay import analyze
+from . import ID, SITE, RateLimited, page, timestamp
+from .catalog import key
+from .replay import parse_replay
 
 
 def score(text):
     return float(text) if re.fullmatch(r"-?\d+(?:\.\d+)?", text) else None
+
+
+def match_status(value):
+    """Keep stable public values separate from the platform's localized labels."""
+    label = (value or "").strip().casefold()
+    if label in ("已完成", "finished", "completed"):
+        return "finished"
+    if label in ("进行中", "running", "in progress"):
+        return "running"
+    return "unknown"
 
 
 class MatchTable(HTMLParser):
@@ -27,10 +35,10 @@ class MatchTable(HTMLParser):
         a = dict(attrs)
         href = a.get("href") or ""
         css = (a.get("class") or "").split()
-        if tag == "a" and href.startswith("/globalmatchlist?startid="):
-            m = re.match(rf"/globalmatchlist\?startid=({ID})(?:&|$)", href)
-            if m:
-                self.cursor = m[1]
+        if tag == "a" and href.startswith("/globalmatchlist?"):
+            values = parse_qs(href.partition("?")[2]).get("startid", [])
+            if len(values) == 1 and re.fullmatch(ID, values[0]):
+                self.cursor = values[0]
         if tag == "tr":
             if self.ladder and self.row is not None:
                 raise ValueError("天梯对局表结构异常")
@@ -44,8 +52,8 @@ class MatchTable(HTMLParser):
             self.cells.append("")
         if tag == "a" and re.fullmatch(rf"/match/{ID}", href):
             mid = href.split("/")[-1]
-            if self.ladder and self.row.get("match_id", mid) != mid:
-                raise ValueError("同一行有多个天梯对局链接")
+            if self.row.get("match_id", mid) != mid:
+                raise ValueError("同一行有多个对局链接")
             self.row["match_id"] = mid
         if tag == "div" and "matchresult" in css:
             self.player = {"name": "", "author": "", "score": "", "version": "", "bot_id": None}
@@ -109,7 +117,8 @@ class MatchTable(HTMLParser):
             self.row.update(date=self.cells[0].strip(), status=self.cells[2].strip(),
                             source=SITE + "/match/" + self.row["match_id"])
             if not self.ladder:
-                self.row["game"] = self.cells[1].strip()
+                raw = self.row["status"]
+                self.row.update(game=self.cells[1].strip(), raw_status=raw, status=match_status(raw))
             self.rows.append(self.row)
         self.row = self.player = self.field = None
 
@@ -121,72 +130,74 @@ def result_for(players, seat):
     return "win" if delta > 0 else "loss" if delta < 0 else "draw"
 
 
-def recent(args, reader=page, game=None):
-    if game is None and args.game:
-        game = select_game(args.game)
-    rows, urls, seen = [], [], set()
-    cursor = args.before
-    by_bot = {}
-    next_before = None
-    for _ in range(args.pages):
-        params = {}
-        if cursor:
-            params["startid"] = cursor
-        if game:
-            params["game"] = game["game_id"]
-        path = "/globalmatchlist" + ("?" + urlencode(params) if params else "")
-        table = MatchTable()
-        table.feed(reader(path))
-        table.close()
-        urls.append(SITE + path)
-        if not table.rows and not rows:
-            raise ValueError("该页无可识别的回放，无法确认比赛数据")
-        for row in table.rows:
-            if row["match_id"] in seen:
+def public_table(reader, before=None, game=None):
+    params = {}
+    if before:
+        params["startid"] = before
+    if game:
+        params["game"] = game["game_id"]
+    path = "/globalmatchlist" + ("?" + urlencode(params) if params else "")
+    table = MatchTable()
+    table.feed(reader(path))
+    table.close()
+    if table.row is not None or not table.rows:
+        raise ValueError("未识别公开对局列表，请检查页面是否可用")
+    return table, SITE + path
+
+
+def recent(count, reader, *, game=None, bot=None, version=None, before=None, pages=None):
+    """Page through public matches. A sparse Bot filter can resume from the last scanned page."""
+    rows, urls, seen, cursors = [], [], set(), set()
+    cursor = before
+    reason = warning = None
+    while True:
+        cursors.add(cursor)
+        try:
+            table, source = public_table(reader, cursor, game)
+        except (ValueError, OSError) as exc:
+            if not urls or count is None:
+                raise
+            reason = "rate_limited" if isinstance(exc, RateLimited) else "interrupted"
+            warning = str(exc)
+            break
+        urls.append(source)
+        for index, row in enumerate(table.rows):
+            mid = row["match_id"]
+            if mid == before or mid in seen:
                 continue
-            seen.add(row["match_id"])
+            seen.add(mid)
             if game and key(row["game"]) != key(game["game"]):
                 raise ValueError("返回的对局与请求的游戏不符")
-            selected = []
-            for player in row["players"]:
-                match = not args.bot or args.bot == player["bot_id"] or (
-                    not re.fullmatch(ID, args.bot) and key(args.bot) == key(player["name"]))
-                if match and (args.version is None or args.version == player["version"]):
-                    selected.append(player)
-            if not selected:
+            if bot and not any(p["bot_id"] == bot and (version is None or version == p["version"])
+                               for p in row["players"]):
                 continue
-            row["selfplay"] = len(row["players"]) == 2 and bool(row["players"][0]["bot_id"]) and (
-                row["players"][0]["bot_id"] == row["players"][1]["bot_id"])
-            row["ladder"] = "selfplay" if row["selfplay"] else "unknown"
+            players = row["players"]
+            row["selfplay"] = (len(players) == 2 and bool(players[0]["bot_id"])
+                               and players[0]["bot_id"] == players[1]["bot_id"])
             rows.append(row)
-            if args.bot and not row["selfplay"] and row["status"] in ("已完成", "Finished", "Completed"):
-                for p in selected:
-                    if p["version"] is None:
-                        continue
-                    result = result_for(row["players"], p["seat"])
-                    if result:
-                        label = (p["bot_id"], p["author"], p["name"], p["version"])
-                        by_bot.setdefault(label, Counter())[result] += 1
-            if len(rows) == args.limit:
-                next_before = row["match_id"]
+            if len(rows) == count:
+                # The page may contain more matches than requested. Resume at the last returned row.
+                cursor = mid if index + 1 < len(table.rows) or table.cursor else None
+                reason = "count"
                 break
-        if len(rows) == args.limit or not table.cursor or cursor == table.cursor:
+        if reason:
             break
         cursor = table.cursor
-    stats = [{"bot_id": i, "author": a, "name": b, "version": v,
-              "wins": c["win"], "draws": c["draw"], "losses": c["loss"]}
-             for (i, a, b, v), c in by_bot.items()]
-    return {"sources": urls, "fetched_at": timestamp(), "requested": args.limit,
-            "scanned": len(seen), "returned": len(rows), "matches": rows,
-            "next_before": next_before or table.cursor, "two_player_results": stats,
-            "scope": "public_non_selfplay", "selfplay_count": sum(r["selfplay"] for r in rows)}
+        if not cursor:
+            reason = "end"
+            break
+        if cursor in cursors:
+            cursor, reason = None, "repeated_cursor"
+            break
+        if pages is not None and len(urls) >= pages:
+            reason = "scan_limit"
+            break
+    return dict(sources=urls, fetched_at=timestamp(), requested=count, scanned=len(seen), returned=len(rows),
+                matches=rows, next_before=cursor, stop_reason=reason, warning=warning)
 
 
 def for_version(info, pages, before=None):
-    game = {k: info[k] for k in ("game_id", "game")}
-    args = SimpleNamespace(bot=info["bot_id"], version=info["version"], pages=pages, before=before,
-                           limit=10**9)
-    return recent(args, page, game)
+    return recent(None, page, game=info, bot=info["bot_id"], version=info["version"], before=before, pages=pages)
 
 
 def verify_replay(row, info):
@@ -194,11 +205,10 @@ def verify_replay(row, info):
     mid = row["match_id"]
     if not re.fullmatch(ID, mid) or row["game"] != info["game"]:
         raise ValueError("对局来源或游戏不符")
-    result = analyze(page("/match/" + mid), mid)
+    result = parse_replay(page("/match/" + mid), mid)
     if result.get("malformed_identity"):
         raise ValueError("回放提供了格式无效的选手 ID")
-    if len(row["players"]) != 2 or len(result["players"]) != 2 or row["status"] not in (
-            "已完成", "Finished", "Completed"):
+    if len(row["players"]) != 2 or len(result["players"]) != 2 or match_status(row["status"]) != "finished":
         raise ValueError("无法确认双人对局正常结束")
     found = []
     for seat, (expected, actual) in enumerate(zip(row["players"], result["players"])):

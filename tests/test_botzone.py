@@ -218,33 +218,3 @@ class BotQueries(unittest.TestCase):
         with patch.object(bots, "get", return_value=(b"some code", headers())):
             with self.assertRaises(ValueError):
                 bots.download(dict(open_source=True, bot_id=BOT), dict(version=2, version_id=MID), False)
-
-
-class MatchTests(unittest.TestCase):
-    def test_summary_without_debug(self):
-        turns = [{"output": {"command": "request"}},
-                 {"0": {"time": 89, "verdict": "OK", "debug": "arbitrary"},
-                  "1": {"verdict": "TLE"}},
-                 {"output": {"command": "finish", "content": {"0": 2, "1": 0}}}]
-        page = 'playerNames = [{"name":"a"},{"name":"b"}];\nvar _rawLogJSON = ' + json.dumps(json.dumps(turns))
-        result = matches.analyze(page, MID, True)
-        self.assertEqual(result["actions"], 2)
-        self.assertEqual(result["players"][0]["median_ms"], 89)
-        self.assertIsNone(result["players"][1]["median_ms"])
-        self.assertNotIn("debug", result["turns"][0])
-        self.assertEqual(matches.analyze(page, MID, debug=True)["turns"][0]["debug"], "arbitrary")
-        with self.assertRaises(ValueError):
-            matches.analyze(page.replace("finish", "request"), MID)
-
-    def test_player_matching(self):
-        html = f"""<tr><td>now</td><td>Ataxx</td><td>已完成</td><td>
-        <div class="matchresult botblock"><div class="score">2</div>
-        <a class="smallusername">foo</a><a class="botname">test <span class="version">0</span></a>
-        <a href="/game/ranklist/{GAME}/{BOT}"></a></div>
-        <div class="matchresult"><div class="score">0</div><a class="username">test</a></div>
-        </td><td><a href="/match/{MID}">Replay</a></td></tr>"""
-        with patch.object(matches, "page", return_value=html):
-            result = cli(matches, "list", "--bot", BOT, "--version", "0")
-            self.assertEqual(result["two_player_results"][0]["wins"], 1)
-            self.assertEqual(cli(matches, "list", "--bot", BOT, "--version", "1")["returned"], 0)
-        self.assertIsNone(matches.result_for([{"score": 1}] * 3, 0))
