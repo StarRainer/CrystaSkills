@@ -85,7 +85,18 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.target / "scripts/bot.py").is_file())
         install(self.project, False)
 
+    def test_keyboard_interrupt_rolls_back_both_migration_and_new_files(self):
+        self.split()
+        self.check_late_failure(KeyboardInterrupt())
+        self.assertTrue((self.skills / "botzone-deploy/custom.txt").is_file())
+        self.assertTrue((self.skills / "_botzone/catalog.py").is_file())
+
     def test_late_install_failure_restores_shared_modules_and_old_entry_points(self):
+        self.check_late_failure(PermissionError("locked"))
+        install(self.project, True)
+        self.assertTrue((self.target / "scripts/bot.py").is_file())
+
+    def check_late_failure(self, cause):
         old = ("scripts/_botzone/storage.py", "scripts/_botzone/publish.py", "SKILL.md", *RETIRED)
         for name in old:
             path = self.target / name
@@ -95,15 +106,13 @@ class InstallTests(unittest.TestCase):
 
         def interrupted(path, data):
             if path == self.target / "SKILL.md":
-                raise PermissionError("locked")
+                raise cause
             return original(path, data)
 
-        with patch.object(Path, "write_bytes", interrupted), self.assertRaises(PermissionError):
+        with patch.object(Path, "write_bytes", interrupted), self.assertRaises(type(cause)):
             install(self.project, True)
         files = {f.relative_to(self.target).as_posix(): f.read_bytes() for f in self.target.rglob("*") if f.is_file()}
         self.assertEqual(files, {name: name.encode() for name in old})
-        install(self.project, True)
-        self.assertTrue((self.target / "scripts/bot.py").is_file())
 
     def test_upgrade_loads_localai_package_over_old_flat_modules(self):
         scripts = self.target / "scripts"

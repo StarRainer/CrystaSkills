@@ -11,7 +11,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 BOTZONE = SKILLS / "botzone"
-COMMANDS = {"auth", "profile", "game", "ladder", "matches", "localai", "bot", "storage"}
 
 
 def validate(folder):
@@ -81,7 +80,8 @@ def check_install(project):
                 raise ValueError(f"Incorrect installed file {actual}")
     check_links(installed)
     entry = (installed / "SKILL.md").read_text(encoding="utf-8")
-    for name in sorted(COMMANDS):
+    for entry_point in sorted((BOTZONE / "scripts").glob("*.py")):
+        name = entry_point.stem
         if f"](references/{name}.md)" not in entry:
             raise ValueError(f"Missing route to {name}")
         script = installed / "scripts" / (name + ".py")

@@ -1,6 +1,7 @@
 """Install the standalone Botzone skill and preserve earlier split installations."""
 
 import argparse
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
@@ -56,25 +57,23 @@ def source_files():
     yield SOURCE / "SKILL.md"
 
 
-def replace_files(agents, plan):
-    """Keep previous shared modules usable if a later file fails to install."""
-    with TemporaryDirectory(dir=agents) as tmp:
-        changed = []
-        try:
-            for index, (dst, data) in enumerate(plan):
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                previous = Path(tmp) / str(index) if dst.exists() else None
-                if previous is not None:
-                    dst.rename(previous)
-                changed.append((dst, previous))
-                dst.write_bytes(data)
-        except (OSError, ValueError):
-            for dst, previous in reversed(changed):
-                if previous is None:
-                    dst.unlink(missing_ok=True)
-                else:
-                    previous.replace(dst)
-            raise
+def restore(saved, original):
+    # Register this before moving the original, including the interrupt window
+    # between a successful filesystem operation and the next Python statement.
+    if saved.exists():
+        saved.replace(original)
+
+
+def replace_files(tmp, plan, rollback):
+    for index, (dst, data) in enumerate(plan):
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists():
+            previous = tmp / str(index)
+            rollback.callback(restore, previous, dst)
+            dst.rename(previous)
+        else:
+            rollback.callback(dst.unlink, missing_ok=True)
+        dst.write_bytes(data)
 
 
 def install(project, update):
@@ -107,24 +106,21 @@ def install(project, update):
                 raise ValueError(f"{dst} differs. Review before rerunning with --update")
         plan.append((dst, data))
 
-    moved = []
-    try:
-        if old or retired:
-            backups.mkdir(exist_ok=True)
-            archive = local(Path(mkdtemp(prefix="bz-", dir=str(backups))))
-            print(f"Backing up previous Botzone files to {archive}")
-            for entry in old + retired:
-                saved = local(archive / entry.relative_to(skills))
-                saved.parent.mkdir(parents=True, exist_ok=True)
-                local(entry).rename(saved)
-                moved.append((saved, entry))
-        if plan:
-            agents.mkdir(exist_ok=True)
-            replace_files(agents, plan)
-    except (OSError, ValueError):
-        for saved, folder in reversed(moved):
-            saved.rename(folder)
-        raise
+    if old or retired or plan:
+        agents.mkdir(exist_ok=True)
+        # Roll back both migration and replacements before temporary copies disappear.
+        with TemporaryDirectory(dir=agents) as tmp, ExitStack() as rollback:
+            if old or retired:
+                backups.mkdir(exist_ok=True)
+                archive = local(Path(mkdtemp(prefix="bz-", dir=str(backups))))
+                print(f"Backing up previous Botzone files to {archive}")
+                for entry in old + retired:
+                    saved = local(archive / entry.relative_to(skills))
+                    saved.parent.mkdir(parents=True, exist_ok=True)
+                    rollback.callback(restore, saved, entry)
+                    local(entry).rename(saved)
+            replace_files(Path(tmp), plan, rollback)
+            rollback.pop_all()
     print(f"Updated {len(plan)} file(s).")
 
 
