@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from secrets import token_hex
 from contextlib import contextmanager
 
 from . import ID, timestamp
@@ -95,7 +96,9 @@ def save_preview(path, plan, previous):
             changed |= previous.get("opponent_version_id") != plan.get("opponent_version_id")
         if changed:
             raise ValueError("两次预览间版本或游戏已变化，原预览已失效，请核对后重新预览")
-    save_state(path, plan, False)
+    preview_id = "ladder-" + token_hex(12)
+    save_state(path, plan, False, preview_id=preview_id)
+    return preview_id
 
 
 @contextmanager
@@ -135,6 +138,8 @@ def locked(client, args):
             if (not state or state["pending"] or state["plan"]["bot_id"] != args.bot_id
                     or state["plan"]["action"] != args.action):
                 raise ValueError("请先预览同一账号、Bot 和操作")
+            if state.get("preview_id") != args.preview_id:
+                raise ValueError("天梯预览编号不匹配，请重新核对本次账号、版本和操作")
             original = state["plan"]
             # A preview is single-use, even if revalidation fails or the process exits.
             path.unlink()

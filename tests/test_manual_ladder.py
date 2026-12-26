@@ -17,7 +17,7 @@ from _botzone.session import AuthRequired, Uncertain
 ladder = skill("ladder")
 OWNER, HIGH, LOW, RIVAL, COPY = (c * 24 for c in "12345")
 SELECT = (BOT, "highest")
-APPLY = (*SELECT, "--wait", "1", "--apply", OWNER)
+APPLY = (*SELECT, "--wait", "1", "--apply", OWNER, "ladder-fixed")
 CHECK = (BOT, "--wait", "1", "--reconcile")
 LISTING = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Home</h4></a>'
 
@@ -115,6 +115,7 @@ class ManualCommands(unittest.TestCase):
         self.stub(ladder, "Session", return_value=self.client)
         self.stub(challenge, "Session", return_value=self.client)
         self.stub(ladder_state, "directory", return_value=self.base)
+        self.stub(ladder_state, "token_hex", return_value="fixed")
         self.stub(session, "location", return_value=self.base / "session")
         self.ranking = self.stub(manual, "status", side_effect=lambda bid: PLAYERS[bid].copy())
         self.real_recent = challenge.ladder_control.recent
@@ -195,7 +196,7 @@ class ManualCommands(unittest.TestCase):
 
     def test_bad_flags_and_repeated_options_stop_before_session(self):
         with patch("sys.stderr", io.StringIO()):
-            for args in [(*APPLY, "--apply", MID), (*APPLY, "--wait", "2"), (*APPLY, "--reconcile"),
+            for args in [(*APPLY, "--apply", MID, "ladder-fixed"), (*APPLY, "--wait", "2"), (*APPLY, "--reconcile"),
                          (*APPLY, "--request-id", "other"), (*SELECT, "--strategy", "lowest"),
                          (*SELECT, "--opponent", LOW), (*SELECT, "--apply"), (BOT, HIGH, LOW), (BOT, BOT)]:
                 with self.subTest(args=args), self.assertRaises(SystemExit):
@@ -203,15 +204,15 @@ class ManualCommands(unittest.TestCase):
             for args in [(BOT, "--game", "Amazons"), (BOT, "--preflight"), (BOT, "--version-id", VER)]:
                 with self.assertRaises(SystemExit):
                     cli(ladder, "opponents", *args)
-        for args in [(*SELECT, "--wait", "2"), (*SELECT, "--wait", "301", "--apply", OWNER)]:
+        for args in [(*SELECT, "--wait", "2"), (*SELECT, "--wait", "301", "--apply", OWNER, "ladder-fixed")]:
             with self.assertRaises(ValueError):
                 cli(ladder, "challenge", *args)
         challenge.Session.assert_not_called()
         self.post.assert_not_called()
 
     def test_challenge_requires_target_except_read_only_recovery(self):
-        for extras in [(), ("--apply", OWNER), ("--dry-run",), ("--wait", "5"), ("",), ("unknown",),
-                       ("highest", "--reconcile"), ("--reconcile", HIGH), ("--reconcile", "--apply", OWNER),
+        for extras in [(), ("--apply", OWNER, "ladder-fixed"), ("--dry-run",), ("--wait", "5"), ("",), ("unknown",),
+                       ("highest", "--reconcile"), ("--reconcile", HIGH), ("--reconcile", "--apply", OWNER, "ladder-fixed"),
                        ("--dry-run", "--reconcile")]:
             with self.subTest(extras=extras), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as e:
                 cli(ladder, "challenge", BOT, *extras)
@@ -234,7 +235,7 @@ class ManualCommands(unittest.TestCase):
     def test_preview_bound_to_account_bot_choice_and_both_versions(self):
         with self.assertRaises(ValueError):
             cli(ladder, "challenge", *APPLY)
-        for args in [(BOT, HIGH, "--apply", OWNER), (BOT, "highest", "--apply", MID), (LOW, "highest", "--apply", OWNER)]:
+        for args in [(BOT, HIGH, "--apply", OWNER, "ladder-fixed"), (BOT, "highest", "--apply", MID, "ladder-fixed"), (LOW, "highest", "--apply", OWNER, "ladder-fixed")]:
             cli(ladder, "challenge", *SELECT)
             with self.assertRaises(ValueError):
                 cli(ladder, "challenge", *args)
@@ -251,13 +252,13 @@ class ManualCommands(unittest.TestCase):
         cli(ladder, "challenge", BOT, "above")
         self.ranking.side_effect = [PLAYERS[BOT], PLAYERS[HIGH], dict(PLAYERS[BOT], ranked=False)]
         with self.assertRaises(ValueError):
-            cli(ladder, "challenge", BOT, "above", "--apply", OWNER)
+            cli(ladder, "challenge", BOT, "above", "--apply", OWNER, "ladder-fixed")
         self.post.assert_not_called()
 
     def test_withdrawn_between_selection_and_send(self):
         cli(ladder, "challenge", BOT, HIGH)
         self.client.html.side_effect = [self.roster, form(row(LOW))]
-        result = cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER)
+        result = cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER, "ladder-fixed")
         self.assertEqual(result["event"], "not_submitted")
         self.post.assert_not_called()
 
@@ -267,7 +268,7 @@ class ManualCommands(unittest.TestCase):
         self.assertEqual(first["selected"]["bot_id"], LOW)
         self.roster = form(row(LOW), row(HIGH))
         with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
-            cli(ladder, "challenge", BOT, "--apply", OWNER)
+            cli(ladder, "challenge", BOT, "--apply", OWNER, "ladder-fixed")
         for action in ("opponents", "challenge"):
             with self.subTest(action=action):
                 self.assertEqual(cli(ladder, action, *SELECT)["selected"]["bot_id"], HIGH)
@@ -402,7 +403,7 @@ class ManualCommands(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "预览已失效"):
                 cli(ladder, "challenge", BOT, HIGH)
             with self.assertRaises(ValueError):
-                cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER)
+                cli(ladder, "challenge", BOT, HIGH, "--apply", OWNER, "ladder-fixed")
         self.post.assert_not_called()
 
     def test_old_receipt_never_matches(self):

@@ -111,6 +111,8 @@ def confirm(client, path, state, html=None, *, repair=False):
             stop(path, state, "SETTINGS_MISMATCH", "Bot 和源码已核实，线上设置与计划不符",
                  status="partial", repairable=safe)
         return live
+    if state.get("repair_status") in ("sending", "submitted"):
+        state["repair_status"] = "verified"
     receipt = dict(facts(state), status="verified", compilation="unknown", runtime="unknown",
                    version=live["version"], sha256=plan["sha256"], bytes=plan["bytes"], dry_run=False,
                    settings={k: live[k] for k in SWITCHES}, verified_at=timestamp())

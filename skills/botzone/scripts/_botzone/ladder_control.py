@@ -20,7 +20,7 @@ def arguments(commands):
                                   description=label + ("，仅限当前账号" if action == "history" else "，默认预览，切换可能清零积分"))
         cmd.add_argument("bot_id", type=object_id, metavar="BOT_ID")
         if action != "history":
-            write_options(cmd, allow_dry_run=True)
+            write_options(cmd, allow_dry_run=True, bind=True)
             cmd.add_argument("--accept-score-reset", action="store_true", help="执行切换时确认接受积分可能被清零")
 
 
@@ -134,7 +134,7 @@ def execute(args):
         if args.apply and original != plan:
             raise ValueError("预览的目标、版本或状态已变化，停止切换，请重新预览")
         if not args.apply:
-            save_preview(path, plan, original)
+            result["preview_id"] = save_preview(path, plan, original)
         if not args.apply or not change:
             return dict(result, dry_run=not args.apply, change_required=change, changed=False, score_reset_risk=change)
         if not args.accept_score_reset:

@@ -31,7 +31,7 @@
 
 1. 核实旧 ID、设置、游戏、天梯和版本列表。使用 `bot.py export OLD_BOT_ID backups all --private` 导出本人闭源 Bot 的全部源码。备份目录应受保护且放在版本控制之外。逐个匹配版本 ID、文件、大小和摘要。若预期 11 个版本，必须全部核实，不能只看目录存在。失败时保留已下载内容，按缺失版本补齐。
 2. 用准备好的文件执行 `bot.py check Ataxx Demo rs simple player.rs --persistent`。检查 `complete=true`、`only_name_conflict=true` 且唯一占名 ID 就是旧 ID。其他问题先解决。同名何时释放以及能否编译均无法预先保证。
-3. **先上传并核实全部资源**。再用 `bot.py delete OLD_BOT_ID` 预览，比较版本数和版本 ID，版本有变化时重新备份。展示账号、旧 ID、游戏、名称、所有版本、开源和在榜状态及无法恢复的风险。暂停，单独询问是否删除。确认码不等于授权。不得自行退榜。
+3. **先上传并核实全部资源**。再用 `bot.py delete OLD_BOT_ID` 预览，将 `version_count` 和 `version_ids` 与备份逐版比对，版本有变化时重新备份。展示账号、旧 ID、游戏、名称、所有版本、开源和在榜状态及无法恢复的风险。暂停，单独询问是否删除。确认码不等于授权。不得自行退榜。
 4. 单独获准后用 `bot.py delete OLD_BOT_ID 确认码 --apply ACCOUNT_ID`。只有本人列表已移除、详情明确标记删除才能继续。超时仅用 `bot.py delete OLD_BOT_ID --reconcile`。
 5. 再次完整预检，确认 `ready_to_create=true`。按上文新建并核实。必须使用新回执的 Bot ID 和版本 ID，不能把旧 ID 带到后续步骤。运行设置异常时先完成[定向修复](troubleshooting.md)。
 
@@ -39,4 +39,4 @@
 
 先查 `ladder.py status NEW_BOT_ID`，将最新版本与发布回执比较。已有目标版本在榜则结束。旧版在榜、同游戏另一个 Bot 在榜或版本冲突时停下，不自动退榜再上榜。
 
-使用 `ladder.py join NEW_BOT_ID` 预览。核对新 ID 和版本，明确获得上榜授权及积分可能清零的风险确认，才可追加 `--apply ACCOUNT_ID --accept-score-reset`。结果未知只能用 `ladder.py join NEW_BOT_ID --reconcile`。最终确认 `ranked=true`、`latest_on_ladder=true`、`ranked_version_id` 与发布的 `version_id` 相同。详见[天梯管理](ladder.md)。
+使用 `ladder.py join NEW_BOT_ID` 预览。核对新 ID 和版本，明确获得上榜授权及积分可能清零的风险确认，才可追加 `--apply ACCOUNT_ID PREVIEW_ID --accept-score-reset`。结果未知只能用 `ladder.py join NEW_BOT_ID --reconcile`。最终确认 `ranked=true`、`latest_on_ladder=true`、`ranked_version_id` 与发布的 `version_id` 相同。详见[天梯管理](ladder.md)。

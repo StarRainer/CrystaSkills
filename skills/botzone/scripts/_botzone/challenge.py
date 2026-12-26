@@ -17,7 +17,7 @@ from .writes import Once, write_options
 def arguments(commands):
     cmd = commands.add_parser(
         "challenge", allow_abbrev=False, help="按指定对手或策略挑战一局，默认预览",
-        usage="%(prog)s BOT_ID TARGET [--apply ACCOUNT_ID] [--wait SECONDS]\n"
+        usage="%(prog)s BOT_ID TARGET [--apply ACCOUNT_ID PREVIEW_ID] [--wait SECONDS]\n"
               "       %(prog)s BOT_ID --reconcile [--wait SECONDS]",
         description="预览和提交必须指定 TARGET，没有默认策略。交互时未指定且未授权代选就先询问。定时执行按任务选人，缺失则停止并报告。"
                     "按策略执行会从最新名单重选，只同意某人请用对手 Bot ID 重新预览和执行。")
@@ -25,7 +25,7 @@ def arguments(commands):
     # Only recovery can omit the target. It must not select a new opponent.
     target = cmd.add_mutually_exclusive_group(required=True)
     manual.add_choice(target)
-    write_options(cmd, allow_dry_run=True, reconcile_group=target)
+    write_options(cmd, allow_dry_run=True, reconcile_group=target, bind=True)
     cmd.add_argument("--wait", type=positive, action=Once, metavar="SECONDS", help="执行或回查时等待秒数，默认 60，最多 300")
     return cmd
 
@@ -181,7 +181,7 @@ def execute(args):
                 plan = binding(args, result)
                 plan.update(request_id=secrets.token_hex(16), opponent_id=chosen["bot_id"],
                             opponent_version_id=chosen["version_id"])
-                save_preview(path, plan, original)
+                result["preview_id"] = save_preview(path, plan, original)
             return dict(result, account_id=account, kind="manual_challenge", dry_run=True,
                         submitted=False, ready=bool(chosen))
         if result.get("event") in ("uncertain", "submitted"):

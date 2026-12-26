@@ -48,6 +48,7 @@ def snapshot(html, bot_id, account):
     settings = {key: live[key] for key, _ in FIELDS.values()}
     return dict(account_id=account, bot_id=bot_id, name=live["name"], game=live["game"], game_id=live["game_id"],
                 version_id=live["version_id"], version_count=live["version"] + 1, ranked=live["ranked"],
+                 version_ids=[entry[0] for entry in live["history"]],
                 history_sha256=hashlib.sha256(json.dumps(live["history"]).encode()).hexdigest(),
                 latest_disabled=live["disabled"], language=live["latest_extension"], settings=settings)
 
@@ -122,6 +123,8 @@ def verify(client, plan, html=None):
             raise Uncertain("详情未能证实删除，请核实，勿重发")
         return dict(removed_from_list=True, deleted=True)
     actual = snapshot(html, plan["bot_id"], plan["account_id"])
+    if "version_ids" not in plan:  # Pending edits saved by older installations.
+        actual.pop("version_ids", None)
     expected = {k: plan[k] for k in actual}
     expected["settings"] = plan["after"]
     if actual != expected:

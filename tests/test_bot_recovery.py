@@ -54,6 +54,26 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.pending()[0]["operation_id"], token)
         return token
 
+    def test_private_exports_require_owner_and_complete_response(self):
+        self.site.versions = [VERSION]
+        for args in (("source", BOT, "0"), ("diff", BOT, "0", "0")):
+            with self.assertRaises(ValueError):
+                self.bot(*args, "--private")
+        dest = self.base / "backup"
+        with patch.object(self.site, "author", OTHER), self.assertRaises(ValueError):
+            self.bot("export", BOT, dest, "all", "--private")
+        self.assertFalse(dest.exists())
+
+        def truncated(req, **kwargs):
+            reply = self.site.open(req, **kwargs)
+            if "viewsrc" in req.full_url:
+                reply.headers["Content-Length"] = "10000"
+            return reply
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=truncated), self.assertRaises(ValueError):
+            self.bot("export", BOT, dest, "all", "--private")
+        self.assertFalse(list(dest.rglob("*.rs")))
+
     def test_create_repair_and_finish_without_resending_source(self):
         token = self.partial()
         self.file.unlink()
@@ -176,12 +196,29 @@ class Recovery(unittest.TestCase):
         self.assertTrue(self.bot("delete", BOT, "--reconcile")["deleted"])
         self.assertTrue(self.bot(*self.create)["ready_to_submit"])
 
+    def test_switch_requires_the_version_and_settings_actually_previewed(self):
+        self.site.versions = [VERSION]
+        first = cli(ladder_cli, "join", BOT)["preview_id"]
+        self.site.running = True
+        second = cli(ladder_cli, "join", BOT)["preview_id"]
+        self.assertNotEqual(first, second)
+        with self.assertRaises(ValueError):
+            cli(ladder_cli, "join", BOT, "--apply", OWNER, first, "--accept-score-reset")
+        self.site.versions.append(OTHER)
+        with self.assertRaises(ValueError):
+            cli(ladder_cli, "join", BOT)
+        third = cli(ladder_cli, "join", BOT)["preview_id"]
+        self.assertNotEqual(second, third)
+        with self.assertRaises(ValueError):
+            cli(ladder_cli, "join", BOT, "--apply", OWNER, second, "--accept-score-reset")
+        self.assertFalse(self.site.posts)
+
     def test_unresolved_switch_blocks_management_and_retains_conflicting_id(self):
         self.site.versions = [VERSION]
         self.site.replies["/mybots/rankbot"] = dict(success=True, bot=dict(_id=OTHER, ranked=True))
-        cli(ladder_cli, "join", BOT)
+        token = cli(ladder_cli, "join", BOT)["preview_id"]
         with self.assertRaises(Uncertain):
-            cli(ladder_cli, "join", BOT, "--apply", OWNER, "--accept-score-reset")
+            cli(ladder_cli, "join", BOT, "--apply", OWNER, token, "--accept-score-reset")
         for args in (("delete", BOT), ("edit", BOT, "persistent", "on"), ("publish", BOT, self.file)):
             with self.assertRaises(Uncertain):
                 self.bot(*args)

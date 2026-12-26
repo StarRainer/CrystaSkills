@@ -14,7 +14,7 @@ from _botzone.session import Uncertain
 
 ladder = skill("ladder")
 ITEM = f'<a class="botlistitem" data-gameid="{GAME}" data-botid="{BOT}"><h4>Demo</h4></a>'
-APPLY = ("--apply", MID, "--accept-score-reset")
+APPLY = ("--apply", MID, "ladder-fixed", "--accept-score-reset")
 
 
 def live(ranked, **changes):
@@ -35,6 +35,9 @@ class LadderControl(unittest.TestCase):
         ctx = patch.object(ladder_state, "directory", return_value=self.base)
         ctx.start()
         self.addCleanup(ctx.stop)
+        token = patch.object(ladder_state, "token_hex", return_value="fixed")
+        token.start()
+        self.addCleanup(token.stop)
         self.client = Mock()
         self.client.require.return_value = ITEM
         self.client.html.return_value = ITEM
@@ -59,20 +62,20 @@ class LadderControl(unittest.TestCase):
         for action, ranked in (("join", True), ("leave", False)):
             self.status.return_value = live(ranked)
             self.assertFalse(cli(ladder, action, BOT)["change_required"])
-            self.assertFalse(cli(ladder, action, BOT, "--apply", MID)["changed"])
+            self.assertFalse(cli(ladder, action, BOT, "--apply", MID, "ladder-fixed")["changed"])
             self.status.return_value = live(not ranked)
             preview = cli(ladder, action, BOT)
             self.assertEqual(preview["account_id"], MID)
             self.assertTrue(preview["score_reset_risk"] and preview["dry_run"])
             with self.assertRaisesRegex(ValueError, "accept-score-reset"):
-                cli(ladder, action, BOT, "--apply", MID)
+                cli(ladder, action, BOT, "--apply", MID, "ladder-fixed")
         self.client.fetch.assert_not_called()
 
     def test_no_preview_wrong_operation_or_wrong_account(self):
         with self.assertRaises(ValueError):
             cli(ladder, "join", BOT, *APPLY)
         cli(ladder, "join", BOT)
-        for args in (("leave", BOT, *APPLY), ("join", BOT, "--apply", GAME, "--accept-score-reset"),
+        for args in (("leave", BOT, *APPLY), ("join", BOT, "--apply", GAME, "ladder-fixed", "--accept-score-reset"),
                      ("join", BOT, "--accept-score-reset"), ("join", GAME, *APPLY)):
             with self.assertRaises(ValueError):
                 cli(ladder, *args)

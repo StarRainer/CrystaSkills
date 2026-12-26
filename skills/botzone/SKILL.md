@@ -28,7 +28,7 @@ description: "Botzone 登录、查个人资料、修改昵称和头像、查询�
 - “打天梯”先用 `ladder.py opponents` 读取本人当前可挑战名单。仅询问或未明确要开局时列出候选和额度即止。不能从总榜推断资格。
 - 明确要打一次计分赛时，`challenge BOT_ID TARGET` 必须指定策略或对手。未指定且未授权代选时，先查可选名单和额度，有可选对手且有余量就主动询问用户如何选人，等回复后再预览。不得默认选最高排名。
 - 创建定时挑战前问清缺失的策略或固定对手，把账号、游戏、本人 Bot、目标、次数和授权写进任务。无人值守时直接按任务配置执行，不再询问。缺配置、无授权或条件不满足时停止并报告。详见[天梯管理](references/ladder.md)。
-- `join`、`leave` 和 `challenge` 默认预览。脚本自动核验版本，获准后才追加 `--apply ACCOUNT_ID`，上下榜还需明确接受积分清零风险。提交中断仅用原操作和 Bot ID 加 `--reconcile` 回查。本人近期天梯赛果用 `history`。
+- `join`、`leave` 和 `challenge` 默认预览。脚本自动核验版本，获准后才追加 `--apply ACCOUNT_ID PREVIEW_ID`，上下榜还需明确接受积分清零风险。提交中断仅用原操作和 Bot ID 加 `--reconcile` 回查。本人近期天梯赛果用 `history`。
 - `matches.py list` 查公开记录，`detail MATCH_ID` 取单局完整公开日志。统计由助手按用户要求计算。仅当用户要求保存对局时才用 `download 本地目录 对局ID…`。下载失败时也要读取 JSON，分别报告已保存、已校验跳过、失败和未尝试的对局。
 - 本地 AI 可通过脚本登录会话自动获取密钥。`localai.py key status` 只查本机配置。多账号或指定账号对战前用 `localai.py key check` 核对登录账号、对战账号和密钥来源。账号冲突就停，不自动改环境或清除密钥。不要在聊天中索取密钥。
 - `localai.py play` 会实际开一局。核对游戏、程序、`simple` 或 `json`，最后按席位列玩家，仅一个 `me`。只问方案时展示命令即止。赛果凭 ID 查回放。

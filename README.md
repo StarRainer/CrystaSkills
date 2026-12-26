@@ -19,7 +19,7 @@
 
 ## 安装与升级
 
-**发布命令兼容性变更**　`bot.py create`、`publish`、`repair` 的执行参数为 `--apply ACCOUNT_ID PREVIEW_ID`。旧版只有账号的执行命令需要重新预览。若提交可能已经发出，先用 `bot.py pending` 和 `--reconcile` 核实，不能重新提交。其他模块保持各自的确认方式。
+**执行参数兼容性变更**　`bot.py create`、`publish`、`repair` 以及 `ladder.py join`、`leave`、`challenge` 的执行参数为 `--apply ACCOUNT_ID PREVIEW_ID`。旧版只有账号的执行命令需要重新预览。若提交可能已经发出，先用 `bot.py pending` 和 `--reconcile` 核实，不能重新提交。其他模块保持各自的确认方式。
 
 使用 Python 3.9+，运行脚本只需标准库。各项目自行合并源码、编译和测试。创建和更新 Bot 直接使用单个源码文件。模型等资源交给存储模块单独管理。从本仓库根目录执行以下命令。
 
@@ -38,7 +38,7 @@ python install.py --project ../my-project
 | `ranking.py --bot-id BOT_ID`、`ladder.py verify BOT_ID --version-id VERSION_ID` | `ladder.py status BOT_ID`，查看最新版是否在榜用 `latest_on_ladder` |
 | `doctor.py BOT_ID` | 挑战预览自动检查会话、参赛版本、待核实记录与资格 |
 | `opponents BOT_ID --strategy highest` | `ladder.py opponents BOT_ID highest`，点名时把策略换成对手 ID |
-| 参加、退出或挑战需手填账号、版本与请求编号 | `join BOT_ID`、`leave BOT_ID` 或 `challenge BOT_ID TARGET` 先预览。执行用 `--apply ACCOUNT_ID`，上下榜另需 `--accept-score-reset` |
+| 参加、退出或挑战需手填账号、版本与请求编号 | `join BOT_ID`、`leave BOT_ID` 或 `challenge BOT_ID TARGET` 先预览。执行用 `--apply ACCOUNT_ID PREVIEW_ID`，上下榜另需 `--accept-score-reset` |
 | `challenge` 按请求编号回查 | `ladder.py challenge BOT_ID --reconcile`，使用原账号和本机记录 |
 | `ladder.py plan` | 查总榜相邻名次用 `status` 和 `board`，查实际可挑战名单用 `opponents`。取消自动选人清单导出 |
 | `ladder.py watch`、`ladder.py report 目录` | 停止采样，旧记录留给原项目分析 |
