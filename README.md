@@ -6,6 +6,8 @@
 
 | 任务 | 指南 |
 | --- | --- |
+| 上传资源、替换 Bot、发版后上榜 | [发布与替换流程](skills/botzone/references/workflows.md) |
+| 提交中断、运行设置未生效、待确认操作 | [异常恢复](skills/botzone/references/troubleshooting.md) |
 | 登录与核对账号 | [账号会话](skills/botzone/references/auth.md) |
 | 查个人主页，修改本人昵称和头像 | [个人资料](skills/botzone/references/profile.md) |
 | 查游戏列表、玩家人数、规则、交互协议、样例程序和裁判代码 | [游戏资料](skills/botzone/references/game.md) |
@@ -16,6 +18,8 @@
 | 查容量、管理目录、上传下载、校验、复制、移动、重命名和删除 | [账号存储](skills/botzone/references/storage.md) |
 
 ## 安装与升级
+
+**发布命令兼容性变更**　`bot.py create`、`publish`、`repair` 的执行参数为 `--apply ACCOUNT_ID PREVIEW_ID`。旧版只有账号的执行命令需要重新预览。若提交可能已经发出，先用 `bot.py pending` 和 `--reconcile` 核实，不能重新提交。其他模块保持各自的确认方式。
 
 使用 Python 3.9+，运行脚本只需标准库。各项目自行合并源码、编译和测试。创建和更新 Bot 直接使用单个源码文件。模型等资源交给存储模块单独管理。从本仓库根目录执行以下命令。
 

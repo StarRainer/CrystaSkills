@@ -190,6 +190,32 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.pending()[0]["status"], "conflict")
         self.assertEqual(len(self.site.posts), 1)
 
+    def test_check_reports_all_conditions_before_deleting(self):
+        self.site.versions = [VERSION]
+        code = self.bot("delete", BOT)["confirmation"]
+        check = self.bot("check", *self.create[1:])
+        self.assertTrue(check["complete"] and check["only_name_conflict"] and check["supports_simple_io"])
+        self.assertEqual(check["conflicts"], [BOT])
+        self.assertEqual(check["blockers"], ["name_available"])
+        self.assertEqual(check["language_ids"], ["cpp17", "rs"])
+        self.assertTrue(check["controls"]["persistent"])
+        self.assertFalse(check["ready_to_create"] or check["ready_to_submit"])
+        self.assertNotIn("preview_id", check)
+        self.assertFalse(self.bot("check", "Ataxx", "New")["complete"])
+        bad = self.bot("check", "Ataxx", "Demo", "xx", "json", self.base / "missing")
+        self.assertEqual(set(bad["blockers"]), {"language", "name_available", "source"})
+        self.assertFalse(self.site.posts)
+        self.assertTrue(self.bot("delete", BOT, code, "--apply", OWNER)["deleted"])
+        self.assertTrue(self.bot("check", *self.create[1:])["ready_to_create"])
+        self.assertFalse(self.pending())
+
+    def test_check_detects_pending_and_never_authorizes_a_submission(self):
+        self.partial()
+        result = self.bot("check", *self.create[1:])
+        self.assertFalse(result["only_name_conflict"])
+        self.assertIn("no_pending", result["blockers"])
+        self.assertIn("protocol", self.bot("check", "Other", "Test", "rs", "simple", self.file)["blockers"])
+
     def test_other_game_and_account_are_isolated(self):
         self.partial()
         self.assertTrue(self.bot("create", "Other", "Demo", "rs", "json", self.file)["ready_to_submit"])

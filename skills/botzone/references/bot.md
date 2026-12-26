@@ -45,6 +45,15 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py edit BOT_ID visibility publ
 python -X utf8 .agents/skills/botzone/scripts/bot.py delete BOT_ID --reconcile
 ```
 
+## 删除前检查创建条件
+
+```sh
+python -X utf8 .agents/skills/botzone/scripts/bot.py check Ataxx Demo
+python -X utf8 .agents/skills/botzone/scripts/bot.py check Ataxx Demo rs simple player.rs --persistent
+```
+
+短命令返回游戏、`language_ids`、`supports_simple_io`、`controls`、同名 `conflicts` 和关联待确认情况。完整命令还检查源码、协议、设置和编译器编号。读取 `checks` 与 `blockers`，未检查项为 null。`complete=true` 且 `only_name_conflict=true` 时仅有一个同名占用，仍须核对占用 ID、完整备份和资源。见[同名重建](workflows.md)。只检查可见条件，不提交、不保存预览，也不保证名称释放、编译成功或最终创建成功。`ready_to_create=true` 时仍需另行预览。
+
 ## 创建 Bot 或更新版本
 
 用户或项目负责把源码合成一个文件、编译和测试。仅接受已准备好的单个 UTF-8 源码文件（最多 4 MiB）。缺少文件就说明缺什么，只问方案时展示命令即可。不要运行外部代码或读取构建指令。需要模型等资源时单独用[账号存储](storage.md)上传和核验，确认程序引用的路径与账号一致。发布不会上传或检查资源。
@@ -63,6 +72,8 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py publish BOT_ID player.cpp
 
 ## 提交中断
 
+不清楚原参数时先看[异常恢复](troubleshooting.md)。
+
 仅在原账号、原电脑和同一用户环境里回查。保留原来的创建或更新参数，去掉 `--apply ACCOUNT_ID PREVIEW_ID`，加 `--reconcile`。只查目标，不会重传。回查只使用原提交的指纹，不读取源文件。即使文件已移动或删除，照填原路径即可。
 
 ```sh
@@ -80,7 +91,7 @@ python -X utf8 .agents/skills/botzone/scripts/bot.py repair OPERATION_ID --recon
 python -X utf8 .agents/skills/botzone/scripts/bot.py repair OPERATION_ID
 ```
 
-`pending` 仅列当前账号的本机记录。`repair 操作编号 --reconcile` 按原计划只读回查创建或发布。只有创建已经确认账号、Bot、版本、源码且仅运行设置不一致时，才用 `repair 操作编号` 预览。核对两项差异及全部版本的影响。提交会保留开源勾选时须单独取得公开授权。获准后追加 `--apply ACCOUNT_ID PREVIEW_ID`。只提交设置并复核原创建，不再提交源码。中断时只回查，绝不重新创建或清空记录。
+`pending` 仅列当前账号的本机记录。`repair 操作编号 --reconcile` 按原计划只读回查创建或发布。修复执行前须展示本次 `preview_id` 对应的设置差异。只有创建已经确认账号、Bot、版本、源码且仅运行设置不一致时，才用 `repair 操作编号` 预览。核对两项差异及全部版本的影响。提交会保留开源勾选时须单独取得公开授权。获准后追加 `--apply ACCOUNT_ID PREVIEW_ID`。只提交设置并复核原创建，不再提交源码。中断时只回查，绝不重新创建或清空记录。
 
 ## 查看、比较和导出源码
 

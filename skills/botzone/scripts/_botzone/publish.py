@@ -9,12 +9,14 @@ from . import ID, object_id, session
 from .bots import check_listing, inventory
 from .forms import BOT_SWITCHES, Rejected, bot_switches, multipart, result, verify_switch
 from .bot_forms import CreateForm, matching
-from .bot_write import check_target, locked_target, pending
-from .writes import persist, save_state, write_options
+from .bot_write import check_ladder, check_target, locked_target, pending
+from .session import Uncertain
+from .writes import bot_directory, ensure_available, exclusive, persist, save_state, write_options
 from . import bot_recovery
 from .versions import public_bot
 
 LIMIT = 4 * 1024 * 1024
+REQUIRED = {"id", "name", "game", "source", "code", "description", "extension", *BOT_SWITCHES}
 
 
 def arguments(sub):
@@ -33,6 +35,15 @@ def arguments(sub):
         command.add_argument("--description", help="新建默认使用游戏名，更新默认保留原简介")
         command.add_argument("--public", action="store_true", help="明确授权公开源码。更新不会更改可见性")
         write_options(command, bind=True)
+    check = sub.add_parser("check", help="只读检查创建条件，包括已占用的名称", allow_abbrev=False)
+    check.add_argument("game", help="平台创建表单中的游戏名")
+    check.add_argument("name", help="拟使用的 Bot 名称")
+    check.add_argument("language", nargs="?", help="可与交互方式和源码一起填入，检查完整计划")
+    check.add_argument("protocol", nargs="?", choices=("simple", "json"))
+    check.add_argument("source", nargs="?", type=Path)
+    check.add_argument("--description")
+    check.add_argument("--persistent", action="store_true")
+    check.add_argument("--public", action="store_true", help="仅检查开源计划，不提交")
     sub.add_parser("pending", help="查看当前账号待核实的 Bot 与天梯操作")
     repair = sub.add_parser("repair", allow_abbrev=False, help="核实原提交或修复已确认的创建运行设置差异")
     repair.add_argument("operation_id", help="bot.py pending 返回的 operation_id")
@@ -49,27 +60,84 @@ def read_source(path):
     return data
 
 
+def create_checks(form, bots, args):
+    rows = form.games.get(args.game.strip().casefold(), [])
+    game_id, simple = rows[0] if len(rows) == 1 else (None, None)
+    name = args.name.strip()
+    conflicts = matching(bots, game_id, name) if game_id else []
+    switches = {}
+    for key, label in BOT_SWITCHES.items():
+        try:
+            verify_switch(key, form.switches.get(key, {}))
+            switches[label] = True
+        except ValueError:
+            switches[label] = False
+    compilers = sorted(c for c in form.compilers if re.fullmatch(r"[a-zA-Z0-9_+-]{1,16}", c))
+    description = (args.description if args.description is not None else args.game).strip()
+    checks = dict(form=REQUIRED <= form.fields and not form.unavailable, game=bool(game_id),
+                  name_length=3 <= len(name) <= 18, name_available=not conflicts if game_id else None,
+                  description=1 <= len(description) <= 100, switches=all(switches.values()),
+                  language=args.language in compilers if args.language else None,
+                  protocol=(args.protocol != "simple" or simple is True) if args.protocol else None)
+    return dict(game_id=game_id, language_ids=compilers, supports_simple_io=simple,
+                controls=switches, conflicts=conflicts, checks=checks)
+
+
+def preflight(client, args):
+    """Report independent blockers, including those hidden by an existing name."""
+    html = client.html("/mybots")
+    account = client.identity(html)["account_id"]
+    form = CreateForm()
+    form.feed(html)
+    form.close()
+    result = create_checks(form, inventory(html), args)
+    checks = result["checks"]
+    checks["account"] = True
+    game_id, name = result["game_id"], args.name.strip()
+    folder = bot_directory(account)
+    checks["no_pending"] = None
+    if game_id:
+        with exclusive(folder):
+            try:
+                ensure_available(folder, account, None, game_id, name)
+                for bot_id in result["conflicts"]:
+                    ensure_available(folder, account, bot_id, game_id, name)
+                    check_ladder(account, bot_id)
+                checks["no_pending"] = True
+            except Uncertain:
+                checks["no_pending"] = False
+    checks["source"] = None
+    if args.source is not None:
+        try:
+            source = read_source(args.source)
+        except (OSError, ValueError):
+            checks["source"] = False
+        else:
+            result.update(bytes=len(source), sha256=hashlib.sha256(source).hexdigest())
+            checks["source"] = True
+    blockers = [key for key, ok in checks.items() if ok is False]
+    complete = args.source is not None and all(value is not None for value in checks.values())
+    return dict(result, action="check", account_id=account, game=args.game.strip(), name=name, dry_run=True,
+                language=args.language, protocol=args.protocol, persistent=args.persistent, open_source=args.public,
+                blockers=blockers, complete=complete, ready_to_create=complete and not blockers,
+                only_name_conflict=complete and blockers == ["name_available"] and len(result["conflicts"]) == 1,
+                ready_to_submit=False)
+
+
 def target(html, args, account, source):
     form = CreateForm()
     form.feed(html)
     form.close()
-    required = {"id", "name", "game", "source", "code", "description", "extension",
-                "simpleio", "enable_keep_running", "opensource"}
-    if not required <= form.fields:
+    if not REQUIRED <= form.fields:
         raise ValueError("无法识别 Bot 提交表单")
     bots = inventory(html)
     if args.action == "create":
-        for name in BOT_SWITCHES:
-            verify_switch(name, form.switches.get(name, {}))
-        rows = form.games.get(args.game.strip().casefold(), [])
-        if len(rows) != 1:
-            raise ValueError("无法唯一识别游戏，请核对平台游戏名")
-        game_id, simple = rows[0]
+        report = create_checks(form, bots, args)
+        if not all(report["checks"].values()):
+            reasons = "、".join(key for key, ok in report["checks"].items() if not ok)
+            raise ValueError(f"创建条件未通过（{reasons}），请用 bot.py check 查看")
+        game_id = report["game_id"]
         game, name = args.game.strip(), args.name.strip()
-        if not 3 <= len(name) <= 18 or matching(bots, game_id, name):
-            raise ValueError("Bot 名称应为 3 至 18 个字符，且同一游戏下不能重名")
-        if args.protocol == "simple" and not simple:
-            raise ValueError("此游戏不支持简单交互")
         plan = dict(bot_id=None, game=game, game_id=game_id, name=name, language=args.language,
                     simple_io=args.protocol == "simple", persistent=args.persistent, open_source=args.public,
                     base_version_id=None, expected_version=0, description=game)
@@ -146,6 +214,10 @@ def reconcile(args, client, path, state, html):
 
 
 def execute(args):
+    if args.action == "check":
+        if (args.language is not None or args.protocol is not None) and args.source is None:
+            raise ValueError("完整检查请同时提供语言、交互方式和源码文件")
+        return preflight(session.Session(), args)
     if args.action == "pending":
         return pending(session.Session())
     source = None if args.reconcile or args.action == "repair" else read_source(args.source)

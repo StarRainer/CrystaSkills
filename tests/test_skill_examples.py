@@ -56,7 +56,7 @@ class SkillExamples(unittest.TestCase):
     def test_bot_examples_use_single_sources_and_never_apply(self):
         commands = self.commands["bot.py"]
         self.assertEqual({a.action for a in commands},
-                         {"create", "publish", "pending", "repair", "edit", "delete", "list", "info",
+                         {"create", "publish", "check", "pending", "repair", "edit", "delete", "list", "info",
                           "versions", "source", "diff", "export"})
         self.assertEqual({a.field for a in commands if a.action == "edit"},
                          {"description", "persistent", "protocol", "visibility"})

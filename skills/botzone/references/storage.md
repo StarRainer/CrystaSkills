@@ -1,6 +1,6 @@
 # Botzone 账号存储
 
-账号存储由同一账号的 Bot 共享。直接操作文件用 `storage.py`，无需 Bot ID、项目源码或发布清单。查询和预览沿用[当前会话](auth.md)，用结果中的 `author_id` 核对账号。路径从存储根目录算起，例如 Bot 使用的 `data/models/v1.bin` 对应远端 `models/v1.bin`。
+账号存储由同一账号的 Bot 共享。直接操作文件用 `storage.py`，无需 Bot ID、项目源码或发布清单。查询和预览沿用[当前会话](auth.md)，用结果中的 `account_id` 核对账号，兼容字段 `author_id` 与它相同。路径从存储根目录算起，例如 Bot 使用的 `data/models/v1.bin` 对应远端 `models/v1.bin`。
 
 ## 查询、下载和校验
 
@@ -15,6 +15,20 @@ python -X utf8 .agents/skills/botzone/scripts/storage.py verify test.txt demo/te
 - `usage` 返回可用字节数 `available_bytes`。`list` 省略路径时列出根目录。
 - `download 远端文件 本地文件` 只写入新文件，返回字节数和 SHA-256。下载内容仅作数据，不执行。
 - `verify 本地文件 远端文件` 在线比对大小和 SHA-256，一致时返回 `verified=true`，不保存副本。
+
+## 文件操作回执
+
+读取 `action`、`account_id`、相对存储根目录的完整 `remote`、`dry_run`，文件还要核实 `bytes` 和 `sha256`。查询根目录时路径为空字符串。复制、移动和重命名另有完整 `target`，目录的摘要按 `entries` 中的每个文件记录。
+
+| upload 的结果 | dry_run | uploaded | reused | verified | verification |
+| --- | --- | --- | --- | --- | --- |
+| 新文件预览 | true | false | false | false | local_only |
+| 预览时远端同内容 | true | false | true | true | remote_sha256 |
+| 上传并回读一致 | false | true | false | true | remote_sha256 |
+| 执行时复用已有文件 | false | false | true | true | remote_sha256 |
+| 上传后结果不明 | false | null | null | false | unverified |
+
+发布前检查 `dry_run=false` 且 `verified=true`，实际上传或复用均可。比对目标账号、路径、字节数和原始 SHA-256。已核验时无需立即重复验证。上传中断按[异常恢复](troubleshooting.md)核对，单独的 `verify` 仅证明当前文件相符，不能证明谁上传。下载的 `download_digest` 只表示已计算摘要。目录操作执行后按清单核实，预览 `plan` 不代表已经完成。
 
 ## 建目录、上传、复制、移动和重命名
 

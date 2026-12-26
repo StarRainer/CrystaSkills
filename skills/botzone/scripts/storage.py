@@ -8,7 +8,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _botzone import object_id, run, storage, storage_ops
 from _botzone.storage import metadata
-from _botzone.session import Session
+from _botzone.errors import Problem
+from _botzone.forms import Rejected
+from _botzone.session import Session, Uncertain
 from _botzone.writes import Once
 
 
@@ -67,7 +69,7 @@ def mkdir(client, remote, apply):
     return dict(remote=remote, new_directories=missing, dry_run=not apply)
 
 
-def upload(client, local, remote, apply):
+def upload(client, local, remote, apply, account):
     directory, _, name = remote.rpartition("/")
     root, entries, missing = storage.directory_plan(client, directory)
     if entries.get(name) == "folder":
@@ -77,7 +79,7 @@ def upload(client, local, remote, apply):
         if not matches(local, info):
             raise ValueError("远端同名文件内容不同，禁止覆盖")
         return dict(remote=remote, **info, new_directories=[], bytes_required=0,
-                    reused=True, dry_run=not apply, verified=True)
+                    reused=True, uploaded=False, dry_run=not apply, verified=True, verification="remote_sha256")
 
     size = local.stat().st_size
     if size > root["available_bytes"]:
@@ -88,13 +90,27 @@ def upload(client, local, remote, apply):
         raise ValueError("读取期间本地文件大小发生变化，请重新预览")
     info = metadata(data)
     if apply:
-        storage.create_directories(client, missing)
-        storage.upload_new(client, directory, name, data)
-        del data
-        if metadata(storage.file_bytes(client, remote, size)) != info:
-            raise ValueError("上传后回读不一致，请核对远端状态，勿直接重试")
+        stage = "mkdir"
+        try:
+            storage.create_directories(client, missing)
+            stage = "upload"
+            storage.upload_new(client, directory, name, data)
+            del data
+            stage = "verify"
+            if metadata(storage.file_bytes(client, remote, size)) != info:
+                raise Problem("回读摘要不一致", error_code="UPLOAD_MISMATCH")
+        except Rejected:
+            raise
+        except (OSError, ValueError) as exc:
+            code = exc.details["error_code"] if isinstance(exc, Problem) else "WRITE_UNKNOWN"
+            raise Uncertain("上传或回读未核实，请先核对目录和文件摘要，勿重发",
+                            action="upload", account_id=account, author_id=account, phase=stage,
+                            remote=remote, **info, error_code=code, dry_run=False,
+                            uploaded=False if stage == "mkdir" else None, reused=None, verified=False,
+                            verification="unverified", next_command=["storage.py", "verify", str(local), remote]) from None
     return dict(remote=remote, **info, new_directories=missing, bytes_required=size,
-                reused=False, dry_run=not apply, verified=apply)
+                reused=False, uploaded=apply, dry_run=not apply, verified=apply,
+                verification="remote_sha256" if apply else "local_only")
 
 
 def read_file(client, args):
@@ -107,11 +123,11 @@ def read_file(client, args):
     if args.action == "verify":
         if not matches(args.local, info):
             raise ValueError("本地和远端文件的大小或 SHA-256 不一致")
-        return dict(remote=args.remote, **info, verified=True)
+        return dict(remote=args.remote, **info, verified=True, verification="remote_sha256")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("xb") as stream:
         stream.write(data)
-    return dict(remote=args.remote, **info, out=str(args.out))
+    return dict(remote=args.remote, **info, out=str(args.out), verified=False, verification="download_digest")
 
 
 def main():
@@ -134,14 +150,20 @@ def main():
     elif args.action == "mkdir":
         result = mkdir(client, args.remote, apply)
     elif args.action == "upload":
-        result = upload(client, args.local, args.remote, apply)
+        result = upload(client, args.local, args.remote, apply, author_id)
     elif args.action in ("download", "verify"):
         result = read_file(client, args)
     elif args.action == "delete":
         result = storage_ops.delete(client, args.remote, author_id, apply, args.confirmation)
     else:
         result = storage_ops.transfer(client, args.action, args.remote, args.target, apply)
-    return dict(action=args.action, author_id=author_id, **result)
+    result.setdefault("dry_run", False)
+    if args.action in ("mkdir", "delete", "copy", "move", "rename"):
+        result.setdefault("verified", apply)
+        result["verification"] = ("tree" if apply else "plan")
+    if args.action in ("usage", "list"):
+        result["remote"] = result["path"]
+    return dict(action=args.action, account_id=author_id, author_id=author_id, **result)
 
 
 if __name__ == "__main__":

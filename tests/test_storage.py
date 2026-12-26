@@ -68,7 +68,8 @@ class AccountStorage(unittest.TestCase):
         self.client.html.side_effect = [listing(), listing(), listing("demo"), exists, exists]
         self.client.fetch.side_effect = [SUCCESS, SUCCESS] + [(self.data, {})] * 3
         uploaded = self.upload("--apply", MID)
-        self.assertTrue(uploaded["verified"])
+        self.assertTrue(uploaded["verified"] and uploaded["uploaded"])
+        self.assertFalse(plan["uploaded"] or plan["reused"] or uploaded["reused"])
         mkdir, send, read = self.client.fetch.call_args_list
         self.assertEqual(mkdir.args, ("/userfile/newfolder",))
         self.assertEqual(parse_qs(mkdir.kwargs["data"], keep_blank_values=True), {b"path": [b""], b"name": [b"demo"]})
@@ -81,6 +82,8 @@ class AccountStorage(unittest.TestCase):
         self.assertTrue(verified["verified"])
         for result in (plan, uploaded, downloaded, verified):
             self.assertEqual(result["sha256"], hashlib.sha256(self.data).hexdigest())
+            self.assertEqual(result["account_id"], MID)
+            self.assertEqual(result["remote"], self.remote)
         self.assertEqual(self.out.read_bytes(), self.data)
         self.assertEqual(set(self.root.iterdir()), {self.out, self.local})
         self.client.require.assert_called_once_with(MID)
@@ -166,6 +169,28 @@ class AccountStorage(unittest.TestCase):
         with self.assertRaises(Uncertain):
             self.upload("--apply", MID)
         self.assertEqual(self.client.fetch.call_count, 3)
+
+    def test_receipt_distinguishes_reuse_preview_and_lost_response(self):
+        self.remote = "test.txt"
+        self.client.html.return_value = listing(files=[self.remote])
+        self.client.fetch.return_value = (self.data, {})
+        for args in ((), ("--apply", MID)):
+            result = self.upload(*args)
+            self.assertTrue(result["reused"] and result["verified"])
+            self.assertFalse(result["uploaded"])
+            self.assertEqual(result["dry_run"], not args)
+            self.assertEqual(result["account_id"], result["author_id"])
+            self.assertEqual(result["verification"], "remote_sha256")
+        self.client.html.return_value = listing()
+        self.client.fetch.side_effect = Uncertain("timeout")
+        with self.assertRaises(Uncertain) as failure:
+            self.upload("--apply", MID)
+        details = failure.exception.details
+        self.assertIsNone(details["uploaded"])
+        self.assertFalse(details["verified"])
+        self.assertEqual(details["sha256"], result["sha256"])
+        self.assertEqual(details["next_command"], ["storage.py", "verify", str(self.local), self.remote])
+        self.assertEqual(sum("data" in c.kwargs for c in self.client.fetch.call_args_list), 1)
 
     def test_download_requires_file_and_preserves_destination(self):
         self.client.html.return_value = listing("demo", folders=["test.txt"])

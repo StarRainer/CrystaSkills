@@ -21,6 +21,7 @@ class CreateForm(HTMLParser):
         self.active = False
         self.fields = set()
         self.switches = {}
+        self.unavailable = set()
         self.games = {}
         self.compilers = set()
         self.select = self.option = None
@@ -34,6 +35,8 @@ class CreateForm(HTMLParser):
         if tag in ("input", "select", "textarea"):
             name = a.get("name")
             self.fields.add(name)
+            if name in {"game", "extension", "name", "description", "source"} and "disabled" in a:
+                self.unavailable.add(name)
             if name in BOT_SWITCHES:
                 if name in self.switches or tag != "input":
                     raise ValueError("创建表单开关异常")
