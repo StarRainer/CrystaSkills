@@ -8,12 +8,12 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/botzone/scripts"))
 import localai
 from _botzone import session
-from _botzone.localai import auth, engine, play
+from _botzone.localai import auth, client, engine, play
 from _botzone.localai.protocol import Conversation
 
 FIRST = "-1 -1 -1 -1 -1 -1"
@@ -105,6 +105,38 @@ input()
         self.assertEqual(len(procs), 1)
         await player.close()
         self.assertIsNotNone(procs[0].returncode)
+
+    async def test_uncertain_repeated_move_never_reaches_either_process_mode(self):
+        for persistent in (False, True):
+            with self.subTest(persistent=persistent):
+                player, procs = self.bot(f"""
+turn = int(input())
+assert input() == "{FIRST}"
+if turn == 1:
+    assert input() == input() == ""
+    print("{MOVE}")
+    if {persistent}:
+        print("{engine.MARKER}")
+        assert input() == "{WHITE}"
+        print("0 0 1 1 2 2")
+        print("{engine.MARKER}")
+        input()
+else:
+    assert turn == 2 and input() == "{MOVE}" and input() == "{WHITE}"
+    print("0 0 1 1 2 2")
+""")
+                platform = Mock()
+                platform.poll.side_effect = [(FIRST, None), client.TransportError(), (FIRST, None),
+                                             (None, None), (FIRST, None), (WHITE, None), (None, (0, [2, 0]))]
+                with patch("asyncio.sleep"), redirect_stderr(io.StringIO()):
+                    result = await play.relay(platform, "e" * 24, player, 0, 2)
+                self.assertEqual(result["turns"], 2)
+                self.assertEqual(len(procs), 1 if persistent else 2)
+                self.assertEqual(player.conversation.requests, [FIRST, WHITE])
+                self.assertEqual(player.conversation.responses, [MOVE, "0 0 1 1 2 2"])
+                self.assertEqual([c.args[1] for c in platform.poll.call_args_list],
+                                 [None, MOVE, None, None, None, None, "0 0 1 1 2 2"])
+                await player.close()
 
     async def test_json_normal_preserves_typed_input_and_state_within_match(self):
         player, procs = self.bot("""

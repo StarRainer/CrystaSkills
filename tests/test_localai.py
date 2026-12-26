@@ -75,6 +75,22 @@ class ProtocolTests(unittest.TestCase):
                 cl.poll(MID)
             self.assertNotIn(marker, str(err.exception))
 
+    def test_only_connection_setup_failures_are_safe_to_retry(self):
+        for stage in ("connect", "request", "getresponse", "read"):
+            with self.subTest(stage=stage), patch.object(api, "HTTPSConnection") as connection:
+                conn = connection.return_value
+                if stage == "connect":
+                    conn.sock = None
+                method = conn.getresponse.return_value.read if stage == "read" else getattr(conn, stage)
+                method.side_effect = TimeoutError("mockOnly")
+                client = api.Client(ACCOUNT, "mockOnly")
+                with self.assertRaises(api.TransportError) as error:
+                    client.poll(MID, MOVE)
+                self.assertEqual(isinstance(error.exception, api.RequestNotSent), stage == "connect")
+                self.assertEqual(conn.request.called, stage != "connect")
+                self.assertNotIn("mockOnly", str(error.exception))
+                conn.close.assert_called_once()
+
     def test_refused_access_is_distinct_from_transport_and_cooldown(self):
         client = api.Client(ACCOUNT, "mockOnly")
         for code in (401, 403):
@@ -193,20 +209,106 @@ class MatchTests(unittest.TestCase):
         self.assertNotIn("mock", self.stderr.getvalue())
         self.client.close.assert_called_once()
 
-    def test_three_player_repeated_requests_and_uncertain_delivery(self):
+    def test_three_player_identical_requests_after_success_are_distinct(self):
         self.select_game.return_value = dict(SAMPLE, game="Three", min_players=3, max_players=3)
-        self.client.poll.side_effect = [("again", None), api.TransportError(), (None, None),
-                                        ("again", None), (None, (1, [1, 2, 0]))]
+        # The second send succeeded. A later read-only poll timed out.
+        self.client.poll.side_effect = [("again", None), ("again", None), (None, None),
+                                        api.TransportError(), ("again", None), (None, (1, [1, 2, 0]))]
         with patch.object(play, "Engine", autospec=True) as engine, patch("asyncio.sleep"):
             engine.return_value.persistent = False
-            engine.return_value.decide.side_effect = ["move1", "move2"]
+            engine.return_value.decide.side_effect = ["move1", "move2", "move3"]
             summary = self.match(BOT, "me", BOT)
             engine.return_value.close.assert_awaited_once()
-        self.assertEqual(summary["turns"], 2)
+        self.assertEqual(summary["turns"], 3)
         self.assertEqual(summary["rank"], 1)
         self.assertEqual([c.args[1] for c in self.client.poll.call_args_list],
-                         [None, "move1", None, None, "move2"])
+                         [None, "move1", "move2", None, None, "move3"])
         self.client.create.assert_called_once()
+
+    def test_unsent_reply_is_reused_until_the_first_possible_send(self):
+        self.client.poll.side_effect = [(FIRST, None), api.RequestNotSent(), api.RequestNotSent(),
+                                        api.TransportError(), (FIRST, None), (None, (0, [2, 0]))]
+        with patch.object(play, "Engine", autospec=True) as engine, patch("asyncio.sleep"):
+            engine.return_value.persistent = False
+            engine.return_value.decide.return_value = MOVE
+            summary = self.match("me", BOT)
+            engine.return_value.decide.assert_awaited_once_with(FIRST)
+        self.assertEqual([c.args[1] for c in self.client.poll.call_args_list],
+                         [None, MOVE, MOVE, MOVE, None, None])
+        self.assertEqual((summary["turns"], summary["result"]), (1, "win"))
+        self.client.create.assert_called_once()
+
+    def test_server_error_switches_to_read_only_polls_after_connect_retry(self):
+        real_client = api.Client(ACCOUNT, "mockOnly")
+        self.Client.return_value = real_client
+        other = "f" * 24
+        events = [
+            (200, MID, None),
+            (200, f"1 0\n{MID}\n{FIRST}", None),
+            api.RequestNotSent(),
+            (503, "", None),
+            (200, f"1 0\n{other}\nother request", None),
+            (200, f"1 0\n{MID}\n{FIRST}", None),
+            (200, f"0 1\n{MID} 0 2 2 0", None),
+        ]
+        with patch.object(real_client, "_request", side_effect=events) as network, \
+                patch.object(play, "Engine", autospec=True) as engine, patch("asyncio.sleep"):
+            player = engine.return_value
+            player.persistent = False
+            player.decide.return_value = MOVE
+            result = self.match("me", BOT)
+            player.decide.assert_awaited_once_with(FIRST)
+        self.assertEqual(result["turns"], 1)
+        headers = {"X-Match-" + MID: MOVE}
+        self.assertEqual([c.args[1] for c in network.call_args_list if c.args[0] == "localai"],
+                         [{}, headers, headers, {}, {}, {}])
+
+    def test_unsent_attempts_have_a_limit_and_never_recreate(self):
+        self.client.poll.side_effect = [(FIRST, None)] + [api.RequestNotSent()] * 6
+        with patch.object(play, "Engine", autospec=True) as engine, patch("asyncio.sleep"):
+            player = engine.return_value
+            player.persistent = False
+            player.decide.return_value = MOVE
+            with self.assertRaisesRegex(ValueError, "未发送"):
+                self.match("me", BOT)
+            player.decide.assert_awaited_once_with(FIRST)
+            player.close.assert_awaited_once()
+        self.assertEqual(self.client.poll.call_count, 7)
+        self.client.create.assert_called_once()
+
+    def test_uncertain_json_reply_survives_idle_polls_until_new_request(self):
+        original = '{"hand":[4,5],"bid":0}'
+        repeated = '{ "bid": 0, "hand": [4, 5] }'
+        later = '{"hand":[4,5],"bid":1}'
+        self.client.poll.side_effect = [(original, None), api.TransportError(), (None, None),
+                                        api.TransportError(), (repeated, None), (later, None),
+                                        (later, None), (None, (0, [1, 1]))]
+        with patch.object(play, "Engine", autospec=True) as engine, patch("asyncio.sleep"):
+            player = engine.return_value
+            player.persistent = True
+            player.decide.side_effect = ["a", "b", "c"]
+            summary = command("play", "Demo", sys.executable, "json", "me", BOT)
+            self.assertEqual([c.args[0] for c in player.decide.await_args_list], [original, later, later])
+        self.assertEqual([c.args[1] for c in self.client.poll.call_args_list],
+                         [None, "a", None, None, None, None, "b", "c"])
+        self.assertEqual(summary["turns"], 3)
+
+    def test_uncertain_repeats_stop_with_match_link_and_no_resubmission(self):
+        self.client.poll.side_effect = [(FIRST, None), api.TransportError()] + [(FIRST, None)] * 5
+        with patch.object(play, "Engine", autospec=True) as engine, patch("asyncio.sleep"):
+            player = engine.return_value
+            player.persistent = True
+            player.decide.return_value = MOVE
+            with self.assertRaisesRegex(ValueError, "上一手") as error:
+                self.match("me", BOT)
+            player.decide.assert_awaited_once_with(FIRST)
+            player.close.assert_awaited_once()
+        self.assertIn(MID, str(error.exception))
+        self.assertIn("/match/" + MID, self.stderr.getvalue())
+        self.assertEqual([c.args[1] for c in self.client.poll.call_args_list],
+                         [None, MOVE, None, None, None, None, None])
+        self.client.create.assert_called_once()
+        self.client.close.assert_called_once()
 
     def test_terminal_results(self):
         for scores, expected in [([1, 0], "loss"), ([0, 1], "win"), ([1, 1], "draw"), ([], "aborted")]:
@@ -216,11 +318,11 @@ class MatchTests(unittest.TestCase):
                 play.result(0, 2, final)
 
     def test_never_recreate_after_unknown_creation_or_cooldown(self):
-        self.client.create.side_effect = [api.TransportError(), api.Cooldown(42)]
-        for message in ("不确定", "42"):
+        self.client.create.side_effect = [api.RequestNotSent(), api.TransportError(), api.Cooldown(42)]
+        for message in ("未发送", "不确定", "42"):
             with self.assertRaisesRegex(ValueError, message):
                 self.match(BOT, "me")
-        self.assertEqual(self.client.create.call_count, 2)
+        self.assertEqual(self.client.create.call_count, 3)
         self.client.poll.assert_not_called()
 
     def test_poll_timeout_and_ctrl_c_release_client(self):

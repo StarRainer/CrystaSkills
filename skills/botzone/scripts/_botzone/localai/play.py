@@ -1,6 +1,7 @@
 """Validate the lineup and relay one match. Never retry a creation request."""
 
 import asyncio
+import json
 import sys
 import time
 from contextlib import closing
@@ -9,8 +10,10 @@ from .. import SITE
 from ..catalog import select_game
 from ..versions import public_bot
 from .auth import play_credentials
-from .client import Client, Cooldown, TransportError
+from .client import Client, Cooldown, RequestNotSent, TransportError
 from .engine import Engine, executable
+
+MAX_POLLS_WITHOUT_PROGRESS = 6
 
 
 def lineup(game, players):
@@ -51,28 +54,60 @@ def result(seat, count, final):
     return dict(result=outcome, scores=scores, rank=1 + sum(score > local for score in scores))
 
 
-async def relay(client, mid, engine, seat, count):
-    reply = None
-    misses = turns = 0
-    elapsed = 0.0
-    while True:
+def _same_request(previous, current):
+    """Compare only while delivery is uncertain. Do not alter player input."""
+    if previous == current:
+        return True
+    if previous.lstrip().startswith(("{", "[", '"')):
+        try:
+            return json.dumps(json.loads(previous), sort_keys=True) == json.dumps(json.loads(current), sort_keys=True)
+        except (ValueError, RecursionError):
+            pass
+    return previous.split() == current.split()
+
+
+async def _next_event(client, mid, previous, reply):
+    """Submit one decision, then wait for a distinguishable request or a result."""
+    uncertain = False
+    for attempt in range(MAX_POLLS_WITHOUT_PROGRESS):
+        if attempt:
+            await asyncio.sleep(1)
         try:
             request, final = client.poll(mid, reply)
+        except RequestNotSent:
+            # No HTTP request was attempted. Keep the already computed reply.
+            continue
         except TransportError:
-            request = final = None
-        # A lost reply may already have been accepted. Only poll for new data.
+            if reply is not None:
+                uncertain = True
+                reply = None
+                print("上一手是否送达尚未确认，暂停出手并查询原局", file=sys.stderr, flush=True)
+            continue
+
         reply = None
+        if final is not None:
+            return None, final
+        if request is None or (uncertain and _same_request(previous, request)):
+            continue
+        return request, None
+
+    if uncertain:
+        raise ValueError(f"无法确认上一手是否送达，已停止转发。请核实原局 {SITE}/match/{mid}，勿自动重开")
+    if reply is not None:
+        raise ValueError(f"连接失败，上一手未发送，请核实原局 {SITE}/match/{mid}")
+    raise ValueError("未取得下一手或终局，请用已显示的对局 ID 核实赛果")
+
+
+async def relay(client, mid, engine, seat, count):
+    request = reply = None
+    turns = 0
+    elapsed = 0.0
+    while True:
+        request, final = await _next_event(client, mid, request, reply)
         if final is not None:
             return dict(**result(seat, count, final), turns=turns,
                         running="persistent" if engine.persistent else "normal" if turns else None,
                         average_ms=round(elapsed * 1000 / turns, 1) if turns else None)
-        if request is None:
-            misses += 1
-            if misses >= 6:
-                raise ValueError("未取得下一手或终局，请用已显示的对局 ID 核实赛果")
-            await asyncio.sleep(1)
-            continue
-        misses = 0
         start = time.monotonic()
         reply = await engine.decide(request)
         elapsed += time.monotonic() - start
@@ -87,6 +122,8 @@ async def run_match(client, name, path, protocol, seats, seat):
         mid = client.create(name, [p.get("version_id", "me") for p in seats])
     except Cooldown as wait:
         raise ValueError(f"平台限制开局频率，请至少等待 {wait.args[0]} 秒") from None
+    except RequestNotSent:
+        raise ValueError("连接失败，开局请求未发送") from None
     except TransportError:
         raise ValueError("开局结果不确定，请先核对平台记录，勿重复开局") from None
     url = SITE + "/match/" + mid

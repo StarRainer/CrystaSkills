@@ -15,7 +15,11 @@ class Cooldown(Exception):
 
 
 class TransportError(Exception):
-    """Delivery is unknown. Treat creation and polling failures differently."""
+    """Assume delivery is unknown unless failure clearly preceded the send."""
+
+
+class RequestNotSent(TransportError):
+    """The connection failed before the HTTP request was attempted."""
 
 
 def header(value):
@@ -68,22 +72,27 @@ class Client:
 
     def _request(self, action, headers):
         # A fixed TLS origin and no redirect handler keep the path secret on errors.
+        started = False
         try:
             if self._conn is None:
                 self._conn = HTTPSConnection(urlsplit(SITE).hostname, timeout=10)
             if self._conn.sock is None:
                 self._conn.connect()
             self._conn.sock.settimeout(15 if action == "localai" else 55)
+            # Once request() starts, even a write error may follow a partial send.
+            started = True
             self._conn.request("GET", self._prefix + action, headers={"Cache-Control": "no-cache", **headers})
             response = self._conn.getresponse()
             data = response.read(MAX_READ + 1)
-            if response.will_close:
+            if response.will_close or len(data) > MAX_READ:
                 self.close()
             if len(data) > MAX_READ:
                 raise TransportError("响应过大")
             return response.status, data.decode("utf8").strip(), response.getheader("Retry-After")
         except (OSError, HTTPException, UnicodeError, ValueError):
             self.close()
+            if not started:
+                raise RequestNotSent("连接未建立，请求尚未发送") from None
             raise TransportError("Botzone 连接异常") from None
 
     def create(self, game, players):
